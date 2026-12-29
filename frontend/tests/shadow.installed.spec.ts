@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs"
-import { test, expect, type Locator, type Page, type Request } from "./owner.ts"
+import { captureDiagnostics, test, expect, type Locator, type Page, type Request } from "./owner.ts"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { substitute } from "./substitution.ts"
@@ -3841,7 +3841,9 @@ test("a named outcome keeps one edited draft and the current server verdict thro
     ratio: 1,
   })
   await expect(preview.getByText(/Selected outcome ·/)).toBeInViewport({ ratio: 1 })
-  await page.screenshot({ path: info.outputPath("market-review.png"), animations: "disabled" })
+  if (captureDiagnostics) {
+    await page.screenshot({ path: info.outputPath("market-review.png"), animations: "disabled" })
+  }
   await button("Back to Accounts").click()
   await expect(inspect.last()).toBeFocused()
   await expect(inspect.last()).toBeInViewport()

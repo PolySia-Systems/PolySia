@@ -5,7 +5,7 @@ docker run --rm --network none "$image" python -m polysia.api.export --stdout | 
 (
 tar -cf - Dockerfile pyproject.toml uv.lock tools/sync.py polysia | docker build --target core -t polysia-ci-core -
 export POLYSIA_TEST_IMAGE=polysia-ci-core
-docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e POLYSIA_CASE_RECEIPT=1 app python - <<'PY' | tee "$RUNNER_TEMP/detached.log"
+docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN app python - <<'PY' | tee "$RUNNER_TEMP/detached.log" | sed '/^passed {/d'
 import json
 from pathlib import Path
 from tests.required_unittest import detached
@@ -22,7 +22,7 @@ if not detached(ResearchDecisions, Archive("test_headless_health_and_retired_rou
     raise SystemExit(1)
 PY
 )
-docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e GITHUB_ACTIONS -e POLYSIA_CASE_RECEIPT=1 app \
-  python -m tests.required_unittest tests | tee "$RUNNER_TEMP/backend.log"
+docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e GITHUB_ACTIONS -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN app \
+  python -m tests.required_unittest tests | tee "$RUNNER_TEMP/backend.log" | sed '/^passed {/d'
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
   python -m tests.api_samples | (cd frontend && node tests/installed-contracts.mjs)

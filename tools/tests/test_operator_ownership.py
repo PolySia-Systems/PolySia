@@ -1,6 +1,7 @@
 """Operator lifecycle, before any Docker effect or private SQL is allowed."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import argparse
 import hashlib
 from io import BytesIO, StringIO
 import json
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance
 import ops
 import workspace
+from polysia.storage_schema import SCHEMA_VERSION
 
 
 PROJECT = "polysia-operator-qa"
@@ -333,15 +335,28 @@ class OperatorOwnership(unittest.TestCase):
             self.launch.assert_not_called()
             install.return_value = 0
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
-            self.assertEqual([(Path(call.args[0][2]),call.args[0][-1]) for call in self.launch.call_args_list], [
-                (release / "tools/release_update.py","enable"),
-                (root / "maintenance/agent/release_update.py","stable")])
+            parser = argparse.ArgumentParser(allow_abbrev=False)
+            parser.add_argument("script", type=Path)
+            parser.add_argument("--project", required=True)
+            parser.add_argument("--port", required=True)
+            parser.add_argument("action")
+            commands = []
+            for call in self.launch.call_args_list:
+                python, *args = call.args[0]
+                self.assertEqual(python, sys.executable)
+                while args and args[0] in ("-B", "-I", "-u"):
+                    args.pop(0)
+                command = parser.parse_args(args)
+                commands.append((command.script, command.project, command.port, command.action))
+            self.assertEqual(commands, [
+                (release / "tools/release_update.py", PROJECT, "18765", "enable"),
+                (root / "maintenance/agent/release_update.py", PROJECT, "18765", "stable")])
             with self.assertRaises(ops.InstallError):
                 ops.install_stable("polysia-different", "18765")
             self.assertEqual(self.launch.call_count,2)
 
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
-        state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
+        state = dict(ready=True, release={"source_revision": REVISION}, schema=SCHEMA_VERSION)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
                 patch("ops.start") as start, patch("ops.present"):
             self.effects.return_value = "nobody"
@@ -458,7 +473,14 @@ class MonitoringOwnership(unittest.TestCase):
             return monitor.render_configuration(folder, PROJECT, port)
         with patch.object(os, "replace", wraps=os.replace) as replace:
             render("18765")
-            self.assertEqual(replace.call_count, 3)
+            templates = {"dashboards/overview.json": "dashboards/overview.json",
+                         "dashboards/trace.json": "dashboards/trace.json",
+                         "alerting/workspace.yaml": "provisioning/alerting/workspace.yaml"}
+            expected = {name: (monitor.DIRECTORY / path).read_text(encoding="utf-8")
+                        .replace("${POLYSIA_PORT}", "18765").replace("${POLYSIA_PROJECT}", PROJECT)
+                        for name, path in templates.items()}
+            self.assertEqual({p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
+                              for p in folder.rglob("*") if p.is_file()}, expected)
             replace.reset_mock()
             render("18765")
             replace.assert_not_called()
@@ -467,6 +489,7 @@ class MonitoringOwnership(unittest.TestCase):
             render("18765")
             self.assertEqual(replace.call_count, 1)
             self.assertEqual(replace.call_args.args[1], overview)
+            self.assertEqual(overview.read_text(encoding="utf-8"), expected["dashboards/overview.json"])
             self.assertNotIn("${POLYSIA_PORT}", overview.read_text())
             overview.chmod(0o666)
             with self.assertRaises(ops.InstallError):
@@ -856,23 +879,22 @@ class UpdaterOwnership(unittest.TestCase):
         self.compose.assert_not_called()
         self.no_effect()
 
-    def test_wallet_view_change_does_not_change_storage_under_the_installed_agent(self):
-        path = "polysia/watch_accounts.py"
+    def presentation_only(self, path):
         content = (ops.ROOT / path).read_bytes()
-        revised = content.replace(b"A wallet overview is being read.", b"A wallet overview is already loading.")
-        self.assertNotEqual(content, revised)
         (self.old / path).write_bytes(content)
-        (self.new / path).write_bytes(revised)
+        (self.new / path).write_bytes(content + b'\nDISPLAY_HINT = "Updated view"\n')
         self.stage()
+        dependency = self.new / "polysia/strategy_policy.py"
+        dependency.write_bytes(dependency.read_bytes() + b"\nPOLICY_CHANGE = True\n")
+        with self.assertRaisesRegex(self.agent.UpdateError, "matching deployment"):
+            self.stage()
+        self.no_effect()
+
+    def test_wallet_view_change_does_not_change_storage_under_the_installed_agent(self):
+        self.presentation_only("polysia/watch_accounts.py")
 
     def test_preview_wording_is_independent_of_storage(self):
-        path = "polysia/preview.py"
-        content = (ops.ROOT / path).read_bytes()
-        revised = content.replace(b"Hold eligible positions", b"Keep eligible positions")
-        self.assertNotEqual(content, revised)
-        (self.old / path).write_bytes(content)
-        (self.new / path).write_bytes(revised)
-        self.stage()
+        self.presentation_only("polysia/preview.py")
 
     def test_channel_is_bound_to_the_host_repository_and_immutable_stable_assets(self):
         supply = self.agent.supply

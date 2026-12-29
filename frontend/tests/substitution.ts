@@ -253,7 +253,8 @@ export async function substitute(
 export async function exerciseWorkbench(
   page: Page,
   info: TestInfo,
-  existing: import("../src/generated/api/types.gen.ts").WorkspaceResponse["drafts"][number]
+  existing: import("../src/generated/api/types.gen.ts").WorkspaceResponse["drafts"][number],
+  lost = false
 ) {
   const { preview: prior, terms_id, ...fields } = existing
   expect(prior && terms_id).toBeTruthy()
@@ -268,6 +269,7 @@ export async function exerciseWorkbench(
     expect(value).toEqual(expected)
     sent.resolve()
     await release.promise
+    if (lost) return route.abort("failed")
     await route.fallback()
   })
   await substitute(page, info, "edit")
@@ -305,6 +307,20 @@ export async function exerciseWorkbench(
     await expect(page.getByRole("article")).toContainText(existing.address)
   } finally {
     release.resolve()
+  }
+  if (lost) {
+    const pending = page.locator("#save-" + existing.id)
+    await expect(pending).toContainText("Save unconfirmed")
+    await expect(pending).toContainText(existing.name)
+    await expect(pending).toContainText("7.25")
+    await expect(pending).toContainText("No matching change yet")
+    await expect(save).toBeDisabled()
+    await expect(control("Check saved draft")).toBeEnabled()
+    await expect(field).toHaveValue("7.25")
+    await expect(change).toBeFocused()
+    await expect(page.getByText(/Inactive draft saved/)).toHaveCount(0)
+    expect(requests).toEqual([existing.id])
+    return
   }
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
   await expect(page.getByText(existing.id, { exact: true })).toBeVisible()

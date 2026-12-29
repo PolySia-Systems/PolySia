@@ -879,7 +879,8 @@ class Scheduled(TestCase):
                         b["automatic"] for b in response.json()["sample"]["buyers"] if b["address"] == leaders[0]
                     ),
                 )
-                self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag)).history, latest.history)
+                self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag)).history, latest.history,
+                                 msg="Publish the resumed journal")
         buyers = result.sample.buyers
         self.assertEqual({b.address for b in buyers}, set(leaders))
         first = next(b for b in buyers if b.address == leaders[0])
@@ -896,14 +897,15 @@ class Scheduled(TestCase):
             self.assertLessEqual(datetime.fromisoformat(stamp), datetime.fromisoformat(public.captured_at))
         self.assertEqual(first.automatic.wallet_inventory.address, first.address)
         wallet = first.automatic.wallet_inventory.result
-        self.assertEqual((wallet.turnover, wallet.net, wallet.duration_ms), ("130000000", "10000000", 1000))
+        self.assertEqual((wallet.turnover, wallet.net, wallet.duration_ms), ("130000000", "10000000", 1000),
+                         msg="Normalize raw inventory receipts and duration")
         self.assertEqual((wallet.exposure.numerator, wallet.efficiency.numerator), ("100", "1000000000"))
         self.assertEqual(len(result.sample.basis.panels), 1)
         panel_id = first.automatic.panel
         self.assertEqual({b.automatic.panel for b in buyers}, {panel_id})
         group = result.sample.basis.panels[panel_id]
         scores = {m.address: m.priority for m in group.members}
-        self.assertEqual(set(scores), set(leaders))
+        self.assertEqual(set(scores), set(leaders), msg="Compare the original peer cohort")
         for member in group.members:
             self.assertEqual(len(member.pairs), member.priority.events)
             self.assertEqual({p.wallet for p in member.pairs}, set(leaders) - {member.address})
@@ -962,7 +964,7 @@ class Scheduled(TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected recent replay window"):
             discovery_copy.CopyResult.model_validate({**copy.model_dump(), "recent": copy.full})
         self.assertEqual(copy.daily, ["2980000", "-4040000"] + ["0"] * 12)
-        self.assertEqual(copy.fees, "60000")
+        self.assertEqual(copy.fees, "60000", msg="Attribute fees once to the paired replay")
         self.assertEqual(
             (copy.return_percent.numerator, copy.return_percent.denominator), ("-106000000", "100000000")
         )

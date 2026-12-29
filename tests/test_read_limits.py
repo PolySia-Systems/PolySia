@@ -100,7 +100,7 @@ class Limits(TestCase):
             requests = list(pool.map(jobs.submit,[first,peer]))
         search = requests[0][0]
         self.assertEqual(requests[1][0],search)
-        self.assertEqual(sum(r[1] for r in requests),1)
+        self.assertEqual(sum(r[1] for r in requests),1, msg="Admit a single competing request")
         for request in (first,peer):
             receipt = jobs.inspect(request.reference)
             self.assertEqual(receipt["selected"],str(search))
@@ -226,7 +226,8 @@ class Limits(TestCase):
         with jobs.locked() as (cur, _):
             jobs.pause(cur, search, "rate_limited")
         paused = allowance(search)
-        self.assertEqual((paused["generation"], paused["used"], paused["settled"]), (7, 4, True))
+        self.assertEqual((paused["generation"], paused["used"], paused["settled"]), (7, 4, True),
+                         msg="Preserve the durable charge at interruption")
         self.assertEqual(paused["actions"], ["stop", "limit", "resume"])
         self.assertIsNone(jobs.claim(search))
         self.assertIs(send(search, epoch), limits.Refusal.EXPIRED)
@@ -248,7 +249,7 @@ class Limits(TestCase):
         # Re-labelling the paused row cannot dispatch it ahead of a healthy sibling.
         with connect() as db:
             db.execute("UPDATE discovery_searches SET phase='ready',due_ms=0 WHERE id=%s", (search,))
-        self.assertEqual(jobs.next_due(), other)
+        self.assertEqual(jobs.next_due(), other, msg="Exclude the recovering search from dispatch")
         with self.assertRaises(WorkspaceError):
             jobs.claim(search)
         with connect() as db:
@@ -288,7 +289,8 @@ class Limits(TestCase):
         self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
         status = jobs.inspect(interrupted.reference)
         grant = next(r for r in status["history"] if r["search"]==str(search))
-        self.assertEqual((grant["completed"],grant["used"],grant["phase"]),(1,4,"complete"))
+        self.assertEqual((grant["completed"],grant["used"],grant["phase"]),(1,4,"complete"),
+                         msg="Resume the next cycle without a second debit")
         self.assertEqual(status["sample"]["ranked"]["rows"][0]["pnl"],"-1.12")
         with connect() as db:
             db.execute(backup_contract.CHECK)
@@ -306,7 +308,7 @@ class Limits(TestCase):
             deadline = original["expires_ms"] + 86400000
             jobs.retire_expired(cur,deadline)
             self.assertFalse(jobs.load(cur,search)["published"])
-            self.assertEqual(len(jobs.pages(cur,pages)),3)
+            self.assertEqual(len(jobs.pages(cur,pages)),3, msg="Keep pages still shared after restoration")
             jobs.retire_expired(cur,deadline+20000)
             self.assertEqual(jobs.load(cur,search)["generation"],original["generation"]+1)
             self.assertFalse(cur.execute("SELECT id FROM discovery_pages WHERE id=ANY(%s)",(pages,)).fetchall())

@@ -4,7 +4,7 @@ export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
 export POLYSIA_TEST_PRELOADED_IMAGE="$APP_IMAGE"
 lane=$1
 echo "::group::$lane"
-trap 'echo "::error::Failed $lane at $SECONDS s. Reproduce with bash tests/ci/lane.sh $lane on the archived QA build."' ERR
+trap 'echo "::error::Failed $lane on $POLYSIA_TEST_REVISION at $SECONDS s. Reproduce with bash tests/ci/lane.sh $lane on the archived QA build."' ERR
 test "$POLYSIA_TEST_PROJECT" = "$POLYSIA_PROJECT"
 test "$POLYSIA_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
 test "$(docker image inspect -f '{{.Id}}' "$POLYSIA_PROJECT-app")" = "$APP_IMAGE"
@@ -36,6 +36,7 @@ case "$lane" in
     bash tests/ci/shutdown.sh monitored
     ;;
   backend)
+    docker inspect -f '{{.Id}}' "$(docker compose ps -q db)" > "$RUNNER_TEMP/database.id"
     bash tests/ci/shutdown.sh worker
     bash tests/ci/backend.sh
     bash tests/ci/shutdown.sh plain

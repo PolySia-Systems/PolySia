@@ -1,4 +1,4 @@
-import { sampleRead } from "./owner.ts"
+import { captureDiagnostics, sampleRead } from "./owner.ts"
 import { accountFixture, interruptedHistory } from "./destinations.ts"
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
@@ -894,8 +894,8 @@ test("a verified changed preview preserves typed inputs and requires review agai
   )
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
-  await contradictoryPairs(page)
-  await compareExamples(page, saved.address)
+  await test.step("Reject contradictory comparison pairs", () => contradictoryPairs(page))
+  await test.step("Compare examples for the selected wallet", () => compareExamples(page, saved.address))
   await button(page, "Reopen").click()
   const entry = page.getByLabel("Per entry · USD", { exact: true })
   await entry.fill("7.5")
@@ -1779,43 +1779,45 @@ test("statement continues position and signer pages independently", async ({ pag
     ["Open positions", "Position"],
     ["Signer trades", "Signer"],
   ] as const) {
-    await statement.getByRole("combobox", { name: "Statement section" }).click()
-    await page.getByRole("option", { name, exact: true }).click()
-    await expect(statement).toContainText(kind + " first")
-    await rejectPage(kind === "Position" ? "cash" : "trade", name)
-    if (kind === "Position") {
-      await expect(statement).toContainText(
-        "Manual 2.00 shares · Copy 3.00 shares · Outside this writer 0.00 shares · Settled PolySia fees 0.03 pUSD · Verified sales 1.00 shares"
-      )
-      await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
-      const file = page.waitForEvent("download")
-      await button(page, "Download statement page").click()
-      const raw = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
-      const report = JSON.parse(raw)
-      expect(report).toMatchObject({
-        wallet: account.wallet,
-        view: "open",
-        page: 1,
-        reachedEnd: false,
-      })
-      expect(report.rows[0].contributions).toMatchObject({
-        manualBuys: "2.00",
-        copyBuys: "3.00",
-        feesPusd: "0.03",
-        sales: "1.00",
-        remaining: null,
-      })
-      expect(raw).not.toContain(account.session)
-      expect(raw).not.toContain(links.positions.token)
-      expect(raw).not.toContain(second.wallet)
-    }
-    await statement.getByRole("button", { name: "Next page" }).click()
-    await expect(statement).toContainText(kind + " final")
-    await rejectPage("subject", name)
-    await expect(statement).toContainText("End of this feed")
-    await expect(statement).not.toContainText(kind + " first")
-    await statement.getByRole("button", { name: "First page" }).click()
-    await expect(statement).toContainText(kind + " first")
+    await test.step(kind + " continuation and private export", async () => {
+      await statement.getByRole("combobox", { name: "Statement section" }).click()
+      await page.getByRole("option", { name, exact: true }).click()
+      await expect(statement).toContainText(kind + " first")
+      await rejectPage(kind === "Position" ? "cash" : "trade", name)
+      if (kind === "Position") {
+        await expect(statement).toContainText(
+          "Manual 2.00 shares · Copy 3.00 shares · Outside this writer 0.00 shares · Settled PolySia fees 0.03 pUSD · Verified sales 1.00 shares"
+        )
+        await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
+        const file = page.waitForEvent("download")
+        await button(page, "Download statement page").click()
+        const raw = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+        const report = JSON.parse(raw)
+        expect(report).toMatchObject({
+          wallet: account.wallet,
+          view: "open",
+          page: 1,
+          reachedEnd: false,
+        })
+        expect(report.rows[0].contributions).toMatchObject({
+          manualBuys: "2.00",
+          copyBuys: "3.00",
+          feesPusd: "0.03",
+          sales: "1.00",
+          remaining: null,
+        })
+        expect(raw).not.toContain(account.session)
+        expect(raw).not.toContain(links.positions.token)
+        expect(raw).not.toContain(second.wallet)
+      }
+      await statement.getByRole("button", { name: "Next page" }).click()
+      await expect(statement).toContainText(kind + " final")
+      await rejectPage("subject", name)
+      await expect(statement).toContainText("End of this feed")
+      await expect(statement).not.toContainText(kind + " first")
+      await statement.getByRole("button", { name: "First page" }).click()
+      await expect(statement).toContainText(kind + " first")
+    })
   }
   expect(continued).toEqual(["OPEN", "OPEN", "OPEN", "trades", "trades", "trades"])
   const before = firstReads
@@ -1849,37 +1851,39 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(statement).not.toContainText("Verified gross buys")
   await expect(statement).not.toContainText("Position first")
   for (const phase of ["mixed", "corrected"] as const) {
-    attribution = phase
-    await button(page, "Harbor").click()
-    await button(page, "Activity").click()
-    await statement.getByRole("combobox").click()
-    await page.getByRole("option", { name: "Open positions", exact: true }).click()
-    const manual = phase === "mixed" ? "2.00" : "3.00"
-    const unknown = phase === "mixed" ? "1.00" : "0.00"
-    await expect(statement).toContainText(
-      `Manual ${manual} shares · Copy 2.00 shares remaining · Outside this writer 1.00 · Unknown ${unknown}`
-    )
-    const file = page.waitForEvent("download")
-    await button(page, "Download statement page").click()
-    const data = JSON.parse(
-      Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
-    )
-    expect(data.rows[0]).toMatchObject({
-      shares: "6",
-      contributions: {
-        feesPusd: "0.03",
-        remaining: {
-          manual,
-          copy: "2.00",
-          outside: "1.00",
-          unknown,
+    await test.step("Statement attribution after " + phase + " receipts", async () => {
+      attribution = phase
+      await button(page, "Harbor").click()
+      await button(page, "Activity").click()
+      await statement.getByRole("combobox").click()
+      await page.getByRole("option", { name: "Open positions", exact: true }).click()
+      const manual = phase === "mixed" ? "2.00" : "3.00"
+      const unknown = phase === "mixed" ? "1.00" : "0.00"
+      await expect(statement).toContainText(
+        `Manual ${manual} shares · Copy 2.00 shares remaining · Outside this writer 1.00 · Unknown ${unknown}`
+      )
+      const file = page.waitForEvent("download")
+      await button(page, "Download statement page").click()
+      const data = JSON.parse(
+        Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+      )
+      expect(data.rows[0]).toMatchObject({
+        shares: "6",
+        contributions: {
+          feesPusd: "0.03",
+          remaining: {
+            manual,
+            copy: "2.00",
+            outside: "1.00",
+            unknown,
+          },
         },
-      },
+      })
+      await button(page, "Bay").click()
+      await button(page, "Positions").click()
+      await expect(statement).toContainText("Bay holding")
+      await expect(statement).not.toContainText("Reconciled receipts")
     })
-    await button(page, "Bay").click()
-    await button(page, "Positions").click()
-    await expect(statement).toContainText("Bay holding")
-    await expect(statement).not.toContainText("Reconciled receipts")
   }
   revoked = true
   await button(page, "Harbor").click()
@@ -3008,7 +3012,9 @@ test("one visible shell preserves a dirty private edit through both independent 
   ).toBe(false)
   await record.locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(note).toHaveCount(0)
-  await page.screenshot({ path: info.outputPath("library.png"), fullPage: true })
+  if (captureDiagnostics) {
+    await page.screenshot({ path: info.outputPath("library.png"), fullPage: true })
+  }
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()
@@ -3184,7 +3190,9 @@ test("public searches distinguish names and wallets and verify rules for just th
   await expect(page.getByText(/Final exception applies/)).toHaveText(terms)
   await expect(page.getByText(/Settlement and redeemability/)).toBeVisible()
   await page.setViewportSize({ width: 320, height: 780 })
-  await page.screenshot({ path: info.outputPath("rules.png"), animations: "disabled" })
+  if (captureDiagnostics) {
+    await page.screenshot({ path: info.outputPath("rules.png"), animations: "disabled" })
+  }
   expect(
     await page
       .getByRole("dialog", { name: "Market rules" })
@@ -3253,7 +3261,7 @@ test("copy result follows both wallet and attempt even when an earlier promise s
 test("replacing the editor subtree keeps pending and invalid input bound to the exact draft", async ({
   page,
 }, info) => {
-  const { saved, writes } = await setup(page)
+  const { saved } = await setup(page)
   await page.route("**/api/preview", (route) =>
     route.fulfill({
       json: {
@@ -3267,12 +3275,7 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
       },
     })
   )
-  await page.route("**/api/draft", (route) => {
-    saved.preview = "Inactive draft at $7.25"
-    return route.fallback()
-  })
-  await exerciseWorkbench(page, info, saved)
-  expect(writes).toHaveLength(1)
+  await exerciseWorkbench(page, info, saved, true)
 })
 
 for (const first of ["defaults", "draft"])
@@ -4156,7 +4159,10 @@ for (const rail of [false, true])
       await page.goBack()
       await expect(page.getByLabel("Total budget (USD)")).toHaveValue("50")
       await expect(page.getByLabel("Maximum per entry (USD)")).toHaveValue("5")
-      await expect(page.locator("#budget-review-" + b.address)).toBeFocused()
+      await expect(
+        page.locator("#budget-review-" + b.address),
+        rail ? "Rail keyboard return" : "Keyboard return"
+      ).toBeFocused()
       await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
       expect(requests).toHaveLength(2)
       await page.goto("/?tool=library")

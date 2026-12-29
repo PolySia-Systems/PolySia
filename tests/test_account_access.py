@@ -597,7 +597,8 @@ class InstalledOwner(TestCase):
                                 rules=dict(version=1,scope="all",clock="recorded",account_usd="10.00")))
         member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=address)
         plan = dict(subject=self.subject(row),maximum="10.00",fees="0.10",members=[member])
-        self.assertEqual(self.client.post("/api/allocation-review",json=plan|dict(maximum="10.01")).status_code,409)
+        self.assertEqual(self.client.post("/api/allocation-review",json=plan|dict(maximum="10.01")).status_code,409,
+                         msg="Deny an over-budget allocation before review")
         def review():
             return self.client.post("/api/allocation-review",json=plan).json()
         self.assertNotIn("permission",review())
@@ -637,7 +638,7 @@ class InstalledOwner(TestCase):
                 self.assertEqual(withdrawn,resolve(missing).json())
             finally:
                 release.set()
-            self.assertEqual(late.result().status_code,409)
+            self.assertEqual(late.result().status_code,409, msg="Withdrawal wins over a delayed confirmation")
             self.assertIsNone(result().json()["accepted"])
             funds.closed_only = True
         with patch.object(self.peer,"read",return_value=funds):
@@ -735,7 +736,8 @@ class InstalledOwner(TestCase):
             host["limit"].update(mandate=ref(),run=ref(),generation=serial,manual=manual_allowed)
             path.write_text(json.dumps(host))
             return self.client.post("/api/allocation-review",json=manual).json()
-        self.assertNotIn("permission",reoffer(2,False))
+        self.assertNotIn("permission",reoffer(2,False),
+                         msg="A new host generation still needs manual permission")
         revised = reoffer(2,True)
         self.assertEqual(revised["replaces"],dict(mandate=confirmation["mandate"],revision=2))
         self.assertEqual(revised["budgets"],{})
@@ -747,7 +749,8 @@ class InstalledOwner(TestCase):
         self.assertEqual(confirm().json(),responses[0].json())
         current = self.client.post("/api/orders",json=plan["subject"]).json()
         self.assertEqual((current["revision"],current["manual"],current["members"],current["records"]),(3,True,[],[]))
-        self.assertEqual(result().json()["accepted"]["request"],replacement["request"])
+        self.assertEqual(result().json()["accepted"]["request"],replacement["request"],
+                         msg="Read back the committed successor")
         self.assertEqual(resolve(confirmation["request"]).json()["accepted"],accepted["accepted"])
         paused = control|dict(operation=ref(),mandate=replacement["mandate"],revision=3)
         self.assertEqual(self.client.post("/api/order-control",json=paused).status_code,200)
@@ -768,10 +771,12 @@ class InstalledOwner(TestCase):
                                  operation=ref(),revision=4)).status_code,200)
             finally:
                 release.set()
-            self.assertEqual([r.result().status_code for r in requests],[409,409])
+            self.assertEqual([r.result().status_code for r in requests],[409,409],
+                             msg="Stop fences both in-flight successors")
         self.assertNotIn("permission",reoffer(3,True))
         self.assertEqual(confirm(**replacement).status_code,200)
-        self.assertEqual(result().json()["control"],"stopped")
+        self.assertEqual(result().json()["control"],"stopped",
+                         msg="A repeat cannot reopen the stopped mandate")
         from polysia import execution, execution_recovery
         self.peer.fence = execution.restrict_connection
         disconnected = self.client.post("/api/connection",json=dict(plan["subject"],operation=row["operation"],

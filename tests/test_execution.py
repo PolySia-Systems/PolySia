@@ -1815,16 +1815,6 @@ class Execution(TestCase):
         self.assertEqual(historical.dispatch(p,s,identity)["status"],"partial")
         self.assertEqual(p.admissions,[identity])
 
-    def test_single_http_order_authority_has_no_legacy_commands(self):
-        from polysia.web import application
-        app = application()
-        actions = {path for path in app.openapi()["paths"] if path.startswith("/api/order")}
-        self.assertEqual(actions,{"/api/orders","/api/order-review","/api/order-approve","/api/order-control",
-                                  "/api/order-attention"})
-        for path in app.openapi()["paths"]:
-            if path.startswith("/api/account-"):
-                self.assertEqual(path,"/api/account-section")
-
     def test_controls_win_before_recipient_acceptance(self):
         for control in ("stop","pause","tighten","handover"):
             with self.subTest(action=control), ThreadPoolExecutor(2) as pool:

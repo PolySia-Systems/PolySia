@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tests.coverage_changes import browser_inputs, changed_fields, changes, host_cases, python_declarations
+from tests.coverage_changes import browser_inputs, changed_fields, changes, host_cases, inventory, python_declarations
 
 
 class CoverageChanges(unittest.TestCase):
@@ -16,6 +16,20 @@ class CoverageChanges(unittest.TestCase):
                         original.replace("self.assertEqual(value, 2)", "pass")):
             self.assertTrue(list(changes(before, python_declarations(variant))))
         self.assertEqual(len(python_declarations(original * 2)["A.test_limit"]), 2)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "tools/tests/fixture.py"
+            path.parent.mkdir(parents=True)
+            path.write_text("class Shared:\n def setUp(self): self.fee = 1\n"
+                            " def confirm(self): self.assertGreater(self.fee, 0)")
+            before = inventory(root)
+            self.assertFalse(list(changes(before, inventory(root))))
+            path.write_text("class Shared:\n def setUp(self): self.fee = 0\n def confirm(self): pass")
+            self.assertEqual({key[1] for key, *_ in changes(before, inventory(root))},
+                             {"Shared.setUp", "Shared.confirm"})
+            path.unlink()
+            self.assertIn(("tools/tests/fixture.py", "Shared.confirm"),
+                          [key for key, *_ in changes(before, inventory(root))])
         fallback = original.replace("test_limit", "runTest")
         self.assertIn("A.runTest", python_declarations(fallback))
 
@@ -46,6 +60,16 @@ class CoverageChanges(unittest.TestCase):
             current.parent.mkdir(parents=True)
             current.write_text('test("kept", {plan:1}, fn); test("original", {plan:2}, fn);',
                               encoding="utf-8")
+            helper = current.with_name("verify-target.js")
+            helper.write_text("export function validate(x) { return x === 1 }")
+            baseline = inventory(root)
+            source = current.read_text()
+            current.write_text(source.replace("fn", "noop"))
+            helper.unlink()
+            self.assertEqual({key[0] for key, *_ in changes(baseline, inventory(root))},
+                             {"tests/host/verify-target.js", "tests/host/verify-target.test.js"})
+            self.assertIn(("tests/host/verify-target.js", "validate"), baseline)
+            current.write_text(source)
             before = host_cases(root)
             kept = ("tests/host/verify-target.test.js", "kept")
             original = ("tests/host/verify-target.test.js", "original")

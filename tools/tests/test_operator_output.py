@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
+from polysia.storage_schema import SCHEMA_VERSION
 
 
-READY = dict(ready=True, database="19.0", schema=14)
+READY = dict(ready=True, database="19.0", schema=SCHEMA_VERSION)
 
 
 class Terminal(StringIO):
@@ -31,6 +32,51 @@ class OperatorContract(unittest.TestCase):
         with (patch.object(sys, "platform", "linux"), patch("ops.platform.machine", return_value="x86_64"),
               patch("ops.shutil.which", return_value=None), self.assertRaisesRegex(ops.InstallError, "repeat Quick Install")):
             ops.check_install("example", 9100)
+
+    def test_ownership_timeouts_identify_the_operation_without_disclosing_inputs(self):
+        import workspace
+
+        secret = "PRIVATE-OWNERSHIP-MARKER"
+        project = "polysia-timeout-qa"
+        revision = "a" * 40
+        with (patch.dict(os.environ, {"DOCKER_HOST": "unix://" + secret}),
+              patch.object(sys, "platform", "linux"), patch("ops.platform.machine", return_value="x86_64"),
+              patch("ops.shutil.which", return_value=secret), patch("ops.status", return_value={}),
+              patch("pathlib.Path.read_text", return_value=revision), patch("ops.subprocess.run") as host,
+              patch("workspace.subprocess.check_output") as docker, patch("workspace.compose", return_value="{}"),
+              patch("workspace.resources", return_value=("image", {}, None, {})),
+              patch("ops.compose") as initialize, redirect_stdout(StringIO()) as stdout,
+              redirect_stderr(StringIO()) as stderr):
+            daemon = subprocess.TimeoutExpired(["docker", "info", secret], 15, output=secret, stderr=secret)
+            host.side_effect = [None, daemon]
+            with self.assertRaises(ops.InstallError) as first:
+                ops.setup(project)
+            self.assertIs(first.exception.__cause__, daemon)
+            self.assertIn("Docker daemon check", str(first.exception))
+            docker.assert_not_called()
+
+            host.side_effect = None
+            marker = subprocess.TimeoutExpired(["docker", "cp", secret], 10, output=secret, stderr=secret)
+            cleanup = subprocess.CalledProcessError(1, ["docker", "rm", secret], stderr=secret)
+            docker.side_effect = ["unix://local", "probe", marker, cleanup]
+            with self.assertRaises(ops.InstallError) as second:
+                ops.setup(project)
+            self.assertIs(second.exception.__cause__, marker)
+            self.assertIn("installation marker read", str(second.exception))
+            self.assertIn("Cleanup failed", stderr.getvalue())
+            initialize.assert_not_called()
+            for error, seconds in ((first.exception, 15), (second.exception, 10)):
+                self.assertIn(f"ownership check timed out after {seconds} s", str(error))
+                self.assertIn("Check local Docker", str(error))
+                self.assertNotIn(secret, str(error))
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertNotIn(secret, stderr.getvalue())
+
+            docker.side_effect = ["unix://local", "probe", ""]
+            with patch.object(workspace, "small_file", return_value=revision):
+                self.assertEqual(workspace.preflight(project, "setup"), "image")
+            docker.assert_called_with(["docker", "rm", "--volumes", "probe"], text=True,
+                                      timeout=15, stderr=subprocess.DEVNULL)
 
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
         with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image", False)),
@@ -133,12 +179,16 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(" ".join(human.stdout.split()), "OK HTTP ready | Shadow | PostgreSQL 19.0 | schema 14")
+        self.assertEqual(" ".join(human.stdout.split()), f"OK HTTP ready | Shadow | PostgreSQL 19.0 | schema {SCHEMA_VERSION}")
+        state.update(schema=14)  # Deliberately render a different server generation.
+        alternate = run("status")
+        self.assertEqual(alternate.returncode, 0)
+        self.assertIn("schema 14", " ".join(alternate.stdout.split()))
         state.update(ready=False, schema=999, error="schema_mismatch")
         mismatch = run("status", "--json")
         self.assertEqual(mismatch.returncode, 1)
         self.assertEqual(json.loads(mismatch.stdout), state)
-        state.update(schema=14)
+        state.update(schema=SCHEMA_VERSION)
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -150,7 +200,7 @@ class OperatorContract(unittest.TestCase):
         self.assertNotIn("\x1b", failed.stdout + machine.stdout)
         state.update(live_enabled=True)
         self.assertEqual(json.loads(run("status", "--json").stdout)["error"], "unexpected_service")
-        self.assertEqual(requests, ["/health"] * 5)
+        self.assertEqual(requests, ["/health"] * 6)
 
     def test_missing_or_different_preloaded_image_cannot_trigger_a_build(self):
         for image in (None, "sha256:" + "b" * 64):

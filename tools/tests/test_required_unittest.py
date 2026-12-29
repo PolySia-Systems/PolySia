@@ -139,6 +139,14 @@ class RequiredUnittest(unittest.TestCase):
             self.run_directory(directory, 1, "Unknown", "test_ok.py", "test_lost.py")
             other.write_text(good, encoding="utf-8")
             self.run_directory(directory, 0, "Ran 2 tests", "test_ok.py", "test_guard.py")
+            # Discovery is separate from execution and must preserve both module names.
+            other.write_text(good.replace("pass", "self.fail('must not run')"), encoding="utf-8")
+            probe = ("import sys; from pathlib import Path; from tests.required_unittest import check; "
+                     "print(check(Path(sys.argv[1]), plan=True))")
+            result = subprocess.run([sys.executable, "-B", "-c", probe, directory], capture_output=True,
+                                    text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "['test_guard.A.test_valid', 'test_ok.A.test_valid']")
 
     def test_loaded_diagnostics_drain_on_exit_without_hiding_failure(self):
         for body, expected in (("pass", 0), ("self.fail()", 1)):

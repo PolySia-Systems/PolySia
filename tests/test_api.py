@@ -27,6 +27,17 @@ ORIGIN = "http://localhost"
 EDIT = dict(family="predictions", address=WALLETS[0], revision=1, label="L" * 80, visible=True)
 
 
+def assert_command_policy(case, paths):
+    # Independent of the general manifest, even when a new endpoint is documented.
+    for path, group in paths.items():
+        if path.startswith(("/api/order", "/api/account-")):
+            case.assertTrue(group, path)
+    commands = {method.upper() + " " + path for path, group in paths.items()
+                if path.startswith(("/api/order", "/api/account-")) for method in group}
+    case.assertEqual(commands, {"GET /api/order-attention", "POST /api/orders", "POST /api/order-review",
+                                "POST /api/order-approve", "POST /api/order-control", "POST /api/account-section"})
+
+
 class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -104,7 +115,12 @@ class Api(unittest.TestCase):
 
         state = dict(application="polysia", environment="polysia-qa", mode="shadow", live_enabled=False,
                      ready=True, core_ready=True, release=foundation.installed_release(), database="19",
-                     schema=14, python="3")
+                     schema=foundation.SCHEMA_VERSION, python="3")
+        with patch.object(foundation, "status", return_value=state), patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="0"):
+            healthy = self.client.get("/health")
+            self.assertEqual(healthy.status_code, 200)
+            self.assertTrue(healthy.json()["ready"])
+            self.assertEqual(healthy.json()["schema"], foundation.SCHEMA_VERSION)
         with patch.object(foundation, "status", return_value=state), patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
             reply = self.client.get("/health")
             self.assertEqual(reply.status_code, 503)
@@ -128,6 +144,7 @@ class Api(unittest.TestCase):
         methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
         reviewed = Path(__file__).with_name("http-surface.txt").read_text().splitlines()
         self.assertCountEqual(methods, reviewed)
+        assert_command_policy(self, paths)
         route = research.router.routes[0]
         with (
             patch.object(research.router, "routes", [*research.router.routes, route]),

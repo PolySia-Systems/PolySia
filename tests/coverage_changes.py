@@ -11,10 +11,10 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from .required_unittest import sources, test_name
+from .required_unittest import test_name
 
 
-def python_declarations(source):
+def python_declarations(source, *, support=False):
     """Keep alternatives and body changes visible without importing either revision."""
     declarations = {}
 
@@ -28,13 +28,20 @@ def python_declarations(source):
             self.owner = parent
 
         def visit_FunctionDef(self, node):
-            if test_name(node.name):
+            if support or test_name(node.name):
                 digest = sha256(ast.dump(node).encode()).hexdigest()
                 declarations.setdefault(self.owner + node.name, []).append(digest)
+            if support:
+                # The residual tree covers imports, class bases, guards and fixture constants.
+                node.body = []
+                node.decorator_list = []
 
         visit_AsyncFunctionDef = visit_FunctionDef
 
-    Visitor().visit(ast.parse(source))
+    tree = ast.parse(source)
+    Visitor().visit(tree)
+    if support:
+        declarations["<module>"] = sha256(ast.dump(tree).encode()).hexdigest()
     return declarations
 
 
@@ -63,9 +70,18 @@ def browser_inputs(root):
 def inventory(root):
     cases = host_cases(root) | browser_inputs(root)
     for folder in ("tests", "tools/tests"):
-        for path, _ in sources(root / folder):
-            for name, bodies in python_declarations(path.read_bytes()).items():
+        for path in (root / folder).rglob("*.py"):
+            for name, bodies in python_declarations(path.read_bytes(), support=True).items():
                 cases[path.relative_to(root).as_posix(), name] = bodies
+    for path in (root / "tests/host").rglob("*"):
+        if path.suffix in {".js", ".cjs", ".mjs", ".json"} and "node_modules" not in path.parts:
+            # A file digest catches changes outside a test too. Names are review hints only.
+            source = path.read_bytes()
+            names = re.findall(r"^(?:export )?(?:async )?function (\w+)", source.decode("utf-8"), re.M)
+            label = ", ".join(names) or "host source"
+            cases[path.relative_to(root).as_posix(), label] = sha256(source).hexdigest()
+    for path in (root / "tools/tests").rglob("*.ps1"):
+        cases[path.relative_to(root).as_posix(), "launcher fixture"] = sha256(path.read_bytes()).hexdigest()
     return cases
 
 
@@ -111,8 +127,18 @@ if __name__ == "__main__":
     new, after, current_contracts = revision(head)
     for field in changed_fields(previous_contracts, current_contracts):
         print("REVIEW contract", json.dumps(field))
-    for key, previous, current in changes(before, after):
-        print("REVIEW", key, previous, "->", current)
+    touched = {}
+    for (path, name), previous, current in changes(before, after):
+        action = "added" if previous is None else "removed" if current is None else "changed"
+        if isinstance(previous, int) or isinstance(current, int):
+            action += f" plan {previous} -> {current}"
+        if name == "host source" and path.endswith(".test.js"):
+            titles = {title for (file, title), count in before.items()
+                      if file == path and isinstance(count, int) and after.get((file, title)) == count}
+            name = ", ".join(sorted(titles)) or name
+        touched.setdefault(path, []).append(f"{name} ({action})")
+    for path, entries in touched.items():
+        print("REVIEW", path, json.dumps(entries))
     # Git renders the source diff in the review. Do not copy fixture bodies into public logs.
     subprocess.run(["git", "diff", "--no-ext-diff", "--no-color", "--stat", old, new,
                     "--", "contracts/", "frontend/tests", "frontend/playwright.config.ts",
