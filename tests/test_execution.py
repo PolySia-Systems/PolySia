@@ -1524,6 +1524,68 @@ class Execution(TestCase):
             self.assertEqual(peer.admissions,[key] if racing and sent else [])
             self.assertNotIn(key,desk.pending())
 
+    def test_idle_poll_skips_history_and_prioritizes_wallet_recovery(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from polysia import execution_session as session
+
+        writer, mandate = ref(), ref()
+        grant = SimpleNamespace(reference=mandate, strategies={}, actions=[])
+        wallet = "0x"+"7"*40
+        runner = session.Session.__new__(session.Session)
+        runner.check,runner.owner,runner.subject = Mock(),SimpleNamespace(wallet=wallet),Mock()
+        runner.limit = SimpleNamespace(writer=writer,mandate=mandate)
+        runner.coverage = runner.last_recheck = None
+        runner.last_poll = session.now()
+        runner.stop = Mock()
+        active = False
+
+        @contextmanager
+        def local():
+            nonlocal active
+            active = True
+            try:
+                yield db
+            finally:
+                active = False
+
+        with (connect() as db, patch.object(session,"connect",local),
+              patch.object(session.host,"Host") as host, patch.object(run,"usage") as history,
+              patch.object(session.orders,"expire_unsent",return_value=True) as expire):
+            db.execute("CREATE TEMP TABLE execution_accounts(wallet text,paused bool,stopped bool)")
+            db.execute("INSERT INTO execution_accounts VALUES(%s,false,false)", (wallet,))
+            db.execute("CREATE TEMP TABLE execution_intents(id uuid,wallet text,status text,approved jsonb)")
+            peer = host.return_value.receiver.return_value
+            peer.grant = grant
+            for _ in range(10):
+                self.assertFalse(runner.refresh())
+            grant.strategies = {"a":1}
+            with patch.object(runner,"observe") as observe:
+                self.assertTrue(runner.refresh())
+                observe.assert_not_called()
+                runner.last_poll -= 5000
+                self.assertTrue(runner.refresh())
+                observe.assert_called_once_with(peer,False)
+            for other_writer,other_grant in ((ref(),mandate),(writer,ref()),(writer,mandate)):
+                reservation = ref()
+                db.execute("""INSERT INTO execution_intents VALUES(%s,%s,'reserved',
+                    jsonb_build_object('writer',%s::text,'mandate',%s::text))""",
+                    (reservation,wallet,other_writer,other_grant))
+            disputed = ref()
+            db.execute("INSERT INTO execution_intents VALUES(%s,%s,'disputed','{}')",(disputed,wallet))
+            runner.reconcile = Mock(side_effect=lambda *_:self.assertFalse(active))
+            self.assertTrue(runner.refresh())
+            runner.reconcile.assert_called_once_with(peer,disputed)
+            db.execute("UPDATE execution_intents SET status='closed' WHERE id=%s",(disputed,))
+            self.assertTrue(runner.refresh())
+            expire.assert_called_once_with(peer,runner.subject,reservation,dict(writer=writer,mandate=mandate))
+            db.execute("UPDATE execution_accounts SET stopped=true")
+            self.assertTrue(runner.refresh())
+            runner.stop.set.assert_called_once()
+            expire.assert_called_once()
+            history.assert_not_called()
+
     def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
         from contextlib import ExitStack, nullcontext
         from types import SimpleNamespace
@@ -1598,7 +1660,7 @@ class Execution(TestCase):
             stack.enter_context(patch.object(session.host, "writer_session", return_value=writer))
             owner = access.selected(peer, db, subject)
             proof = SimpleNamespace(installation=subject.lifetime, operation=owner.operation,
-                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer))
+                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer, mandate=peer.grant.reference))
             stopped = session.Session(None, owner, proof, peer)
             stopped.stop.set()
             measuring = True
