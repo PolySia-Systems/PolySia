@@ -8895,6 +8895,9 @@
             "title": "Per Order",
             "type": "string"
           },
+          "quote_fees": {
+            "$ref": "#/components/schemas/QuoteFees"
+          },
           "quote_ms": {
             "title": "Quote Ms",
             "type": "integer"
@@ -9157,6 +9160,9 @@
             ],
             "title": "Outcome",
             "type": "integer"
+          },
+          "quote_fees": {
+            "$ref": "#/components/schemas/QuoteFees"
           },
           "quote_ms": {
             "title": "Quote Ms",
@@ -11184,6 +11190,39 @@
         "title": "Quote",
         "type": "object"
       },
+      "QuoteFees": {
+        "additionalProperties": false,
+        "properties": {
+          "estimated": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Estimated",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Shares",
+            "type": "string"
+          },
+          "simulated": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Simulated",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shares",
+          "price",
+          "simulated",
+          "estimated"
+        ],
+        "title": "QuoteFees",
+        "type": "object"
+      },
       "Ranking": {
         "additionalProperties": false,
         "properties": {
@@ -11878,6 +11917,18 @@
             "format": "uuid",
             "title": "Operation",
             "type": "string"
+          },
+          "resolves": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolves"
           },
           "subject": {
             "$ref": "#/components/schemas/Subject"

@@ -43,6 +43,10 @@ def posting_reference(row, *, provider=False):
         trade = _trade.validate_python(row["trade"])
     except ValueError as exc:
         raise Withheld("Invalid posting reference") from exc
+    if "correction" in row:
+        require(provider and row["kind"] == "settled" and canonical_id(row["correction"]),
+                "Invalid settlement correction")
+        return f"adjusted:{row['correction']}:{venue}:{trade}"
     return f"{row['kind']}:{venue}:{trade}"
 
 

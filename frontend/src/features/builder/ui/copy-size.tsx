@@ -294,7 +294,8 @@ export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" |
                   "Checking simulated costs…"
                 )}
                 <br />
-                Cap <MetricValue kind="amount" value={plan.entry_usd} /> USD · 1% fee on gross
+                Cap <MetricValue kind="amount" value={plan.entry_usd} /> simulated USD · 1% fee on
+                gross at the observed top of book
               </p>
               {s.input.address && !s.addresses.includes(s.input.address) && (
                 <p className="text-caption">

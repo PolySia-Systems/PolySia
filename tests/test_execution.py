@@ -169,6 +169,39 @@ class SpendReceiver(Receiver):
         run.provision(self,subject)
         return subject
 
+    def dispatched_buy(self, *, sales=False, foreign_wallet=None):
+        from polysia import execution_orders as desk
+        peer = self
+        subject = peer.offer([], sales=sales, maximum="20.00" if sales else "12.00")
+        instruction, key, trade = peer.manual("8" if sales else "4"), ref(), ref()
+        venue = "0x"+uuid4().hex+uuid4().hex
+        approved, proof = run.review_immediate(peer,subject,instruction,key)
+        run.review_immediate(peer,subject,instruction,key,review=proof)
+        desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
+
+        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False, terminal=True):
+            empty = size=="0"
+            cancelled = D(size)*D("0.4") < D(approved["order"]["signed"]["amount"])
+            events = ["OrderSubmitted","OrderAccepted"]
+            if not empty:
+                events.append("OrderFilled")
+            if cancelled:
+                events.append("OrderCanceled")
+            facts = dict(size=size,price="0.4",fee=fee)
+            peer.native_receipt = lambda *_: dict(intent=key,review=proof,wallet=subject.wallet,
+                grant_revision=approved["grant_revision"],venue_order=venue,cancelled=cancelled,
+                result=dict(status="CANCELED" if cancelled else "FILLED",events=events,
+                    fills=[] if empty else [dict(trade_id=trade,**facts)]))
+            peer.readback = lambda *_: dict(wallet=foreign_wallet if foreign else subject.wallet,
+                session=subject.session,identity=key,venue_order=venue,asset="8090",
+                condition=approved["condition"],currency="pUSD",terminal=terminal,complete=True,
+                authoritative=True,cumulative=size,resolves=resolves,fills=[] if empty else [
+                    dict(trade=trade,state=state,balance_verified=state=="confirmed",**facts)])
+            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
+                action="reconcile",mandate=peer.grant.reference))
+
+        return peer,subject,key,reconcile
+
     def manual(self, nominal="10.00"):
         return run.ManualBuy(id=ref(),wallet=self.grant.wallet,asset=self.grant.assets[0],
                              limit="0.50",nominal=nominal,maximum="6.00")
@@ -869,38 +902,9 @@ class Execution(TestCase):
                                             (key,)).fetchone(),("uncertain",True))
 
     def dispatched_buy(self, *, sales=False):
-        from polysia import execution_orders as desk
         peer = SpendReceiver()
         self.addCleanup(self.cleanup,peer)
-        subject = peer.offer([], sales=sales, maximum="20.00" if sales else "12.00")
-        instruction, key, trade = peer.manual("8" if sales else "4"), ref(), ref()
-        venue = "0x"+uuid4().hex+uuid4().hex
-        approved, proof = run.review_immediate(peer,subject,instruction,key)
-        run.review_immediate(peer,subject,instruction,key,review=proof)
-        desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
-
-        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False, terminal=True):
-            empty = size=="0"
-            cancelled = D(size)*D("0.4") < D(approved["order"]["signed"]["amount"])
-            events = ["OrderSubmitted","OrderAccepted"]
-            if not empty:
-                events.append("OrderFilled")
-            if cancelled:
-                events.append("OrderCanceled")
-            facts = dict(size=size,price="0.4",fee=fee)
-            peer.native_receipt = lambda *_: dict(intent=key,review=proof,wallet=subject.wallet,
-                grant_revision=approved["grant_revision"],venue_order=venue,cancelled=cancelled,
-                result=dict(status="CANCELED" if cancelled else "FILLED",events=events,
-                    fills=[] if empty else [dict(trade_id=trade,**facts)]))
-            peer.readback = lambda *_: dict(wallet=self.subject.wallet if foreign else subject.wallet,
-                session=subject.session,identity=key,venue_order=venue,asset="8090",
-                condition=approved["condition"],currency="pUSD",terminal=terminal,complete=True,
-                authoritative=True,cumulative=size,resolves=resolves,fills=[] if empty else [
-                    dict(trade=trade,state=state,balance_verified=state=="confirmed",**facts)])
-            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
-                action="reconcile",mandate=peer.grant.reference))
-
-        return peer,subject,key,reconcile
+        return peer.dispatched_buy(sales=sales, foreign_wallet=self.subject.wallet)
 
     def test_partial_provider_receipt_after_rename_stays_with_original_grant(self):
         import json
@@ -1559,33 +1563,15 @@ class Execution(TestCase):
                     self.component_sale(case, lost, quantity, price, fee, proceeds)
 
     def component_sale(self, case, lost, quantity, price, fee, proceeds):
-        import json
-        from pathlib import Path
-        import subprocess
-        import sys
-        from tempfile import TemporaryDirectory
+        from tests.installed_orders import native_sale
         from types import SimpleNamespace
         from polymarket.models.clob.account import ClobTrade, OpenOrder
         from polysia import execution_orders as desk, execution_recovery as recovery
         from tests.native_receiver import component_trade
 
-        peer, subject, opening, reconcile = self.dispatched_buy(sales=True)
-        reconcile("10")
-        peer.owned = "10"
-        peer.venue.fee_rate = "0.07"
-        peer.venue.maker_rebate, peer.venue.opposite_asset = "0.15", "8091"
-        key = ref()
-        sell = run.ManualSell(id=ref(), wallet=subject.wallet, asset="8090", opening=opening,
-                              limit="0.40", nominal="10", maximum_fee="0.18")
-        approved, proof = run.review_immediate(peer, subject, sell, key)
-        run.review_immediate(peer, subject, sell, key, review=proof)
-        with TemporaryDirectory() as folder:
-            output = Path(folder)/"receipt"
-            child = subprocess.run([sys.executable, "-m", "tests.native_receiver", key,
-                case + ("-lost" if lost else ""), str(output)], timeout=25, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-            self.assertEqual(child.returncode, 79 if lost else 0)
-            data = json.loads(output.read_text())
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject, key, approved, data = native_sale(peer, case, lost)
         self.assertEqual([(a["side"], a["maker"], a["taker"]) for a in data["attempts"]],
                          [("SELL", "10000000", "4000000")])
         self.assertNotIn(key, desk.pending())
@@ -1633,6 +1619,46 @@ class Execution(TestCase):
                          tuple(map(D, (quantity, price, fee, proceeds))))
         self.assertEqual(D(approved["order"]["signed"]["amount"])-D(fill["quantity"]), 2 if case=="S5" else 0)
         self.assertNotIn(key, desk.pending())
+        if case == "S3" and lost:
+            # A temporary loss of the breakdown cannot erase prior evidence.
+            original = legs[0]
+            legs[0] = original.model_copy()
+            legs[0]._components = None
+            with self.assertRaises(run.Withheld):
+                reload()
+            self.assertEqual(next(r for r in desk.report(peer, subject).records if r.intent == key).status, "closed")
+            corrected = component_trade("S4", subject.wallet, venue, trade)
+            corrected.update(match_time=str(when), last_update=str(when+1))
+            legs[:] = access.ledger.legs(ClobTrade.model_validate(corrected), grant)
+            with self.assertRaises(run.Withheld):
+                reload()
+            reported = next(r for r in desk.report(peer, subject).records if r.intent == key)
+            self.assertEqual((reported.status, D(reported.fills[0].cost)), ("disputed", D(proceeds)))
+            self.assertEqual(D(reported.disputed_report.fills[0].fee), D(".16933"))
+            command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                operation=ref(), mandate=peer.grant.reference, resolves=reported.disputed_report.reference)
+            def resolve(body):
+                desk.recover(peer, body, provider=peer, active=lambda: True)
+            with self.assertRaises(run.Withheld):
+                resolve(command)
+            peer.inspect_order = lambda *a, **k: (report, legs, D("15.930670"), positions)
+            with self.assertRaises(run.Withheld):
+                resolve(command.model_copy(update={"resolves":ref()}))
+            resolve(command)
+            resolve(command)
+            reload()
+            with connect() as db:
+                updated = run.postings(db, subject.wallet, key)[key]
+                self.assertEqual(list(updated), [trade])
+                self.assertEqual(D(updated[trade]["cost"])-D(fill["cost"]), D("-0.000070"))
+                item, = [i for i in recovery.ledger(db)["intents"] if i["id"] == key]
+                journal = [v for v, in db.execute("""SELECT evidence FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""", (key,))]
+            self.assertEqual(journal[:len(events)], events)
+            self.assertEqual(sum("correction" in event for event in journal), 1)
+            self.assertEqual(recovery.commitment(item, journal, {}), ("closed", D(0), updated))
+            with self.assertRaises(ValueError):
+                recovery.commitment(item, [e for e in journal if e["kind"] != "resolution"], {})
 
     def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
         self.native_settlement("recovered")
@@ -1870,6 +1896,11 @@ class Execution(TestCase):
         if initially_empty is not None:
             from polysia import execution_recovery
             initial = "empty" if initially_empty else "complete"
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                    (intent,)).fetchone(), ("uncertain", D(approved["reserve"])))
+                self.assertFalse(run.postings(db,subject.wallet,intent))
+                self.assertIsNotNone(run.acknowledgment(db,subject,intent))
             if unavailable and unavailable!="transaction":
                 mode = "later-"+("complete" if initially_empty else "empty")
                 with self.assertRaises((run.Withheld,run.WorkspaceError)):
@@ -1884,6 +1915,11 @@ class Execution(TestCase):
                 original = run.latest_link(db,subject,intent)
                 self.assertEqual(run.original(db,recorded,intent)[0],"closed")
                 self.assertEqual(len(original["result"]["fills"]),int(not initially_empty))
+                self.assertEqual(db.execute("SELECT reserve FROM execution_intents WHERE id=%s",
+                    (intent,)).fetchone(), (D(0),))
+                if initially_empty:
+                    self.assertTrue(original["cancelled"])
+                    self.assertFalse(run.postings(db,subject.wallet,intent))
             # Cash moving independently of an unchanged receipt is not a new order result.
             mode = "later-"+initial
             reload()

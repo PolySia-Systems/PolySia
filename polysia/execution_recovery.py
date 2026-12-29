@@ -67,15 +67,25 @@ def commitment(row, events, venues):
                 require(not dispatched.get("native_client") or ack and ack.venue_order==binding.venue_order,
                         "Native order identity missing or changed")
                 if binding.result.recovered:
-                    require(ack and dispatched.get("native_client") and kind=="native",
+                    require(ack and dispatched.get("native_client") and (kind=="native" or
+                            corrected_native and conflict["native"]==binding.model_dump()),
                             "Missing original adapter acceptance")
             native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
-            if kind == "fill":
+            if "correction" in entry:
+                prior = fills.get(trade)
+                require(provider and kind == "settled" and corrected_native and binding.result.recovered
+                        and conflict["reference"] == entry["correction"] and prior and prior["kind"] == "settled"
+                        and entry["venue_order"] == prior["venue_order"] == binding.venue_order
+                        and D(entry["quantity"]) == D(prior["quantity"]) and entry.get("components")
+                        and prior.get("correction") != entry["correction"] and trade in transactions,
+                        "Unverified settlement correction")
+            if kind == "fill" or "correction" in entry:
                 fill = (desk.StoredExecution if provider else orders.MatchedTrade).model_validate(entry)
                 values = D(fill.quantity), D(fill.price), D(fill.fee)
-                require(native is not None and trade not in fills and fill.side == order["side"]
+                require(native is not None and ("correction" in entry or trade not in fills)
+                        and fill.side == order["side"]
                         and orders.trade_cost(order, *values, components=fill.components if provider else None)
                         == D(fill.cost), "Invalid posting.")
                 posted[trade] = values
@@ -123,7 +133,9 @@ def commitment(row, events, venues):
                         "Resolution differs from the original order")
                 if corrected_native:
                     require(reply.terminal and reply.resolves==entry["conflict"] and all(
-                        (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled")
+                        (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled"
+                         and orders.access.ledger.compatible_components(fills[f.trade], order["asset"],
+                                                                      reply.components.get(f.trade)))
                         or (f.state=="failed" and fills[f.trade]["kind"]=="void") for f in reply.fills),
                         "Correction missing settlement evidence")
                 orders.verify_coverage(native, posted, reply.terminal)

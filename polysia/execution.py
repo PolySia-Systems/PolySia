@@ -1577,7 +1577,10 @@ def receive_link(db, subject, identity, approved, reply, native, hold, previous)
     """Keep the original immutable. Only a scoped, final resolution can supersede it."""
     check_native_link(native, approved, reply.venue_order)
     captured = captured_link(db,subject,identity)
-    require(not captured or native==captured, "Native receipt does not match the admitted writer")
+    if captured and native != captured:
+        require(hold and reply.resolves == hold["reference"] and native["result"].get("recovered")
+                and hold.get("native") == native and previous == captured,
+                "Native receipt does not match the admitted writer")
     if hold and "native" in hold:
         require(hold["native"]["venue_order"] == reply.venue_order,"Different physical order")
     if previous is None:
@@ -1878,11 +1881,19 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
             row["components"] = [part.model_dump() for part in components[fill.trade]]
         prior = previous.get(fill.trade)
         if prior:
-            require(access.ledger.compatible_components(prior, order["asset"], components.get(fill.trade)),
-                    "Conflicting maker executions")
-            require(prior["venue_order"]==reply.venue_order and
-                    all(D(prior[k])==D(row[k]) for k in ("cost","quantity","price","fee")),
-                    "Conflicting fill attribution")
+            require(prior["venue_order"] == reply.venue_order, "Conflicting fill attribution")
+            compatible = (access.ledger.compatible_components(prior, order["asset"], components.get(fill.trade))
+                          and all(D(prior[k]) == D(row[k]) for k in ("cost","quantity","price","fee")))
+            if not compatible:
+                # A replacement is absolute. Consumers fold one value per
+                # (intent, venue order, trade), preserving the original posting.
+                require(corrected and resolving and reply.resolves and fill.balance_verified
+                        and fill.state == "confirmed" and prior["kind"] == "settled"
+                        and D(prior["quantity"]) == D(row["quantity"]) and fill.trade in components,
+                        "Conflicting fill attribution")
+                final = dict(row, kind="settled", correction=reply.resolves)
+                record(db, subject.wallet, posting_reference(final, provider=True), final, identity)
+                continue
             row = dict(prior,kind="fill")
         else:
             record(db,subject.wallet,posting_reference(row,provider=provider),row,identity)

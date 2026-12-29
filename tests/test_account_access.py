@@ -1594,15 +1594,8 @@ class InstalledOwner(TestCase):
         async def trades(_):
             yield page([])
 
-        async def pages(client, address, start, end, cursor):
-            self.assertEqual(address, wallet)
-            if start > int(observed.timestamp()):
-                yield page([])
-                return
-            for i in range(int(cursor or 0), 5):
-                event = SimpleNamespace(wallet=wallet, type="DEPOSIT", timestamp=observed-timedelta(seconds=i),
-                                        transaction_hash="0x"+str(i+1)*64, amount=Decimal("2.50"))
-                yield page([event], str(i+1) if i < 4 else "4" if fault else None)
+        from tests.installed_orders import wallet_pages
+        pages = wallet_pages(wallet, observed, lambda: fault)
 
         def visit():
             reply = self.client.post("/api/account-section", json=dict(self.subject(row), section="history"))

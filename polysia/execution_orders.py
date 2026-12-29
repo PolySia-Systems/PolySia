@@ -468,6 +468,7 @@ class RestrictOrders(Strict):
 
 class ReconcileOrder(orders.Recheck):
     mandate: Identifier
+    resolves: Identifier | None = None
 
 
 class CancelOrder(orders.Cancel):
@@ -494,7 +495,15 @@ class Allocation(Strict):
     held: bool
 
 
+class QuoteFees(Strict):
+    shares: Money
+    price: Money
+    simulated: Money
+    estimated: Money
+
+
 class OrderTerms(Strict):
+    quote_fees: QuoteFees = Field(default=None, exclude_if=is_none)
     intent: Identifier
     origin: Literal["manual","copy"]
     action: str
@@ -536,6 +545,7 @@ class ExecutionLeg(Strict):
 
 
 class StoredExecution(ExecutionLeg):
+    correction: Identifier = Field(default=None, exclude_if=is_none)
     components: access.ledger.Components = Field(default=None, exclude_if=is_none)
 
 
@@ -683,7 +693,13 @@ def describe(approved):
     order = approved["order"]
     signal = approved["venue"].get("signal")
     unit, bound = orders.signed_quantity(approved)
-    return dict(intent=order["id"], origin=approved["origin"], action=approved["source_action"],
+    side = "bid" if unit == "shares" else "ask"
+    price = D(order["book"][side])
+    size = min(D(order["size"]), D(order["book"][side + "_size"]))
+    quote_fees = QuoteFees(shares=stamp(size.normalize()), price=stamp(price.normalize()),
+        simulated=stamp(orders.pricing.fee(size * price)),
+        estimated=format(orders.recovered_fee(order, size, price), ".6f"))
+    return dict(quote_fees=quote_fees, intent=order["id"], origin=approved["origin"], action=approved["source_action"],
                 opening=orders.sale_opening(approved),exit_reason=approved.get("exit_reason"),
                 member=approved.get("draft"), leader=signal["leader"] if signal else None,
                 source_ms=signal["source_ms"] if signal else None, asset=order["asset"],
@@ -882,7 +898,7 @@ def report(peer, subject):
                                        timing=receipt_timing(approved,timings[key]),
                                        run=original.run,mandate=original.reference,per_order=original.per_order,
                                        strategy_run=approved.get("strategy_run"),
-                                       fills=[StoredExecution.model_validate(row).model_dump(exclude={"components"})
+                                       fills=[StoredExecution.model_validate(row).model_dump(exclude={"components","correction"})
                                               for row in fills.get(key,{}).values()],
                                        **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
@@ -1094,8 +1110,10 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
     pending = expected is None
-    recovering = pending or expected.keys()!={leg.trade for leg in legs}
-    if recovering:
+    changed = not pending and any(leg._components and leg.state == "CONFIRMED" and
+        expected.get(leg.trade) != (D(leg.shares), D(leg.price),
+            orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components)) for leg in legs)
+    if pending or changed or expected.keys()!={leg.trade for leg in legs}:
         ack = NativeAcknowledgment.model_validate(native.model_dump(exclude={"result","cancelled"}))
         native = acknowledged_result(approved,dispatch,ack,report,legs)
         expected = orders.native_fills(approved,native.model_dump())
@@ -1148,10 +1166,11 @@ def provider_result(provider, subject, approved, dispatch, native, active):
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):
     return reconcile(peer,body.subject,body.mandate,body.intent,operation=body.operation,
-                     evidence=evidence,provider=provider,active=active)
+                     evidence=evidence,provider=provider,active=active,resolves=body.resolves)
 
 
-def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None, provider=None, active=None):
+def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None, provider=None, active=None,
+              resolves=None):
     """Resolve both worker and owner reads against the original authorized instruction."""
     transactions = None
 
@@ -1222,6 +1241,14 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
             prior = orders.postings(db, subject.wallet, identity).get(identity, {})
             require(all(not prior.get(f.trade, {}).get("components") or f.trade in reply.components
                         for f in reply.fills), "Await the complete maker breakdown")
+        if resolves:
+            require(operation and captured and provider is not None and active and active()
+                    and orders.original(db, subject, identity)[0] == "disputed"
+                    and orders.conflict(db, identity)["reference"] == resolves
+                    and reply.terminal and reply.conclusive
+                    and all(f.state == "confirmed" and f.balance_verified for f in reply.fills),
+                    "Recheck the original dispute against verified settlement")
+            reply.resolves = resolves
         if native.result.recovered:
             require(provider is not None and record[1].get("native_client") is True
                     and orders.acknowledgment(db,recorded,identity)==native.model_dump(exclude={"result","cancelled"}),

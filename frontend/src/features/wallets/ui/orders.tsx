@@ -44,9 +44,51 @@ function Terms({ order }: { order: OrderTerms }) {
         )}
         Action {order.action}
       </p>
+      {order.quote_fees && (
+        <p className="text-muted-foreground tabular-nums">
+          At the reviewed top of book · {order.quote_fees.shares} shares at {order.quote_fees.price}{" "}
+          · Estimated taker fee {order.quote_fees.estimated} pUSD · Shadow model{" "}
+          {order.quote_fees.simulated} simulated USD. Neither estimate is a settled charge.
+        </p>
+      )}
       <p className="text-muted-foreground">
         Market {order.condition} · Quote {time(order.quote_ms)}
       </p>
+    </div>
+  )
+}
+
+function Progress({ order }: { order: Extract<OrderTerms, { status: string }> }) {
+  const sale = order.unit === "shares"
+  const terminal = order.status === "closed" || order.status === "settling"
+  const matched = order.fills.reduce((sum, fill) => sum + exact(fill.quantity), 0n)
+  const settled = order.fills.reduce(
+    (sum, fill) => sum + (fill.kind === "settled" ? exact(fill.quantity) : 0n),
+    0n
+  )
+  return (
+    <div role="status" className="grid gap-1 tabular-nums">
+      <h3>
+        {order.status === "uncertain" ? "Order status unknown. It may still fill." : order.status}
+        {!sale && <> · Reserved {order.reserve} pUSD</>}
+      </h3>
+      {sale && terminal && (
+        <p>
+          Matched {decimal(matched)} of {order.signed} shares · Cancelled{" "}
+          {decimal(exact(order.signed) - matched)} · Sold {decimal(settled)}.
+        </p>
+      )}
+      {sale && !terminal && order.status !== "withheld" && (
+        <p>Keep {order.signed} shares set aside until the sale is verified.</p>
+      )}
+      {order.status === "closed" && !order.fills.length && <p>Cancelled without a fill.</p>}
+      {order.status === "settling" && <p>Order ended. Settlement pending.</p>}
+      {["uncertain", "partial", "settling"].includes(order.status) && (
+        <p>
+          Do not resend. The connected worker rechecks automatically while authorized. Check this
+          order again after reconnecting.
+        </p>
+      )}
     </div>
   )
 }
@@ -172,7 +214,8 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
                 (magnitude % quantity ? "≈ " : "") +
                 decimal(magnitude / quantity) +
                 " pUSD per share"}{" "}
-            · Fees {decimal(fees)} pUSD
+            · Fees {decimal(fees)} pUSD{" "}
+            {fills.some((f) => f.kind === "fill") ? "including pending charges" : "settled"}
           </p>
         )}
         <p>
@@ -670,11 +713,8 @@ export function Orders({ subject }: { subject: Subject }) {
         )
       )}
       {book.records.map((r) => (
-        <article key={r.intent} className="border-t pt-3 grid gap-2">
-          <h3>
-            {r.status === "uncertain" ? "Order status unknown. It may still fill." : r.status} ·
-            Reserved {r.reserve} pUSD
-          </h3>
+        <article key={r.intent} className="border-t pt-3 grid gap-2 wrap-anywhere">
+          <Progress order={r} />
           <Terms order={r} />
           <Timing order={r} />
           {r.strategy_run && (
@@ -734,6 +774,10 @@ export function Orders({ subject }: { subject: Subject }) {
                     Reported order {r.disputed_report.venue_order} · Dispute{" "}
                     {r.disputed_report.reference}
                   </p>
+                  <p>
+                    Recheck this dispute to apply a verified correction. The original receipt stays
+                    on file. No new order will be sent.
+                  </p>
                   {r.disputed_report.fills.map((fill, i) => (
                     <p key={i}>
                       Reported {fill.size} shares at {fill.price} pUSD · Fee {fill.fee} pUSD · Trade{" "}
@@ -749,9 +793,9 @@ export function Orders({ subject }: { subject: Subject }) {
           </p>
           {r.fills.map((f) => (
             <p key={f.trade}>
-              {f.kind} · {f.quantity} shares at {f.price} pUSD · Fee {f.fee} ·{" "}
-              {f.side === "SELL" ? "Net proceeds" : "Cost"} {f.cost} pUSD · Order {f.venue_order} ·
-              Trade {f.trade}
+              {f.kind === "fill" ? "Pending settlement" : f.kind} · {f.quantity} shares at {f.price}{" "}
+              pUSD · Fee {f.fee} pUSD · {f.side === "SELL" ? "Net proceeds" : "Cost"} {f.cost} pUSD
+              · Order {f.venue_order} · Trade {f.trade}
             </p>
           ))}
           {!["reserved", "withheld"].includes(r.status) && (
@@ -765,10 +809,13 @@ export function Orders({ subject }: { subject: Subject }) {
                   operation: id(),
                   intent: r.intent,
                   action: "reconcile",
+                  ...(r.disputed_report && { resolves: r.disputed_report.reference }),
                 })
               }
             >
-              Check order status
+              {r.disputed_report
+                ? "Recheck dispute and apply verified correction"
+                : "Check order status"}
             </Button>
           )}
         </article>
