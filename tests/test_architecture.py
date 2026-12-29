@@ -67,6 +67,12 @@ class ProviderRoles(ast.NodeVisitor):
         self.accesses = set()
 
     def provider(self, node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return self.provider(node.left) or self.provider(node.right)
+        if isinstance(node, ast.Subscript):
+            return self.provider(node.value) or self.provider(node.slice)
+        if isinstance(node, ast.Tuple):
+            return any(map(self.provider, node.elts))
         if isinstance(node, ast.Call):
             if self.name(node.func) == "borrowed" and node.args:
                 return self.provider(node.args[0])
@@ -80,13 +86,25 @@ class ProviderRoles(ast.NodeVisitor):
     def name(node):
         return node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
 
+    def annotated(self, name, annotation):
+        # A nullable or forward-referenced provider still owns its methods.
+        # An opaque annotation cannot dismiss a client role inferred from its name.
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval").body
+            except SyntaxError:
+                annotation = None
+        if annotation is None or any(self.name(part) in {"Any", "object"} for part in ast.walk(annotation)):
+            return self.provider(annotation) or self.provider(ast.Name(id=name))
+        return self.provider(annotation)
+
     def visit_FunctionDef(self, node):
         outer = self.bindings
         self.bindings = outer.copy()
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             self.bindings.pop(arg.arg, None)
             if arg.annotation:
-                self.bindings[arg.arg] = self.provider(arg.annotation)
+                self.bindings[arg.arg] = self.annotated(arg.arg, arg.annotation)
         self.generic_visit(node)
         self.bindings = outer
 
@@ -102,7 +120,10 @@ class ProviderRoles(ast.NodeVisitor):
     def visit_AnnAssign(self, node):
         self.generic_visit(node)
         if isinstance(node.target, ast.Name):
-            self.bindings[node.target.id] = self.provider(node.value or node.annotation)
+            self.bindings[node.target.id] = self.provider(node.value) or self.annotated(node.target.id, node.annotation)
+
+    def visit_TypeAlias(self, node):
+        self.bindings[node.name.id] = self.annotated(node.name.id, node.value)
 
     def visit_withitem(self, node):
         self.visit(node.context_expr)
@@ -280,6 +301,10 @@ assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi"
                 direct = f"invoke = client.{method}"
                 indirect = f"getattr(session.client, '{method}')()"
                 for source in (direct, indirect, f"s = provider\ns.{method}()",
+                               f"async def run(client: AsyncPublicClient | None):\n    if client: await client.{method}()",
+                               f"def run(client: object): client.{method}()",
+                               f"type Reader = Optional[AsyncPublicClient]\ndef run(api: 'Reader'): api.{method}()",
+                               f"api: Union[AsyncPublicClient, None] = resolve()\napi.{method}()",
                                f"s = service\ngetattr(s, '{method}')()",
                                f"api = client\nf = api.{method}\nf()",
                                f"async with sdk.borrowed(sdk.public_client) as client:\n    client.{method}()",
@@ -292,6 +317,8 @@ assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi"
                 self.assertEqual(check_fixture(shadow_worker=local), [])
                 local_pool = f"async with borrowed(LocalRecord) as client:\n    client.{method}()"
                 self.assertEqual(check_fixture(shadow_worker=local_pool), [])
+                local_type = f"def run(client: 'LocalRecord | None'):\n    if client: client.{method}()"
+                self.assertEqual(check_fixture(shadow_worker=local_type), [])
 
     def test_nested_import_and_reexport_report_the_full_chain(self):
         sources = {"shadow_worker": "def later(): from .shadow_helpers import acquire",
