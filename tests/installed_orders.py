@@ -27,6 +27,15 @@ def target():
         raise RuntimeError("Only a dedicated QA database can host the controlled venue.")
 
 
+def matched_buy(wallet, venue, trade, size, price):
+    """Authenticated REST projection of one complete same-asset execution."""
+    from tests.native_receiver import trade_event
+    wire = trade_event("fixture", wallet, "BUY", venue, trade, size, price)
+    wire["maker_orders"] = [dict(order_id="0x"+"9"*64, maker_address="0x"+"9"*40, owner=ref(),
+        asset_id="8090", outcome="Yes", side="SELL", price=price, matched_amount=size, fee_rate_bps="0")]
+    return wire
+
+
 def native_sale(peer, case, lost):
     """Use the same owned lot and physical receiver for browser and journal checks."""
     import subprocess

@@ -910,9 +910,7 @@ def component_value(value):
 def taker_components(item, grant):
     """Project one authenticated binary trade before discarding counterparty details."""
     makers = getattr(item, "maker_orders", ())
-    if not makers:
-        return item.price, None
-    require(len(makers) <= 128 and item.size > 0 and item.outcome.strip(), "Invalid maker coverage")
+    require(0 < len(makers) <= 128 and item.size > 0 and item.outcome.strip(), "Invalid maker coverage")
     asset = str(item.asset_id)
     parts = {}
     complement = None
@@ -952,7 +950,8 @@ def legs(item, grant, *, venue_order=None, terminal_scan=False):
             return
         # A failed trade has no debit. Keep its identity and terminal state
         # for duplicate and local confirmation checks without valuing it.
-        if not (terminal_scan and item.status == "FAILED"):
+        # Retain aggregate activity for inspection. It cannot authorize a posting.
+        if getattr(item, "maker_orders", ()) and not (terminal_scan and item.status == "FAILED"):
             price, components = taker_components(item, grant)
         rows = [(item.taker_order_id, item, item.size)]
     else:

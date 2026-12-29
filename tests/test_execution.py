@@ -327,7 +327,7 @@ class SignedOrder(TestCase):
                     run_path(guided)
                 prompt.assert_called_once()
                 self.assertEqual(client.get_market.await_count, 2)
-                self.assertEqual([run.recovered_fee(dict(fee_rate=r), D(5), D(".4")) for r in rates],
+                self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
                                  [D(".084000"), D(".084000")])
             prompt.reset_mock()
             sources["second"].trading.fee_schedule.rate = None
@@ -1514,7 +1514,8 @@ class Execution(TestCase):
         from unittest.mock import Mock, patch
         from polymarket.models.clob.account import ClobTrade, OpenOrder
         from polysia import execution_orders as desk, execution_session as session, read_limits
-        from tests.native_receiver import trade_event, CONDITION
+        from tests.native_receiver import CONDITION
+        from tests.installed_orders import matched_buy
 
         peer = SpendReceiver()
         self.addCleanup(self.cleanup, peer)
@@ -1545,7 +1546,7 @@ class Execution(TestCase):
                 owner="fixture", asset_id="8090", side="BUY", price="0.50", original_size="4",
                 size_matched="4", order_type="FAK", created_at=when, expiration="0", status="MATCHED",
                 outcome="Yes", associate_trades=[key]))
-            wire = trade_event("fixture", subject.wallet, "BUY", venue, key, "4", "0.5")
+            wire = matched_buy(subject.wallet, venue, key, "4", "0.5")
             wire.update(match_time=str(when), last_update=str(when+1))
             positions = [SimpleNamespace(condition=CONDITION, archived=False, shares="4" if key==keys[0] else "8")]
             return row, list(access.ledger.legs(ClobTrade.model_validate(wire), grant)), D("9.99"), positions
@@ -1646,7 +1647,56 @@ class Execution(TestCase):
                 with self.subTest(case=case, lost=lost):
                     self.component_sale(case, lost, quantity, price, fee, proceeds)
 
-    def component_sale(self, case, lost, quantity, price, fee, proceeds):
+    def test_cancellation_requires_custody_before_first_release(self):
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import OpenOrder
+        from polysia import execution_orders as desk
+        for captured in (True, False):
+            with self.subTest(captured=captured):
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                subject = peer.offer([])
+                peer.venue.opposite_asset, peer.venue.maker_rebate = "8091", "0.15"
+                key, buy, venue = ref(), peer.manual(), "0x"+ref().replace("-", "")*2
+                approved, proof = run.review_immediate(peer, subject, buy, key)
+                run.review_immediate(peer, subject, buy, key, review=proof)
+                sends = []
+                def submit(order, gate):
+                    gate.authorize(order, key, order["size"], order["limit"], native_client=True)
+                    gate.handoff(lambda: sends.append(key))
+                    instrument = order["condition"]+"-"+order["asset"]+".POLYMARKET"
+                    gate.acknowledge(key, instrument, venue)
+                    if captured:
+                        gate.capture(key, instrument, venue, dict(status="CANCELED", fills=[],
+                            events=["OrderSubmitted", "OrderAccepted", "OrderCanceled"]))
+                desk.deliver(peer, key, submit)
+                report = OpenOrder.model_validate(dict(id=venue, market=approved["condition"],
+                    maker_address=subject.wallet, owner="fixture", asset_id="8090", side="BUY", price="0.50",
+                    original_size=str(desk.original_shares(approved)), size_matched="0", order_type="FAK",
+                    created_at=(START+240000)//1000, expiration="0", status="CANCELED", outcome="Yes",
+                    associate_trades=[]))
+                peer._grant = lambda row: SimpleNamespace(wallet=subject.wallet, credentials=SimpleNamespace(key="fixture"))
+                def reload():
+                    desk.reconcile(peer, subject, peer.grant.reference, key, provider=peer, active=lambda: True)
+                def state():
+                    with connect() as db:
+                        self.assertFalse(run.postings(db, subject.wallet, key))
+                        return db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s", (key,)).fetchone()
+                peer.inspect_order = lambda *a, **k: (report, [], cash, positions)
+                for cash, positions in ((None, None), (D(11), [])):
+                    with self.assertRaises(run.Withheld):
+                        reload()
+                    self.assertEqual(state(), ("uncertain", D("5.05")))
+                for cash, positions in ((D(12), []), (D(12), []), (None, None)):
+                    reload()
+                    self.assertEqual(state(), ("closed", D(0)))
+                self.assertEqual(sends, [key])
+                self.assertNotIn(key, desk.pending())
+
+    def test_first_settlement_under_correction(self):
+        self.component_sale("S3", False, "10", ".41", ".16933", "3.930670", delayed=True)
+
+    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False):
         from tests.installed_orders import native_sale
         from types import SimpleNamespace
         from polymarket.models.clob.account import ClobTrade, OpenOrder
@@ -1684,7 +1734,44 @@ class Execution(TestCase):
         next_sale = run.manual_terms(approved).model_copy(update={"id": ref()})
         with self.assertRaisesRegex(run.Withheld, "Unresolved wallet order"):
             run.review_immediate(peer, subject, next_sale, ref())
-        legs.extend(access.ledger.legs(ClobTrade.model_validate(wire), grant))
+        if case == "S5":
+            invalid = [dict(part, matched_amount="4", price=p)
+                       for part, p in zip(wire["maker_orders"], (".409", ".411"))]
+            for parts in (invalid, []):
+                legs[:] = access.ledger.legs(ClobTrade.model_validate(dict(wire, maker_orders=parts)), grant)
+                peer.inspect_order = lambda *a, **k: (report, legs, D("15.14454"), positions)
+                with self.assertRaises(run.Withheld):
+                    reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db, subject, key)[0], "uncertain")
+                    self.assertFalse(run.postings(db, subject.wallet, key))
+                self.assertNotIn(key, desk.pending())
+        legs[:] = access.ledger.legs(ClobTrade.model_validate(wire), grant)
+        peer.inspect_order = lambda *a, **k: (report, legs, D(12)+D(proceeds), positions)
+        if delayed:
+            corroborated = peer.inspect_order
+            peer.inspect_order = lambda *a, **k: (report, legs, None, None)
+            reload()
+            with connect() as db:
+                self.assertEqual(run.original(db, subject, key)[0], "settling")
+            corrected = component_trade("S4", subject.wallet, venue, trade)
+            corrected.update(match_time=str(when), last_update=str(when+2))
+            legs[:] = access.ledger.legs(ClobTrade.model_validate(corrected), grant)
+            peer.inspect_order = corroborated
+            with self.assertRaises(run.Withheld):
+                reload()
+            row = next(r for r in desk.report(peer, subject).records if r.intent == key)
+            self.assertEqual(row.status, "disputed")
+            self.assertTrue(row.disputed_report.fills[0].balance_verified)
+            command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                operation=ref(), mandate=peer.grant.reference, resolves=row.disputed_report.reference)
+            valid = legs[0]
+            legs[0] = valid.model_copy(update={"transaction":"0x"+"8"*64})
+            with self.assertRaises(run.Withheld):
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+            legs[0] = valid
+            for _ in range(2):
+                desk.recover(peer, command, provider=peer, active=lambda: True)
         reload()
         reload()
         with connect() as db:
@@ -1704,6 +1791,19 @@ class Execution(TestCase):
                          tuple(map(D, (quantity, price, fee, proceeds))))
         self.assertEqual(D(approved["order"]["signed"]["amount"])-D(fill["quantity"]), 2 if case=="S5" else 0)
         self.assertNotIn(key, desk.pending())
+        self.assertEqual(len(data["attempts"]), 1)
+        if delayed:
+            from copy import deepcopy
+            from tests.installed_orders import restored_sale
+            altered = deepcopy(events)
+            transaction = next(e for e in altered if e.get("transactions"))
+            transaction["transactions"][trade] = "0x"+"8"*64
+            with self.assertRaisesRegex(ValueError, "Missing correction transaction"):
+                recovery.commitment(item, altered, {})
+            with connect() as db:
+                self.assertEqual(run.original(db, subject, key)[0], "closed")
+            self.assertEqual(restored_sale(peer, subject, key), [fill])
+            return
         if case == "S3":
             # A complete contradiction must reach the locked dispute path even
             # when the mean is plausible. Missing evidence alone is not a dispute.
@@ -1827,7 +1927,7 @@ class Execution(TestCase):
         from eth_account import Account
         from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
         from polysia import execution_orders as desk, public_sdk as sdk
-        from tests.native_receiver import trade_event
+        from tests.installed_orders import matched_buy
         peer = SpendReceiver()
         self.addCleanup(self.cleanup, peer)
         signer = Account.create()
@@ -1920,7 +2020,7 @@ class Execution(TestCase):
         self.addCleanup(provider.close)
         venue = data["venue"]
         moment = (START+240000)//1000
-        trade = trade_event("fixture",wallet,"BUY",venue,data["trade"],"10","0.50")
+        trade = matched_buy(wallet, venue, data["trade"], "10", "0.50")
         trade.update(match_time=str(moment),last_update=str(moment+1))
         order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
             asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
@@ -1983,7 +2083,9 @@ class Execution(TestCase):
                 "/data/order/"+venue:receipt|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
                 "/data/trades":dict(data=[] if empty else [trade|dict(match_time=str(moment-9) if mode=="old" else str(moment),
                                                         outcome="No" if mode=="outcome" else "Yes",
-                                                        price="0.49" if mode=="corrected" else "0.50")],
+                                                        price="0.49" if mode=="corrected" else "0.50",
+                                                        maker_orders=[dict(trade["maker_orders"][0], price="0.49")]
+                                                        if mode=="corrected" else trade["maker_orders"])],
                                     next_cursor="LTE=",limit=100,count=0 if empty else 1),
                 "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
                                     pagination=dict(has_more=False,next_cursor=None)),
@@ -2103,7 +2205,7 @@ class Execution(TestCase):
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
                 [("acknowledged",1),("fill",1),("native",1),("settled",1)])
         if copy:
-            from datetime import UTC
+            from polymarket.models.clob.account import ClobTrade
             from polysia import execution_statement as ledger, execution_host
             host = execution_host.Host()
             host.actor = peer.actor
@@ -2112,11 +2214,7 @@ class Execution(TestCase):
                 self.assertFalse(summary.pending)
                 activity, = summary.snapshot.work
                 self.assertEqual(activity.recent,measured)
-            stamp = datetime.fromtimestamp(moment,UTC).isoformat()
-            leg = ledger.TradeLeg(trade=trade["id"],order=venue,transaction=trade["transaction_hash"],
-                role="TAKER",state="CONFIRMED",asset=trade["asset_id"],side=trade["side"],price=trade["price"],
-                shares=trade["size"],matched=stamp,updated=stamp,fee_rate_bps=trade["fee_rate_bps"],
-                condition=trade["market"])
+            leg, = ledger.legs(ClobTrade.model_validate(trade), grant)
             with connect() as db:
                 ledger.trace(db,wallet,subject.lifetime,[leg])
             self.assertEqual((leg.receipt.intent,leg.receipt.draft,leg.receipt.leader),

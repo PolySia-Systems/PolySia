@@ -31,8 +31,16 @@ def commitment(row, events, venues):
     dispatched = native = latest = conflict = None
     correcting = corrected_native = False
     fills, posted, transactions = {}, {}, {}
+    first_transactions = {}
+    resolution_operation = None
     for entry in events:
         kind = entry["kind"]
+        if resolution_operation:
+            require(kind == "reconcile" and entry["operation"] == resolution_operation
+                    and all(entry.get("transactions", {}).get(k) == tx for k, tx in first_transactions.items()),
+                    "Missing correction transaction")
+            first_transactions.clear()
+            resolution_operation = None
         if kind == "dispatch":
             route = entry["route_check"]
             require(not dispatched and entry["generation"] == approval["generation"]
@@ -76,11 +84,17 @@ def commitment(row, events, venues):
             if "correction" in entry:
                 prior = fills.get(trade)
                 require(provider and kind == "settled" and corrected_native and binding.result.recovered
-                        and conflict["reference"] == entry["correction"] and prior and prior["kind"] == "settled"
+                        and conflict["reference"] == entry["correction"] and prior
+                        and prior["kind"] in ("fill", "settled")
                         and entry["venue_order"] == prior["venue_order"] == binding.venue_order
                         and D(entry["quantity"]) == D(prior["quantity"]) and entry.get("components")
-                        and prior.get("correction") != entry["correction"] and trade in transactions,
+                        and prior.get("correction") != entry["correction"]
+                        and (trade in transactions) == (prior["kind"] == "settled"),
                         "Unverified settlement correction")
+                if prior["kind"] == "fill":
+                    tx = conflict.get("reported_transactions", {}).get(trade)
+                    require(tx and trade not in first_transactions, "Missing first settlement transaction")
+                    first_transactions[trade] = tx
             if kind == "fill" or "correction" in entry:
                 fill = (desk.StoredExecution if provider else orders.MatchedTrade).model_validate(entry)
                 values = D(fill.quantity), D(fill.price), D(fill.fee)
@@ -131,6 +145,9 @@ def commitment(row, events, venues):
                         and len(reply.fills)==len(posted)
                         and {f.trade:(D(f.size),D(f.price),D(f.fee)) for f in reply.fills}==posted,
                         "Resolution differs from the original order")
+                if first_transactions:
+                    resolution_operation = entry.get("operation")
+                    require(resolution_operation, "Missing settlement operation")
                 if corrected_native:
                     require(reply.terminal and reply.resolves==entry["conflict"] and all(
                         (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled"
@@ -143,7 +160,7 @@ def commitment(row, events, venues):
             correcting = corrected_native = False
         else:
             require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
-    require(not correcting, "Missing dispute resolution.")
+    require(not correcting and not first_transactions, "Missing dispute resolution.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
     if binding and binding.result.recovered:

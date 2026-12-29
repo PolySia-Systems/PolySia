@@ -1616,11 +1616,15 @@ def post_readback(db,subject,identity,original_order,reply,operation=None,*,nati
     try:
         with db.transaction():
             corrected = native is not None and receive_link(db,subject,identity,approved,reply,native,hold,previous)
+            if corrected and "reported_transactions" in hold:
+                require(operation and transactions == hold["reported_transactions"], "Settlement transaction changed")
             result = apply_readback(db,subject,identity,approved,reply, resolving=bool(hold),corrected=corrected)
             if hold:
                 resolution = dict(kind="resolution",conflict=hold["reference"])
                 if native is not None:
                     resolution["reported"] = reply.model_dump()
+                    if corrected:
+                        resolution["operation"] = operation
                 record(db,subject.wallet,"resolved:"+hold["reference"],
                        resolution,identity)
             if operation:
@@ -1653,6 +1657,8 @@ def post_readback(db,subject,identity,original_order,reply,operation=None,*,nati
             evidence["native"] = native
             if changed:
                 evidence["changed_link"] = True
+                if transactions:
+                    evidence["reported_transactions"] = transactions
         if not hold or any(hold.get(k) != v for k, v in evidence.items()):
             evidence["reference"] = str(uuid4())
             record(db,subject.wallet,"conflict:"+evidence["reference"],evidence,identity)
@@ -1743,7 +1749,8 @@ def native_fills(approved, receipt):
         # A recovered report must never impersonate a lost native event stream.
         require(result["recovered"]=="authenticated_fak" and not events
                 and approved.get("environment")=="provider"
-                and all(D(f.fee) == recovered_fee(order, D(f.size), D(f.price), f.components) for f in fills),
+                and all(f.components or D(f.fee)==taker_quote_fee(D(order["fee_rate"]), D(f.size), D(f.price))
+                        for f in fills),
                 "Unverified recovered execution")
         expected = []
     require(len(trades) == len(fills)
@@ -1757,29 +1764,34 @@ def native_fills(approved, receipt):
     return trades
 
 
-def recovered_fee(order, size, price, components=None):
-    """One floor per trade, on the approved exponent-one schedule."""
+def taker_quote_fee(rate, size, price):
+    """Single-price estimate, also used to check historical single-price receipts."""
+    with localcontext() as context:
+        context.prec = 84
+        return (size * rate * price * (1-price)).quantize(D("0.00001"), rounding="ROUND_DOWN")
+
+
+def recovered_fee(order, size, price, components):
+    """One floor per trade, after proving every maker price and quantity."""
+    require(components, "Await the complete maker breakdown")
     with localcontext() as context:
         context.prec = 84
         rate = D(order["fee_rate"])
-        if not components:
-            charge = size * rate * price * (1-price)
-        else:
-            sale = order["side"] == "SELL"
-            tick, limit = D(order["book"]["tick"]), D(order["limit"])
-            require(len({p.order for p in components}) == len(components), "Duplicate maker execution")
-            total = gross = charge = D(0)
-            for part in components:
-                q, p = D(part.quantity), part.effective(order["asset"])
-                same = part.asset == order["asset"]
-                require((same or part.asset == order.get("opposite_asset"))
-                        and same == (part.side != order["side"]) and q > 0 and 0 < p < 1
-                        and q == q.quantize(pricing.MICRO) and p % tick == 0
-                        and (p >= limit if sale else p <= limit), "Invalid component economics")
-                total += q
-                gross += q*p
-                charge += q * rate * p * (1-p)
-            require(total == size and gross == size * price, "Inconsistent maker coverage")
+        sale = order["side"] == "SELL"
+        tick, limit = D(order["book"]["tick"]), D(order["limit"])
+        require(len({p.order for p in components}) == len(components), "Duplicate maker execution")
+        total = gross = charge = D(0)
+        for part in components:
+            q, p = D(part.quantity), part.effective(order["asset"])
+            same = part.asset == order["asset"]
+            require((same or part.asset == order.get("opposite_asset"))
+                    and same == (part.side != order["side"]) and q > 0 and 0 < p < 1
+                    and q == q.quantize(pricing.MICRO) and p % tick == 0
+                    and (p >= limit if sale else p <= limit), "Invalid component economics")
+            total += q
+            gross += q*p
+            charge += q * rate * p * (1-p)
+        require(total == size and gross == size * price, "Inconsistent maker coverage")
         return charge.quantize(D("0.00001"), rounding="ROUND_DOWN")
 
 
@@ -1888,7 +1900,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
                 # A replacement is absolute. Consumers fold one value per
                 # (intent, venue order, trade), preserving the original posting.
                 require(corrected and resolving and reply.resolves and fill.balance_verified
-                        and fill.state == "confirmed" and prior["kind"] == "settled"
+                        and fill.state == "confirmed" and prior["kind"] in ("fill", "settled")
                         and D(prior["quantity"]) == D(row["quantity"]) and fill.trade in components,
                         "Conflicting fill attribution")
                 final = dict(row, kind="settled", correction=reply.resolves)

@@ -698,7 +698,7 @@ def describe(approved):
     size = min(D(order["size"]), D(order["book"][side + "_size"]))
     quote_fees = QuoteFees(shares=stamp(size.normalize()), price=stamp(price.normalize()),
         simulated=stamp(orders.pricing.fee(size * price)),
-        estimated=format(orders.recovered_fee(order, size, price), ".6f"))
+        estimated=format(orders.taker_quote_fee(D(order["fee_rate"]), size, price), ".6f"))
     return dict(quote_fees=quote_fees, intent=order["id"], origin=approved["origin"], action=approved["source_action"],
                 opening=orders.sale_opening(approved),exit_reason=approved.get("exit_reason"),
                 member=approved.get("draft"), leader=signal["leader"] if signal else None,
@@ -1081,7 +1081,7 @@ def acknowledged_result(approved, dispatch, ack, report, legs):
             "No conclusive terminal report for the native order")
     result = NativeResult(status="CANCELED" if cancelled else "FILLED",events=[],recovered="authenticated_fak",
         fills=[orders.NativeFill(trade_id=leg.trade, size=leg.shares, price=leg.price,
-                  fee=stamp(trades[leg.trade][2]), **({"components": leg._components} if leg._components else {}))
+                  fee=stamp(trades[leg.trade][2]), components=leg._components)
                for leg in sorted(legs, key=lambda leg: leg.trade)])
     return NativeLink(**ack.model_dump(),cancelled=cancelled,result=result)
 
@@ -1104,6 +1104,8 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
     require(not report.associate_trades or (len(report.associate_trades) == len(legs)
             and set(report.associate_trades)=={l.trade for l in legs}),
             "Unconfirmed order trades")
+    require(all(leg._components or leg.state == "FAILED" for leg in legs),
+            "Await the complete maker breakdown")
     custody = (cash is not None and positions is not None and len(positions)<=1
                and all(orders.same_condition(p.condition,order["condition"]) and not p.archived for p in positions))
     # A complete correction can add, replace or remove every previously known fill.
@@ -1113,11 +1115,13 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
     changed = False
     if not pending and expected.keys() == {leg.trade for leg in legs}:
         for leg in legs:
-            if not leg._components or leg.state != "CONFIRMED":
+            if leg.state != "CONFIRMED":
                 continue
             try:
                 fee = orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components)
             except orders.Withheld:
+                if leg.trade not in prior:
+                    raise
                 # Keep the original receipt. Carry the contradictory components
                 # to the locked posting check without certifying a new charge.
                 custody = changed = False
@@ -1160,9 +1164,10 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
         require(paid==paid.quantize(D("0.000001")),"Inexact independent settlement")
         expected_cash -= paid
         expected_shares += amount
-    if (custody and all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
-            for f in matches)
-            and cash==expected_cash and shares==expected_shares):
+    verified = (custody and cash==expected_cash and shares==expected_shares
+                and all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
+                        for f in matches))
+    if verified:
         for fill in matches:
             fill.balance_verified = fill.state=="confirmed"
     elif pending:
@@ -1173,7 +1178,7 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
         terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches,
         components={leg.trade: leg._components for leg in legs if leg._components})
-    return native,reply,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
+    return native,reply,verified,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
 
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):
@@ -1207,7 +1212,8 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         captured = orders.captured_link(db,subject,identity,read_pending=provider is not None and evidence is None)
         if operation is None:
             require(captured and provider is not None and active and active(),"Native receipt unavailable")
-        if captured and provider is not None:
+        if provider is not None:
+            require(captured, "Native identity not established")
             dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
             observed = orders.postings(db, subject.wallet, identity).get(identity, {})
@@ -1216,8 +1222,9 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         pending = captured and "result" not in captured
         native = (NativeAcknowledgment if pending else NativeLink).model_validate(
             captured or peer.native_receipt(subject,identity))
-        if captured and provider is not None:
-            native,reply,transactions = provider_result(provider,subject,approved,dispatch,native,active,observed)
+        if provider is not None:
+            native,reply,verified,transactions = provider_result(
+                provider,subject,approved,dispatch,native,active,observed)
         else:
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
@@ -1252,8 +1259,11 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         recorded = Subject.model_validate(approved["subject"])
         if provider is not None:
             prior = orders.postings(db, subject.wallet, identity).get(identity, {})
-            require(all(not prior.get(f.trade, {}).get("components") or f.trade in reply.components
-                        for f in reply.fills), "Await the complete maker breakdown")
+            # An empty set cannot prove custody through per-fill checks. A later
+            # incomplete observation may neither release a hold nor undo a closure.
+            if not reply.fills and not verified:
+                require(not resolves and (prior or orders.original(db, subject, identity)[0] == "closed"),
+                        "Await matching custody and cash for cancellation")
         if resolves:
             require(operation and captured and provider is not None and active and active()
                     and orders.original(db, subject, identity)[0] == "disputed"
