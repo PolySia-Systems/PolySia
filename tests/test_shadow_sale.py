@@ -379,6 +379,12 @@ class LaterSale(unittest.TestCase):
         self.assertGreater(Decimal(snap["state"]["reserved"]), 0)
 
     def test_superseded_increase_and_hold_policy(self):
+        buy = trade(3,"BUY",source=2)
+        tied = trade(4,"SELL",source=2,received_ms=buy["received_ms"])
+        early = trade(5,"SELL",source=1,received_ms=buy["received_ms"])
+        with patch("polysia.shadow_cycle._process_observation",side_effect=lambda *a,**k:k["superseded"]):
+            self.assertEqual(replay(self.new(),[tied,buy,early])["decisions"], [False,True,False])
+            self.assertFalse(any(replay(self.new(),[early,buy,trade(6,"SELL",source=3)])["decisions"]))
         for sell_first in (True, False):
             run = self.new()
             buy, sale = trade(1, "BUY"), trade(2, "SELL", source=1)
