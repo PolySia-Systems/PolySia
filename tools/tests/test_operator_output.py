@@ -1,6 +1,6 @@
 """Exercise the host entry point separately from the locked application interpreter."""
 
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import nullcontext, redirect_stdout, redirect_stderr
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
@@ -254,7 +254,7 @@ class OperatorContract(unittest.TestCase):
                 self.assertEqual("\x1b[" in text, mode == "color")
                 self.assertEqual(compose.call_args_list[0].kwargs["quiet"], mode != "redirect")
                 if mode != "redirect":
-                    init.assert_called_once_with("example", "image", quiet=True, stderr=subprocess.DEVNULL)
+                    init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
                     self.assertIn("Elapsed", out.getvalue())
                     self.assertIn("Done", err.getvalue())
                     self.assertNotIn("Running", out.getvalue())
@@ -270,6 +270,47 @@ class OperatorContract(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
             self.assertIn("Unfinished", err.getvalue())
             self.assertNotIn("Done", err.getvalue())
+
+    def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
+        cases = (
+            ("Database operation failed (57014). Check service status and retry.", "SQLSTATE 57014"),
+            ("Unsupported or incomplete workspace. Check the matching release and recovery tools.",
+             "Preserve the existing workspace"),
+            ("Workspace update in progress. Retry after Operations verifies the release.",
+             "Check Software update in Operations"),
+            ("Unknown provider error", "without a recognized diagnostic"),
+            ("Initialized", None),
+        )
+        child = ("import sys; print('PRIVATE-MARKER'); print(sys.argv[1], file=sys.stderr); "
+                 "print('PRIVATE-MARKER', file=sys.stderr); sys.exit(int(sys.argv[2]))")
+        for uid in (0, 1000):
+            for diagnostic, guidance in cases:
+                code = 1 if guidance else 0
+                command = [sys.executable, "-c", child, diagnostic, str(code)]
+                with (self.subTest(uid=uid, diagnostic=diagnostic),
+                      redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                      patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1"}, clear=True),
+                      patch.object(os, "geteuid", create=True, return_value=uid),
+                      patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                      patch("ops.compose", return_value="nobody"), patch("workspace.one_off", return_value=nullcontext(command)) as init,
+                      patch("monitor.provision", return_value=(9101, "fixture")) as provision,
+                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify):
+                    self.assertEqual(ops.install_entry("example", 9100), code)
+                    init.assert_called_once_with("example", "image", "initialize")
+                    self.assertNotIn("PRIVATE-MARKER", out.getvalue() + err.getvalue())
+                    if guidance:
+                        self.assertIn(guidance, " ".join(err.getvalue().split()))
+                        if "57014" in guidance:
+                            command = ops.initializer_failure("example", diagnostic.encode()).splitlines()[1]
+                            self.assertIn(command, err.getvalue().splitlines())
+                        self.assertEqual(out.getvalue(), "")
+                        provision.assert_not_called()
+                        start.assert_not_called()
+                        verify.assert_not_called()
+                    else:
+                        self.assertIn("HTTP ready", out.getvalue())
+                        start.assert_called_once()
+                        verify.assert_called_once()
 
     def test_interactive_view_wraps_literal_output_and_keeps_interrupted_phase(self):
         for width in (38, 96):
@@ -297,6 +338,7 @@ class OperatorContract(unittest.TestCase):
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
+                    patch.object(os, "geteuid", create=True, return_value=1000), \
                     patch("workspace.claim"), patch("workspace.preflight", return_value="sha256:" + "b" * 64), \
                     patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
@@ -324,19 +366,36 @@ class OperatorContract(unittest.TestCase):
                        dict(next_action="Display private provider reply")):
             self.assertIsNone(ops.incident(dict(state, diagnostic=dict(diagnostic, **defect)), "polysia-qa"))
 
+    def test_diagnostic_reader_stops_on_timeout_or_interrupt_with_an_inherited_writer(self):
+        # Keep a duplicate open until after cleanup. Isolate a possible hang from the suite.
+        subprocess.run([sys.executable, "-B", "-c", """
+import os, ops, subprocess
+for error in (subprocess.TimeoutExpired("initialize", 1), KeyboardInterrupt()):
+    try:
+        with ops.diagnostic_tail() as (writer, tail):
+            inherited = os.dup(writer.fileno())
+            writer.write(b"last diagnostic")
+            raise error
+    except type(error) as caught:
+        assert caught is error and tail == b"last diagnostic"
+    else:
+        raise AssertionError("lost initializer failure")
+    finally:
+        os.close(inherited)
+"""], cwd=ops.ROOT/"tools", timeout=5, check=True)
+
     def test_one_off_diagnostic_is_bounded_and_excludes_arbitrary_output(self):
-        from operator_diagnostics import diagnostic_tail, initializer_failure
-        with diagnostic_tail() as (stderr, tail):
+        with ops.diagnostic_tail() as (stderr, tail):
             child = subprocess.run([sys.executable, "-c",
                 "import sys; sys.stderr.write('X'*50000+'\\nDatabase operation failed (57014). "
                 "Check service status and retry.\\nprivate-provider-detail\\n'); sys.exit(1)"], stderr=stderr)
         self.assertEqual(child.returncode, 1)
         self.assertLessEqual(len(tail), 8192)
-        message = initializer_failure("polysia-qa", tail)
+        message = ops.initializer_failure("polysia-qa", tail)
         self.assertIn("SQLSTATE 57014", message)
         self.assertIn("--project-name polysia-qa", message)
         self.assertNotIn("private-provider-detail", message)
-        self.assertNotIn("private-provider-detail", initializer_failure("polysia-qa", b"private-provider-detail"))
+        self.assertNotIn("private-provider-detail", ops.initializer_failure("polysia-qa", b"private-provider-detail"))
 
     def test_invalid_configuration_precedes_side_effects(self):
         with patch.dict(os.environ, {"POLYSIA_LIVE_ENABLED":"true"}), redirect_stderr(StringIO()), \

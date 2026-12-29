@@ -384,6 +384,14 @@ class OperatorOwnership(unittest.TestCase):
                         operation(PROJECT, "18765", None)
                 with self.assertRaisesRegex(ops.InstallError, "hold"):
                     ops.setup(PROJECT)
+                for uid in (0, 1000):
+                    with (self.subTest(uid=uid), patch.object(os, "geteuid", create=True, return_value=uid),
+                          patch("ops.interactive", return_value=True), patch("ops.application") as initialize,
+                          redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out):
+                        self.assertEqual(ops.install_entry(PROJECT, "18765"), 1)
+                        self.assertIn("Check the update hold", " ".join(err.getvalue().split()))
+                        self.assertEqual(out.getvalue(), "")
+                        initialize.assert_not_called()
                 self.effects.assert_not_called()
                 self.monitor.assert_not_called()
         self.image = ""
@@ -573,6 +581,7 @@ else:
                   patch("monitor.reusable_grafana", return_value=False), patch("monitor.set_marker") as marker,
                   patch("monitor.subprocess.Popen", side_effect=jobs), patch("monitor.subprocess.run") as up,
                   patch("monitor.monotonic", side_effect=[0, 601 if failure == "timeout" else 1]),
+                  patch("monitor.signal.SIGKILL", 9, create=True),
                   patch("monitor.sleep", side_effect=KeyboardInterrupt), patch("monitor.os.killpg", create=True) as kill):
                 with self.assertRaises(KeyboardInterrupt if failure == "interrupt" else ops.InstallError) as error:
                     monitor.provision(PROJECT, "18765", IMAGE, quiet=True)

@@ -41,12 +41,12 @@ On a UTF-8 terminal, installation shows each phase, elapsed time and what to do 
 
 ### Install an official release
 
-An approved immutable release must be published first. Use a root shell on a systemd server with curl and an authenticated GitHub CLI. Both the root account and the update service need access to `gh release verify` and `gh release verify-asset`. The installer checks the tools before downloading the release and never prompts for a token.
+An approved immutable release must be published first. Use a root shell on a systemd server with curl and an authenticated GitHub CLI. Both the root account and the update service need access to `gh release verify` and `gh release verify-asset`. The installer requires `gh auth status --active --no-refresh` to check only the active github.com account without refreshing credentials. It never prompts for a token.
 
 Copy the whole line from a trusted copy of this guide. It checks the [installer](tools/install.sh) against the pinned SHA-256 before running it. If that check fails, stop and check the current guide.
 
 ```sh
-(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 6594ee9378bfda4122bf1a1e047b5a1a0d7c04d9e292e3eff62620577a397205 "$f" | sha256sum --quiet -c - && sh "$f")
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 22b402518dce7c51f7416f1a9921ef80fc7c680093ab36e2938c6ae79f913ff2 "$f" | sha256sum --quiet -c - && sh "$f")
 ```
 
 It verifies the release evidence and exact application image, starts the private Shadow workspace at `/opt/polysia-dev/current`, and enables the existing stable discovery agent. It never builds the application or adopts a previously selected private installation. Set `POLYSIA_PROJECT` and `POLYSIA_PORT` before running if the defaults are already in use; for an interrupted install (including a monitoring repair), set `POLYSIA_RELEASE_TAG` to the same printed tag and repeat. Once completed, repeating the command only reads status, never restarts intentionally stopped services or replaces the selected release. The authenticated source archive is reused, and an already verified local image is not downloaded again. PostgreSQL and monitoring still use their pinned dependencies. Continue with [Connect and verify](#connect-and-verify). No installation authorizes funded use.

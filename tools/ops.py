@@ -137,7 +137,11 @@ class Terminal:
         rows.append(("Elapsed", f"{monotonic()-self.start:.2f} s"))
         label = "Failed" if failed else "OK"
         line(stream, title, label=label)
-        line(stream, action)
+        # A diagnostic command must remain one copyable line even on a narrow terminal.
+        explanation, _, command = action.partition("\n")
+        line(stream, explanation)
+        if command:
+            print(literal(command), file=stream)
         print(file=stream)
         for label, value in rows:
             line(stream, f"{label:<12}  {value}", "  ")
@@ -183,6 +187,64 @@ def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None
         text=True,
     )
     return result.stdout
+
+
+@contextmanager
+def diagnostic_tail():
+    """Drain stderr without blocking the child or retaining unbounded output."""
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    stop = Event()
+    tail = bytearray()
+
+    def drain(reader):
+        with reader:
+            while not stop.is_set():
+                chunk = reader.read(8192)
+                if chunk is None:
+                    stop.wait(0.01)
+                elif not chunk:
+                    return
+                else:
+                    tail.extend(chunk)
+                    del tail[:-8192]
+
+    thread = Thread(target=drain, args=(os.fdopen(read_fd, "rb", buffering=0),))
+    thread.start()
+    try:
+        with os.fdopen(write_fd, "wb") as writer:
+            yield writer, tail
+    finally:
+        # A surviving Compose descendant can retain the writer past timeout or Ctrl+C.
+        thread.join(timeout=0.25)
+        stop.set()
+        thread.join()
+
+
+def initializer_failure(project, tail):
+    # Only the initializer's finite messages can reach the terminal. Compose may
+    # include provider text, paths or arbitrary container output on the same stream.
+    lines = bytes(tail).splitlines()
+    for line in reversed(lines):
+        match = re.fullmatch(rb"Database operation failed \(([0-9A-Z]{5}|connection)\)\. Check service status and retry\.", line)
+        if match:
+            state = match[1].decode("ascii")
+            if state == "57014":
+                return (f"Database initialization was canceled (SQLSTATE {state}). Check for an exclusive "
+                        "schema maintenance lock. Let its owner finish before repeating Quick Install.\n"
+                        f"docker compose --project-name {project} exec -T --user postgres db psql -X -d polysia "
+                        "-c \"SELECT pid, mode FROM pg_locks WHERE relation = 'public.schema_metadata'::regclass "
+                        "AND granted AND mode = 'AccessExclusiveLock'\"")
+            cause = "Database connection failed" if state == "connection" else f"Database initialization failed (SQLSTATE {state})"
+            return f"{cause}. Inspect the database with docker compose --project-name {project} logs --tail 60 db."
+        if line == b"Unsupported or incomplete workspace. Check the matching release and recovery tools.":
+            return ("The installed storage schema is incompatible with this release. Preserve the existing "
+                    "workspace and use its matching release or a verified backup and the recovery guide.")
+        if line in (b"Workspace update in progress. Retry after Operations verifies the release.",
+                    b"Workspace update recovery in progress. Check Operations."):
+            return "A release update holds the workspace. Check Software update in Operations before retrying."
+    return (f"The storage initializer exited without a recognized diagnostic. Inspect the database with "
+            f"docker compose --project-name {project} logs --tail 60 db and verify the installed schema.")
 
 
 def application(project, image, *, quiet=False, stderr=None):
@@ -285,18 +347,12 @@ def setup(project, view=None, *, install=False, image_id=None):
             if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
                 raise InstallError("Check readiness with python3 tools/ops.py status before repeating install.")
             return revision, image, "shadow-worker" in running
-        if view and getattr(os, "geteuid", lambda: 0)() != 0:
-            from operator_diagnostics import diagnostic_tail, initializer_failure
+        if view:
             try:
                 with diagnostic_tail() as (stderr, tail):
                     application(project, image, quiet=True, stderr=stderr)
             except subprocess.CalledProcessError as exc:
                 raise InstallError(initializer_failure(project, tail)) from exc
-        elif view:
-            try:
-                application(project, image, quiet=True, stderr=subprocess.DEVNULL)
-            except subprocess.CalledProcessError as exc:
-                raise InstallError(f"Initialization failed. Check docker compose --project-name {project} logs --tail 60 db.") from exc
         else:
             application(project, image)
     return revision, image, False

@@ -28,8 +28,14 @@ for action in verify verify-asset; do
   timeout -k 5 15 gh release "$action" --help 2>/dev/null | grep -q "gh release $action " ||
     fail "Install a GitHub CLI version that supports gh release $action."
 done
-timeout -k 5 20 gh auth status --hostname github.com >/dev/null 2>&1 ||
-  fail 'Configure GitHub CLI access for the host and its update service.'
+# Never interrupt a credential refresh or inspect unrelated accounts.
+auth_help=$(timeout -k 5 15 gh auth status --help 2>/dev/null) ||
+  fail 'Cannot check GitHub CLI authentication options.'
+for flag in --active --no-refresh; do
+  case "$auth_help" in *"$flag"*) ;; *) fail "Upgrade GitHub CLI to support gh auth status $flag." ;; esac
+done
+GH_PROMPT_DISABLED=1 timeout -k 5 20 gh auth status --hostname github.com --active --no-refresh >/dev/null 2>&1 ||
+  fail 'Check the active github.com account and configure access for the host and its update service.'
 
 repo=github.com/PolySia-Systems/PolySia
 tag=${POLYSIA_RELEASE_TAG:-$(github 20 'Stable release lookup' release view --repo "$repo" --json tagName --jq .tagName)}

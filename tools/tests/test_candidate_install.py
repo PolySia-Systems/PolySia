@@ -359,7 +359,7 @@ class BootstrapContract(unittest.TestCase):
                 "curl": """[ "$5" = 32768 ] || exit 1
 [ "$6" = https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh ] || exit 1
 cp "$INSTALLER" "$8"
-if [ -n "$CORRUPT" ]; then echo 'exit 0' >> "$8"; fi""",
+if [ -n "$CORRUPT" ]; then echo 'echo executed >> "$TRACE"; exit 0' > "$8"; fi""",
                 "id": 'echo "${UID_FIXTURE:-0}"',
                 "uname": 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi',
                 "systemctl": 'exit 0',
@@ -372,12 +372,21 @@ if [ -n "$CORRUPT" ]; then echo 'exit 0' >> "$8"; fi""",
             gh.write_text(f"#!{sys.executable}\n" + '''import os, shutil, sys
 from pathlib import Path
 args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    if "--help" in args:
+        for flag in ("--active", "--no-refresh"):
+            if os.getenv("MISSING_FLAG") != flag:
+                print(flag)
+        sys.exit(0)
+    if "--no-refresh" not in args or os.getenv("GH_PROMPT_DISABLED") != "1":
+        sys.exit(2)
+    if "--hostname" not in args or args[args.index("--hostname")+1] != "github.com" or os.getenv("NO_AUTH"):
+        sys.exit(1)
+    sys.exit(int(bool(os.getenv("STALE_SECONDARY")) and "--active" not in args))
 if args[-1] == "--help":
     # gh 2.46 returns zero and prints the parent's usage for unknown subcommands.
     print("gh release", "<command>" if os.getenv("OLD_GH") else args[1], "[flags]")
     sys.exit(0)
-if args[:2] == ["auth", "status"]:
-    sys.exit(int(bool(os.getenv("NO_AUTH"))))
 with open(os.environ["TRACE"], "a") as out:
     out.write(" ".join(args[:2]) + "\\n")
 if args[:2] == ["release", "view"]:
@@ -411,7 +420,8 @@ with open(os.environ["TRACE"], "a") as out:
             for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
                               {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}, {"CORRUPT": "1"},
                               {"UID_FIXTURE": "1000"}, {"NO_COMPOSE": "1"}, {"OLD_GH": "1"},
-                              {"OLD_PYTHON": "1"}, {"NO_AUTH": "1"}, {"TIMEOUT": "1"}):
+                              {"OLD_PYTHON": "1"}, {"NO_AUTH": "1"}, {"TIMEOUT": "1"},
+                              {"STALE_SECONDARY": "1"}, {"MISSING_FLAG": "--active"}, {"MISSING_FLAG": "--no-refresh"}):
                 with self.subTest(overrides=overrides):
                     trace.write_text("")
                     result = subprocess.run(["sh", "-c", shell], env=dict(env, **overrides),
@@ -422,14 +432,17 @@ with open(os.environ["TRACE"], "a") as out:
                         self.assertIn("Source download timed out", result.stderr)
                         self.assertNotIn("PRIVATE-GITHUB-MARKER", result.stdout + result.stderr)
                         self.assertEqual(calls[-1], "release download")
-                    if overrides.keys() & {"CORRUPT", "UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH"}:
+                    if "MISSING_FLAG" in overrides:
+                        self.assertIn("Upgrade GitHub CLI", result.stderr)
+                        self.assertIn(overrides["MISSING_FLAG"], result.stderr)
+                    if overrides.keys() & {"CORRUPT", "UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH", "MISSING_FLAG"}:
                         self.assertEqual(calls, [])
-                    if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""}:
+                    if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""} or "STALE_SECONDARY" in overrides:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         directory = Path(work.read_text())
                         expected = ["-B", str(directory/"tools/ops.py"), "install", "--published",
                                     "v0.2.19", str(directory/"source.tar")]
-                        self.assertEqual(calls, (["release view"] if overrides else []) +
+                        self.assertEqual(calls, (["release view"] if "POLYSIA_RELEASE_TAG" in overrides else []) +
                                          ["api --hostname", "release verify", "release download",
                                           "release verify-asset", "python " + json.dumps(expected)])
                     else:
