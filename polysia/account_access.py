@@ -1271,7 +1271,8 @@ async def local_confirmations(grant,service,check,legs,progress):
     def matches(leg,digest):
         return (leg.state=="CONFIRMED" and leg.transaction and leg.role=="TAKER"
                 and ledger.settlement_key(grant.wallet,leg.trade,leg.order,leg.asset,leg.transaction,
-                                          leg.side,leg.shares,leg.price)==digest)
+                                          leg.side,leg.shares,leg.price,
+                                          [p.model_dump() for p in leg._components] if leg._components else None)==digest)
     for pair,leg in known.items():
         if pair in required:
             digest = required[pair][0]

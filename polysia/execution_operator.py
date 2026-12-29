@@ -57,10 +57,38 @@ def supervise(target, operation, *, revision=None, installation=None, pause=Fals
                     paused=paused,stopped=stopped,operation=operation,receipt=receipt,**progress.model_dump())
 
 
+def preflight(selections):
+    """Check the whole public selection before reading any signing material."""
+    from polysia import public_books, public_http, public_sdk
+
+    async def resolve():
+        instruments = []
+        async with public_sdk.public_client() as client:
+            for item in selections:
+                label = f"{item.slug} outcome {item.outcome+1}"
+                try:
+                    market = await public_books.immediate_market(
+                        client, item.slug, item.outcome, getattr(item, "asset", None))
+                except public_sdk.PolymarketError, TimeoutError, WorkspaceError, AttributeError:
+                    sys.exit(f"{label} · Market data unavailable. Retry the whole selection later.")
+                except ValueError as error:
+                    sys.exit(f"{label} · {error}. Refresh the selection or choose another market.")
+                instruments.append(dict(slug=item.slug, outcome=item.outcome, asset=market["asset"]))
+        try:
+            restriction = await public_http.restriction(None)
+        except public_sdk.PolymarketError, TimeoutError, WorkspaceError:
+            sys.exit("Route evidence unavailable. Retry the whole selection later.")
+        if restriction["blocked"]:
+            sys.exit("Restricted execution route. Use read-only access.")
+        return instruments
+
+    return public_sdk.protected_read(resolve())
+
+
 def guided(target, revision, profile):
     """A fixed action from the private launcher. No command, secret or grant comes from the browser."""
     from polysia import execution_host as host, execution_session as session
-    from polysia import execution_orders as desk, public_books, public_sdk
+    from polysia import execution_orders as desk
     from polysia.foundation import installed_release
     with connect() as db:
         orders.require(sys.stdin.isatty() and database_instance(db).replace("-","")==target
@@ -85,19 +113,7 @@ def guided(target, revision, profile):
         markets.append(market)
         if len(markets)==orders.access.SCOPE_LIMIT or not choose("Include another outcome"):
             break
-    async def resolve():
-        async with public_sdk.public_client() as client:
-            instruments = []
-            for selection in markets:
-                market,_ = await public_books.public_read(client,"get_market",slug=selection.slug)
-                orders.require(market.slug==selection.slug,"Market changed")
-                leg = (market.outcomes.yes,market.outcomes.no)[selection.outcome]
-                instruments.append(dict(**selection.model_dump(),asset=str(leg.position_id)))
-            return instruments
-    try:
-        first,*additional = public_sdk.protected_read(resolve())
-    except public_sdk.PolymarketError:
-        sys.exit("Market unavailable. Check the selection before preparing a new offer.")
+    first, *additional = preflight(markets)
     options = dict(wallet=wallet,**first,additional=additional,manual=manual,
         automatic=automatic,reductions=reductions,maximum=input("Shared maximum including fees (pUSD): ").strip(),
         per_order=input("Maximum per order (pUSD): ").strip(),fees=input("Total fee limit (pUSD): ").strip(),
@@ -121,6 +137,8 @@ def prepare(options, *, expected=None):
         orders.require(order_capability(db)==live_profile(),"Check the installed execution profile")
     writer = host.writer_session(host.WRITER)
     orders.require(sys.stdin.isatty() and writer, "A protected worker terminal is required")
+    if not expected:
+        preflight([scope, *scope.additional])
     if expected:
         from polysia import execution_session as session
         orders.require(writer==expected[1] and session.prepared(scope,writer)[0]==expected[0],

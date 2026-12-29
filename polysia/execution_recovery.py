@@ -73,10 +73,11 @@ def commitment(row, events, venues):
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
             if kind == "fill":
-                fill = (desk.ExecutionLeg if provider else orders.MatchedTrade).model_validate(entry)
+                fill = (desk.StoredExecution if provider else orders.MatchedTrade).model_validate(entry)
                 values = D(fill.quantity), D(fill.price), D(fill.fee)
                 require(native is not None and trade not in fills and fill.side == order["side"]
-                        and orders.trade_cost(order, *values) == D(fill.cost), "Invalid posting.")
+                        and orders.trade_cost(order, *values, components=fill.components if provider else None)
+                        == D(fill.cost), "Invalid posting.")
                 posted[trade] = values
             else:
                 require(fills.get(trade) == dict(entry, kind="fill"), "Missing or repeated trade.")
@@ -293,6 +294,10 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and quote.asset==order["asset"] and quote.asset in grant.assets
             and orders.condition_key(quote.condition)==order["condition"]==a["condition"]
             and order["protocol"]==quote.protocol and order["neg_risk"] is quote.neg_risk
+            and order.get("opposite_asset")==quote.opposite_asset
+            and (quote.opposite_asset is None or (orders.token_id(quote.opposite_asset)
+                 and quote.opposite_asset!=quote.asset and quote.maker_rebate is not None
+                 and 0<=D(quote.maker_rebate)<=1))
             and order["fee_rate"]==quote.fee_rate and order["tick"]==order["book"]["tick"]
             and order["minimum"]==order["book"]["minimum"],"Invalid provider market")
     size,limit = D(order["size"]),D(order["limit"])

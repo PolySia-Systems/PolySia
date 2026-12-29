@@ -1368,6 +1368,16 @@ class AutomaticResearch(TestCase):
         past, current = jobs.publication(review.Publication(**first), review.Later(**later))
         selection, observed = past[0][2], current[0][2]
 
+        # D09. Change only the statistical bound with no previous verdict or anchor.
+        for lower, expected in (("0", ("unknown", "uncertainty")), ("1", ("waiting", "holdout"))):
+            fresh = deepcopy(selection)
+            item = fresh["automatic"][A]
+            member = next(m for m in fresh["panels"][item["panel"]]["members"] if m["address"] == A)
+            member["priority"]["lower"] = lower
+            review.qualify(fresh, None, None, past[3], 1)
+            verdict = item["qualification"]
+            self.assertEqual((verdict["state"], verdict["reason"]), expected)
+
         def verify(page, expected, *, prior=selection, at=self.now):
             review.qualify(page, prior, past[3], at, 2)
             self.assertEqual(page["automatic"][A]["qualification"]["reason"], expected)

@@ -535,6 +535,10 @@ class ExecutionLeg(Strict):
     side: Literal["BUY","SELL"]
 
 
+class StoredExecution(ExecutionLeg):
+    components: access.ledger.Components = Field(default=None, exclude_if=is_none)
+
+
 class DisputedReport(Strict):
     reference: Identifier
     venue_order: orders.VenueHash
@@ -878,7 +882,8 @@ def report(peer, subject):
                                        timing=receipt_timing(approved,timings[key]),
                                        run=original.run,mandate=original.reference,per_order=original.per_order,
                                        strategy_run=approved.get("strategy_run"),
-                                       fills=list(fills.get(key,{}).values()),
+                                       fills=[StoredExecution.model_validate(row).model_dump(exclude={"components"})
+                                              for row in fills.get(key,{}).values()],
                                        **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
@@ -1024,6 +1029,16 @@ class NativeAdmission(orders.ImmediateAdmission):
                     require(previous==link,"Native terminal receipt changed")
 
 
+def original_shares(approved):
+    """The venue reports signed shares, even when the reviewed ceiling is pUSD."""
+    unit, amount = orders.signed_quantity(approved)
+    if unit == "shares":
+        return amount
+    order = approved["order"]
+    precision = D(order["book"]["tick"]).normalize().as_tuple().exponent - 2
+    return (amount / D(order["limit"])).quantize(D(1).scaleb(precision), rounding="ROUND_DOWN")
+
+
 def acknowledged_result(approved, dispatch, ack, report, legs):
     """Reconcile a durable adapter acceptance, never infer a send from a wallet movement."""
     order = approved["order"]
@@ -1036,16 +1051,22 @@ def acknowledged_result(approved, dispatch, ack, report, legs):
                     and leg.order==report.id and leg.asset==order["asset"] and leg.side==order["side"]
                     and access.ledger.within_dispatch(leg,approved,dispatch) for leg in legs),
             "Incomplete authenticated IOC execution")
-    trades = {leg.trade:(D(leg.shares),D(leg.price),orders.recovered_fee(order,D(leg.shares),D(leg.price)))
+    trades = {leg.trade: (D(leg.shares), D(leg.price),
+                         orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components))
               for leg in legs}
-    cancelled = orders.remaining_signed(approved,trades)>0
-    require((cancelled and report.status in ("CANCELED","CANCELLED")
-             or not cancelled and report.status=="MATCHED")
+    orders.remaining_signed(approved, trades)
+    # Authenticated REST FAK underfill kills the remaining shares. A trade
+    # notification or an unmatched status alone cannot establish finality.
+    cancelled = report.size_matched < report.original_size
+    require(report.order_type == "FAK" and report.original_size == original_shares(approved)
+            and (report.status == "MATCHED" and report.size_matched > 0
+                 or cancelled and report.status in ("CANCELED", "CANCELLED"))
             and report.size_matched==sum((size for size,_,_ in trades.values()),D(0)),
             "No conclusive terminal report for the native order")
     result = NativeResult(status="CANCELED" if cancelled else "FILLED",events=[],recovered="authenticated_fak",
-        fills=[orders.NativeFill(trade_id=key,size=stamp(q),price=stamp(p),fee=stamp(f))
-               for key,(q,p,f) in sorted(trades.items())])
+        fills=[orders.NativeFill(trade_id=leg.trade, size=leg.shares, price=leg.price,
+                  fee=stamp(trades[leg.trade][2]), **({"components": leg._components} if leg._components else {}))
+               for leg in sorted(legs, key=lambda leg: leg.trade)])
     return NativeLink(**ack.model_dump(),cancelled=cancelled,result=result)
 
 
@@ -1060,10 +1081,12 @@ def provider_result(provider, subject, approved, dispatch, native, active):
                                                           interval=interval,movements=movements)
     require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
             and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
-            and report.price==D(order["limit"]) and report.original_size==D(order["size"])
-            and report.status in ("MATCHED","CANCELED","CANCELLED"),
+            and report.price==D(order["limit"]) and report.original_size==original_shares(approved)
+            and (report.status == "MATCHED" and report.size_matched > 0
+                 or report.status in ("CANCELED","CANCELLED") and report.size_matched < report.original_size),
             "Different or incomplete immediate order")
-    require(not report.associate_trades or set(report.associate_trades)=={l.trade for l in legs},
+    require(not report.associate_trades or (len(report.associate_trades) == len(legs)
+            and set(report.associate_trades)=={l.trade for l in legs}),
             "Unconfirmed order trades")
     custody = (cash is not None and positions is not None and len(positions)<=1
                and all(orders.same_condition(p.condition,order["condition"]) and not p.archived for p in positions))
@@ -1080,6 +1103,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     change = quantity = D(0)
     for leg in legs:
         require(leg.order==key and leg.trade in expected and leg.asset==order["asset"] and leg.side==report.side
+                and leg.role=="TAKER" and orders.same_condition(leg.condition, order["condition"])
                 and access.ledger.within_dispatch(leg,approved,dispatch),
                 "Unlinked trade or invalid execution time")
         size, price, fee = expected[leg.trade]
@@ -1088,7 +1112,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         # a dispute, including when a previously settled trade changes.
         if leg.state=="CONFIRMED":
             require(leg.transaction,"No settlement transaction")
-            change += orders.trade_cost(order,size,price,fee)
+            change += orders.trade_cost(order,size,price,fee,provisional=True)
             quantity += size
         matches.append(orders.Fill(trade=leg.trade,size=leg.shares,price=leg.price,fee=stamp(fee),
                                    state=leg.state.lower(),balance_verified=False))
@@ -1117,7 +1141,8 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         raise orders.Withheld("Await matching custody and cash for the acknowledged order")
     reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
-        terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches)
+        terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches,
+        components={leg.trade: leg._components for leg in legs if leg._components})
     return native,reply,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
 
 

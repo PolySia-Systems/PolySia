@@ -1576,6 +1576,54 @@ class InstalledOwner(TestCase):
             self.assertEqual(calls,[])
             self.assertEqual(result()["valuation"],valuation)
 
+    def test_repeated_fifth_cursor_preserves_four_rows_then_completes_once(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from polysia import public_sdk, execution_statement as ledger
+
+        wallet = "0xaa111111"+uuid4().hex
+        row = self.add(wallet)
+        observed = datetime.now(UTC) - timedelta(minutes=2)
+        def page(items, cursor=None):
+            return SimpleNamespace(items=items, limit_reached=False, has_more=cursor is not None, next_cursor=cursor)
+
+        @asynccontextmanager
+        async def service(*args):
+            yield SimpleNamespace()
+
+        async def trades(_):
+            yield page([])
+
+        async def pages(client, address, start, end, cursor):
+            self.assertEqual(address, wallet)
+            if start > int(observed.timestamp()):
+                yield page([])
+                return
+            for i in range(int(cursor or 0), 5):
+                event = SimpleNamespace(wallet=wallet, type="DEPOSIT", timestamp=observed-timedelta(seconds=i),
+                                        transaction_hash="0x"+str(i+1)*64, amount=Decimal("2.50"))
+                yield page([event], str(i+1) if i < 4 else "4" if fault else None)
+
+        def visit():
+            reply = self.client.post("/api/account-section", json=dict(self.subject(row), section="history"))
+            self.assertEqual(reply.status_code, 200)
+            result = reply.json()
+            self.assertTrue(result["signer_covered"])
+            rows = result["movements"]
+            self.assertEqual(len({r["reference"] for r in rows}), len(rows))
+            return result["coverage"], result["history_count"], len(rows), result["activity_window"]["reason"]
+
+        with (patch.object(public_sdk, "public_client", service), patch.object(public_sdk, "account_reader", service),
+              patch.object(public_sdk, "trade_pages", trades), patch.object(ledger, "activity_pages", pages)):
+            fault = True
+            self.assertEqual(visit(), ("partial", None, 4, "continuing"))
+            self.assertEqual(visit(), ("partial", None, 4, "ambiguous"))
+            fault = False
+            for _ in range(2):
+                readings = [visit() for _ in range(4)]
+                self.assertEqual(readings[-1], ("complete", 5, 5, "terminal"))
+                self.assertTrue(all(count is None and 4 <= rows <= 5 for _, count, rows, _ in readings[:-1]))
+
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal

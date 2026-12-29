@@ -23,6 +23,21 @@ SETTLEMENT_SECONDS = 60
 SETTLEMENT_MS = SETTLEMENT_SECONDS * 1000
 
 
+def taker_terms(rate, exponent, taker_only, rebate):
+    """The maker pool share is provenance, never a discount on an IOC taker fill."""
+    if rate is None:
+        raise ValueError("Missing taker rate")
+    try:
+        rate, exponent, rebate = (D(str(v)) for v in (rate, exponent, rebate))
+    except ArithmeticError:
+        raise ValueError("Missing or invalid fee schedule") from None
+    if (taker_only is not True or not all(v.is_finite() for v in (rate, exponent, rebate))
+            or exponent != 1 or not 0 <= rate <= 1 or not 0 <= rebate <= 1
+            or rate != rate.quantize(MICRO)):
+        raise ValueError("Unsupported immediate taker terms")
+    return rate, rebate
+
+
 def immediate_spend(nominal, limit):
     """CLOB immediate buys sign quote cents. Nominal shares are a preview only."""
     if not (0 < nominal <= MAX_AMOUNT and nominal == nominal.quantize(CENT)

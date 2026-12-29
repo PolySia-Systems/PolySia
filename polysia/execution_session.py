@@ -409,6 +409,13 @@ class Session:
         from polysia.shadow_match import SessionOrders
         node.add_strategy(SessionOrders(SimpleNamespace(id=next(iter(instruments.values())),allowed=instruments),[],self))
         handle = node.handle()
+        def fence():
+            # A blocked read must not delay the native drain after revocation.
+            while self.alive():
+                self.stop.wait(.1)
+            self.stop.set()
+            handle.stop()
+
         def initialize():
             try:
                 require(self.connected.wait(10),"Connection unavailable")
@@ -419,6 +426,7 @@ class Session:
             finally:
                 self.stop.set()
                 handle.stop()
+        Thread(target=fence,daemon=True).start()
         Thread(target=initialize,daemon=True).start()
         try:
             node.run()

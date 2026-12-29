@@ -9,10 +9,10 @@ import json
 from typing import Annotated, Literal
 
 from psycopg.types.json import Jsonb
-from pydantic import Field, ValidationError
+from pydantic import Field, PrivateAttr, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.execution_evidence import RouteCheck, valid_dispatch, postings, require
+from polysia.execution_evidence import VenueHash, RouteCheck, valid_dispatch, postings, require
 from polysia.foundation import connect
 from polysia.public_sdk import PolymarketError, RequestRejectedError, activity_pages
 from polysia.lifetime import instance_stamp
@@ -629,7 +629,24 @@ class ManualLink(Strict):
     fee: Exact
 
 
+class MakerExecution(Strict):
+    order: VenueHash
+    asset: Asset
+    side: Literal["BUY", "SELL"]
+    quantity: Exact
+    price: Exact
+
+    def effective(self, asset):
+        return Decimal(self.price) if self.asset == asset else 1 - Decimal(self.price)
+
+
+Components = Annotated[list[MakerExecution], Field(min_length=1, max_length=128)]
+
+
 class TradeLeg(Strict):
+    # Private counterparty evidence goes to reconciliation, never the wallet API.
+    _components: list[MakerExecution] | None = PrivateAttr(default=None)
+
     trade: Text
     order: Text
     transaction: Text | None
@@ -659,13 +676,15 @@ def resting_maker(leg, order, grant):
             and order.created_at<=datetime.fromisoformat(leg.matched)<=datetime.fromisoformat(leg.updated))
 
 
-def settlement_key(wallet, trade, order, asset, transaction, side, quantity, price):
+def settlement_key(wallet, trade, order, asset, transaction, side, quantity, price, components=None):
     """Compare exact provider evidence to the current posting without caching another ledger."""
     if not transaction:
         reject()
     fields = [wallet, trade, order, asset, transaction, side,
               str(Decimal(quantity).normalize()), str(Decimal(price).normalize())]
-    return sha256(json.dumps(fields,separators=(",",":")).encode()).hexdigest()
+    if components:
+        fields.append(components)
+    return sha256(json.dumps(fields, sort_keys=True, separators=(",",":")).encode()).hexdigest()
 
 
 def settled_evidence(wallet):
@@ -688,7 +707,7 @@ def settled_evidence(wallet):
             order = fill["venue_order"]
             require(asset and tx.get(trade) and (trade,order) not in result, "Settlement identity unavailable")
             digest = settlement_key(wallet,trade,order,asset,tx[trade],fill["side"],
-                                                  fill["quantity"],fill["price"])
+                                                  fill["quantity"],fill["price"],fill.get("components"))
             result[trade,order] = digest,fill
     return result
 
@@ -737,6 +756,8 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 or settlement["kind"] != "settled" or settlement["side"] != leg.side
                 or settlement["venue_order"] != leg.order or settlement["trade"] != leg.trade
                 or settlement["transaction"] != leg.transaction
+                or settlement.get("components") != ([p.model_dump() for p in leg._components]
+                                                     if leg._components else None)
                 or Decimal(settlement["quantity"]) != Decimal(leg.shares)
                 or Decimal(settlement["price"]) != Decimal(leg.price)):
             return None
@@ -872,10 +893,46 @@ def movement(item):
                     shares=amount("shares"), price=amount("price"))
 
 
+def taker_components(item, grant):
+    """Project one authenticated binary trade before discarding counterparty details."""
+    makers = getattr(item, "maker_orders", ())
+    if not makers:
+        return item.price, None
+    require(len(makers) <= 128 and item.size > 0 and item.outcome.strip(), "Invalid maker coverage")
+    asset = str(item.asset_id)
+    parts = {}
+    complement = None
+    for maker in makers:
+        same = str(maker.asset_id) == asset
+        require(maker.order_id != item.taker_order_id and maker.order_id not in parts
+                and maker.owner.strip() and maker.owner != grant.credentials.key
+                and maker.maker_address.lower() != grant.wallet and maker.outcome.strip()
+                and same == (maker.outcome == item.outcome) and same == (maker.side != item.side)
+                and 0 < maker.price < 1 and maker.matched_amount > 0, "Inconsistent maker evidence")
+        if not same:
+            pair = str(maker.asset_id), maker.outcome
+            require(complement is None or complement == pair, "Conflicting binary outcomes")
+            complement = pair
+        parts[maker.order_id] = MakerExecution(order=maker.order_id, asset=str(maker.asset_id),
+            side=maker.side, quantity=exact(maker.matched_amount.normalize()), price=exact(maker.price.normalize()))
+    components = [parts[key] for key in sorted(parts)]
+    with localcontext() as context:
+        context.prec = 84
+        size = sum(Decimal(part.quantity) for part in components)
+        require(size == item.size, "Incomplete maker coverage")
+        gross = sum(Decimal(part.quantity) * part.effective(asset) for part in components)
+        price = (gross / size).quantize(Decimal("0.000001"))
+        # No rounded mean may establish a different settlement (e.g. 61/150).
+        require(price * size == gross, "Unrepresentable weighted execution price")
+    return price.normalize(), components
+
+
 def legs(item, grant):
+    components = None
     if item.trader_side == "TAKER":
         if item.owner != grant.credentials.key or item.maker_address.lower() != grant.wallet:
             reject()
+        price, components = taker_components(item, grant)
         rows = [(item.taker_order_id, item, item.size)]
     else:
         rows = [(leg.order_id, leg, leg.matched_amount) for leg in item.maker_orders
@@ -886,11 +943,13 @@ def legs(item, grant):
         rate = leg.fee_rate_bps
         if not 0 < leg.price < 1 or size <= 0 or (rate is not None and rate < 0):
             reject()
-        yield TradeLeg(trade=item.id, order=order, transaction=item.transaction_hash, role=item.trader_side,
+        result = TradeLeg(trade=item.id, order=order, transaction=item.transaction_hash, role=item.trader_side,
                        condition=str(item.condition_id) if getattr(item,"condition_id",None) else None,
-                       state=item.status, asset=str(leg.asset_id), side=leg.side, price=exact(leg.price),
+                       state=item.status, asset=str(leg.asset_id), side=leg.side, price=exact(price if components else leg.price),
                        shares=exact(size), matched=stamp(item.matched_at), updated=stamp(item.updated_at),
                        fee_rate_bps=exact(rate) if rate is not None else None)
+        result._components = components
+        yield result
 
 
 Feed = Literal["OPEN","REDEEMABLE","CLOSED","trades"]

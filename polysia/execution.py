@@ -5,7 +5,7 @@ Historical execution journals remain independently verifiable after a writer cha
 """
 from contextlib import nullcontext
 from dataclasses import dataclass
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from operator import is_none
 from time import time_ns
 from typing import Annotated, Literal
@@ -877,6 +877,8 @@ class ImmediateQuote(Strict):
     status: Literal["open"]
     book: TwoSidedBook
     fee_rate: access.Money
+    maker_rebate: access.ledger.Exact = Field(default=None, exclude_if=is_none)
+    opposite_asset: Asset = Field(default=None, exclude_if=is_none)
     cash_min: access.Money
     condition: str
     asset: Asset
@@ -1263,6 +1265,11 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
                  protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",
                  signed=dict(unit="shares" if sale else "pUSD",amount=stamp(principal)))
+    if quote.opposite_asset is not None:
+        require(token_id(quote.opposite_asset) and quote.opposite_asset != asset
+                and quote.maker_rebate is not None and 0 <= D(quote.maker_rebate) <= 1,
+                "Invalid binary market or maker terms")
+        order["opposite_asset"] = quote.opposite_asset
     if send_revision:
         fields["send_revision"] = send_revision
     if grant.live:
@@ -1454,6 +1461,7 @@ def commit_dispatch(db, approved, intent, client_id, size, price, evidence):
 
 
 class NativeFill(Strict):
+    components: access.ledger.Components = Field(default=None, exclude_if=is_none)
     trade_id: TradeId
     size: access.Money
     price: access.Money
@@ -1494,6 +1502,7 @@ class Readback(Strict):
 
 
 class ProviderReadback(Readback):
+    components: dict[TradeId, access.ledger.Components] = Field(default_factory=dict, exclude_if=lambda v: not v)
     venue_order: VenueHash
 
 
@@ -1655,11 +1664,13 @@ def conflict(db,identity):
     return row[1]
 
 
-def trade_cost(order, quantity, price, charge):
+def trade_cost(order, quantity, price, charge, *, components=None, provisional=False):
     sale = order["side"]=="SELL"
     require(quantity>0 and 0<price<1 and
             (price>=D(order["limit"]) if sale else price<=D(order["limit"])) and
-            price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
+            (components or provisional or price % D(order["book"]["tick"]) == 0),"Invalid trade economics")
+    if components:
+        require(charge == recovered_fee(order, quantity, price, components), "Unverified component charge")
     debit = quantity*price-charge if sale else quantity*price+charge
     require(debit>=0,"Negative proceeds require reconciliation")
     require(debit == debit.quantize(pricing.MICRO), "Unsupported settlement precision")
@@ -1711,7 +1722,12 @@ def native_fills(approved, receipt):
     except (KeyError, TypeError, ValueError) as error:
         raise Withheld("Invalid native receipt") from error
     trades = {f.trade_id: (D(f.size), D(f.price), D(f.fee)) for f in fills}
-    cancelled = remaining_signed(approved, trades) > 0
+    remaining = remaining_signed(approved, trades)
+    # A BUY can fill its share target at a better price. The lifecycle event,
+    # not unspent pUSD, distinguishes a full fill from an IOC cancellation.
+    cancelled = (receipt.get("cancelled") if order["side"] == "BUY"
+                 and approved.get("environment") == "provider" else remaining > 0)
+    require(type(cancelled) is bool and (cancelled or trades), "Missing terminal execution")
     expected = ["OrderSubmitted"]
     if events[:1] == ["OrderInitialized"]:
         expected.insert(0, "OrderInitialized")
@@ -1724,7 +1740,7 @@ def native_fills(approved, receipt):
         # A recovered report must never impersonate a lost native event stream.
         require(result["recovered"]=="authenticated_fak" and not events
                 and approved.get("environment")=="provider"
-                and all(fee==recovered_fee(order,size,price) for size,price,fee in trades.values()),
+                and all(D(f.fee) == recovered_fee(order, D(f.size), D(f.price), f.components) for f in fills),
                 "Unverified recovered execution")
         expected = []
     require(len(trades) == len(fills)
@@ -1732,15 +1748,36 @@ def native_fills(approved, receipt):
             and events == expected and receipt.get("cancelled") is cancelled
             and result.get("status") == ("CANCELED" if cancelled else "FILLED"),
             "Inconsistent native IOC receipt")
-    for values in trades.values():
-        trade_cost(order, *values)
+    for fill in fills:
+        trade_cost(order, *trades[fill.trade_id], components=fill.components,
+                   provisional=approved.get("environment") == "provider" and "recovered" not in result)
     return trades
 
 
-def recovered_fee(order, size, price):
-    """Locked taker schedule at dispatch. Actual cash change must independently agree."""
-    charge = size * D(order["fee_rate"]) * price * (1-price)
-    return charge.quantize(D("0.00001"),rounding="ROUND_DOWN")
+def recovered_fee(order, size, price, components=None):
+    """One floor per trade, on the approved exponent-one schedule."""
+    with localcontext() as context:
+        context.prec = 84
+        rate = D(order["fee_rate"])
+        if not components:
+            charge = size * rate * price * (1-price)
+        else:
+            sale = order["side"] == "SELL"
+            tick, limit = D(order["book"]["tick"]), D(order["limit"])
+            require(len({p.order for p in components}) == len(components), "Duplicate maker execution")
+            total = gross = charge = D(0)
+            for part in components:
+                q, p = D(part.quantity), part.effective(order["asset"])
+                same = part.asset == order["asset"]
+                require((same or part.asset == order.get("opposite_asset"))
+                        and same == (part.side != order["side"]) and q > 0 and 0 < p < 1
+                        and q == q.quantize(pricing.MICRO) and p % tick == 0
+                        and (p >= limit if sale else p <= limit), "Invalid component economics")
+                total += q
+                gross += q*p
+                charge += q * rate * p * (1-p)
+            require(total == size and gross == size * price, "Inconsistent maker coverage")
+        return charge.quantize(D("0.00001"), rounding="ROUND_DOWN")
 
 
 def verify_coverage(native, posted, terminal):
@@ -1826,7 +1863,9 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
                 D(known["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
     posted = {f.trade: (D(f.size), D(f.price), D(f.fee)) for f in reply.fills}
     remaining_signed(approved, posted)
-    costs = {key: trade_cost(order, *values) for key, values in posted.items()}
+    components = reply.components if provider else {}
+    require(components.keys() <= posted.keys(), "Unlinked maker evidence")
+    costs = {key: trade_cost(order, *values, components=components.get(key)) for key, values in posted.items()}
     verify_coverage(native, posted, reply.terminal)
     cost = sum(costs.values(), D(0))
     require(order["side"] == "SELL" or cost <= D(approved["reserve"]), "Excess charge requires review")
@@ -1835,8 +1874,11 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
         debit = costs[fill.trade]
         row = dict(kind="fill",side=order["side"],trade=fill.trade,cost=stamp(debit),quantity=fill.size,
                    price=fill.price,fee=fill.fee,venue_order=reply.venue_order)
+        if fill.trade in components:
+            row["components"] = [part.model_dump() for part in components[fill.trade]]
         prior = previous.get(fill.trade)
         if prior:
+            require(prior.get("components") == row.get("components"), "Conflicting maker executions")
             require(prior["venue_order"]==reply.venue_order and
                     all(D(prior[k])==D(row[k]) for k in ("cost","quantity","price","fee")),
                     "Conflicting fill attribution")

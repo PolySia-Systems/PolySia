@@ -75,7 +75,7 @@ def serve(cycles, enable_monitoring, *, discretionary=None):
         providers = enable_monitoring("polysia-shadow-worker")
         try:
             from polysia.execution_worker import supervision
-            with supervision():
+            with supervision(stopping):
                 return run(cycles, stopping=stopping, discretionary=discretionary)
         finally:
             diagnostics.flush_before_exit(providers or ())
