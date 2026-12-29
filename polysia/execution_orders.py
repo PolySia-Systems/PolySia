@@ -1112,7 +1112,8 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
     if expected and not native.result.recovered:
-        expected = orders.venue_fills(expected, key, set(report.associate_trades or ()))
+        expected = orders.venue_fills(expected, key, set(report.associate_trades or ()),
+                                      comparing=bool(report.associate_trades) or not legs)
     pending = expected is None
     changed = False
     if not pending and expected.keys() == {leg.trade for leg in legs}:

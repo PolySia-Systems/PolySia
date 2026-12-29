@@ -1912,6 +1912,11 @@ class Execution(TestCase):
     def test_native_long_trade_survives_duplicate_delivery(self):
         self.native_settlement("long")
 
+    def test_native_cancellation_contradicts_settlement_for_both_trade_id_forms(self):
+        for variant in ("stream", "long"):
+            with self.subTest(variant=variant):
+                self.native_settlement(variant, initially_empty=False)
+
     def assert_native_requests(self, data):
         # The native account reporter refreshes its own exchange cache after fills.
         # This GET is never available to the independent account reader.
@@ -2113,7 +2118,7 @@ class Execution(TestCase):
                             return httpx.Response(503)
                         if unavailable=="moving" and len(samples)%2==0:
                             balance = str(int(balance)-1000000)
-            receipt = order|dict(status="CANCELED",size_matched="0") if empty else order
+            receipt = order|dict(status="CANCELED",size_matched="0",associate_trades=[]) if empty else order
             if mode=="transaction":
                 balance = "5575000"
                 if path=="/data/trades":

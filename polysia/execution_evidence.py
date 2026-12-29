@@ -26,7 +26,7 @@ _trade = TypeAdapter(TradeId)
 _identifier = TypeAdapter(Identifier)
 
 
-def venue_fills(native, venue, reported):
+def venue_fills(native, venue, reported, *, comparing=False):
     """Resolve Nautilus NEX taker IDs only against the same order's full trade set.
 
     The adapter emits 27 trade characters and the last eight order characters.
@@ -41,8 +41,10 @@ def venue_fills(native, venue, reported):
     result = {}
     for key, amounts in native.items():
         if re.fullmatch(r"0x[0-9a-fA-F]{25}-[0-9a-f]{8}", key):
-            require(key in aliases, "Await complete venue trade identity")
-            key = aliases[key]
+            # A different authenticated terminal set must reach the locked
+            # dispute check. Posting and restore always require a unique match.
+            require(key not in reported and (key in aliases or comparing), "Await complete venue trade identity")
+            key = aliases.get(key, key)
         require(key not in result, "Duplicate venue trade")
         result[key] = amounts
     return result
