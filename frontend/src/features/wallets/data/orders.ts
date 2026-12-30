@@ -249,6 +249,22 @@ export async function prepare(book: OrderBook, body: OrderRequest) {
   return { body, result }
 }
 
+function settledOrders(book: OrderBook) {
+  return Object.fromEntries(
+    book.records
+      .filter((r) => r.status === "closed" && r.fills.some((f) => f.kind === "settled"))
+      .map((r) => [r.intent, r.fills])
+  )
+}
+
+export function postingsChanged(before: OrderBook, after: OrderBook) {
+  return (
+    before.records !== after.records &&
+    identical(before.subject, after.subject) &&
+    !identical(settledOrders(before), settledOrders(after))
+  )
+}
+
 export async function commit(input: Awaited<ReturnType<typeof prepare>> | Control) {
   const { data } =
     "result" in input

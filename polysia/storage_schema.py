@@ -14,6 +14,8 @@ ALTER TABLE discovery_settings ADD COLUMN change_record jsonb
 """
 
 OWNER_CONTROLS = """
+CREATE INDEX execution_pending ON execution_intents(wallet, id)
+    WHERE status IN ('reserved','uncertain','partial','settling','disputed');
 ALTER TABLE schema_metadata
     ADD COLUMN send_state text NOT NULL DEFAULT 'open' CHECK(send_state IN ('open','entries_paused','halted')),
     ADD COLUMN send_revision bigint NOT NULL DEFAULT 0 CHECK(send_revision>=0),

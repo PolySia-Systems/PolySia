@@ -10,7 +10,7 @@ from polymarket.errors import RateLimitError
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polymarket import AsyncPublicClient
-from polysia import discovery_data, explore, foundation, public_books, shadow_public
+from polysia import discovery_data, explore, foundation, public_books, public_sdk, shadow_public
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.shadow_report import report
 from polysia.clock import now_ms
@@ -51,6 +51,81 @@ def overlapping_buys(*, ask_only=False):
                            ("get_resolutions", AsyncMock(return_value=()))):
             stack.enter_context(patch.object(AsyncPublicClient, name, impl))
         yield activity, market, book
+
+
+class WorkerConnections(unittest.TestCase):
+    async def read(self, error=None):
+        async with public_sdk.borrowed(public_sdk.public_client) as client:
+            if error:
+                raise error
+            return asyncio.get_running_loop(), client
+
+    def test_scoped_reuse_failure_and_close(self):
+        clients = []
+        def create():
+            client = MagicMock(close=AsyncMock())
+            clients.append(client)
+            return client
+        with patch.object(public_sdk, "public_client", create):
+            with public_sdk.worker_connections():
+                loop, client = public_sdk.protected_read(self.read())
+                for _ in range(4):
+                    self.assertEqual(public_sdk.protected_read(self.read()), (loop,client))
+                self.assertEqual(clients, [client])
+                with public_sdk.current.set((loop,client)):
+                    other_loop, other = asyncio.run(self.read())
+                    self.assertIsNot(loop,other_loop)
+                    self.assertIsNot(client,other)
+                for error in (public_sdk.TransportError, asyncio.CancelledError):
+                    before = len(clients)
+                    with self.assertRaises(error):
+                        public_sdk.protected_read(self.read(error("lost")))
+                    self.assertEqual(len(clients),before)
+                    client.close.assert_awaited_once()
+                    _,client = public_sdk.protected_read(self.read())
+                    self.assertEqual(len(clients),before+1)
+            self.assertTrue(loop.is_closed())
+            client.close.assert_awaited_once()
+            with public_sdk.worker_connections():
+                new_loop,new = public_sdk.protected_read(self.read())
+                self.assertIsNot(new_loop,loop)
+                self.assertIsNot(new,client)
+            new.close.assert_awaited_once()
+
+    def test_partial_shadow_read_retains_resolution_and_replaces_only_failed_transport(self):
+        facts = {"holding": {"status": "unavailable"}}
+        failures = public_sdk.TransportError("lost"), ValueError("invalid")
+        activity = AsyncMock(side_effect=[*failures, ([], False)])
+        settlement = AsyncMock(return_value=([], facts))
+        first, second = (MagicMock(close=AsyncMock()) for _ in range(2))
+        with (patch.object(public_sdk, "public_client", side_effect=[first, second]) as create,
+              patch.object(shadow_public, "public_client", create),
+              patch.object(shadow_public, "activity_rows", activity),
+              patch.object(shadow_public, "resolved_holdings", settlement)):
+            with public_sdk.worker_connections():
+                for cause in failures:
+                    with self.assertRaises(shadow_public.ActivityUnavailable) as raised:
+                        public_sdk.protected_read(shadow_public.fetch({}, 0, {}))
+                    self.assertIs(raised.exception.resolutions, facts)
+                    self.assertIs(raised.exception.__cause__, cause)
+                    first.close.assert_awaited_once()
+                self.assertEqual(public_sdk.protected_read(shadow_public.fetch({}, 0, {}))[3], facts)
+                self.assertEqual([call.args[0] for call in activity.await_args_list], [first, second, second])
+                self.assertEqual((settlement.await_count, create.call_count), (3, 2))
+                second.close.assert_not_awaited()
+            second.close.assert_awaited_once()
+
+    def test_parallel_workers_keep_separate_loop_and_client(self):
+        gate = Barrier(2,timeout=5)
+        def read(_):
+            with public_sdk.worker_connections():
+                gate.wait()
+                return public_sdk.protected_read(self.read())
+        with ThreadPoolExecutor(2) as pool:
+            (first,a),(second,b) = pool.map(read,range(2))
+        self.assertIsNot(first,second)
+        self.assertIsNot(a,b)
+        self.assertTrue(first.is_closed() and second.is_closed())
 
 
 class SharedReceipts(unittest.TestCase):
@@ -122,6 +197,42 @@ class ShortlistReceipts(unittest.TestCase):
 
 
 class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
+    async def test_scope_keeps_order_and_drains_a_failed_or_cancelled_pair(self):
+        items = [SimpleNamespace(slug=str(i),outcome=0,asset=str(i)) for i in range(8)]
+        active = set()
+        calls = []
+        started = asyncio.Event()
+        async def sample(client, slug, outcome, asset, sources):
+            calls.append(asset)
+            active.add(asset)
+            if len(active)==2:
+                started.set()
+            self.assertLessEqual(len(active),2)
+            try:
+                if client=="quota" and asset=="1":
+                    raise public_sdk.PublicQuotaExhausted("busy")
+                if client!="ok":
+                    await asyncio.Event().wait()
+                await asyncio.sleep(.002 if int(asset)%2==0 else 0)
+                return asset
+            finally:
+                active.remove(asset)
+        with patch.object(public_books,"immediate_market",sample):
+            self.assertEqual(await public_books.immediate_scope("ok",items),[i.asset for i in items])
+            self.assertTrue(started.is_set())
+            calls.clear()
+            with self.assertRaises(public_sdk.PublicQuotaExhausted):
+                await public_books.immediate_scope("quota",items)
+            self.assertEqual(calls,["0","1"])
+            self.assertFalse(active)
+            started.clear()
+            task = asyncio.create_task(public_books.immediate_scope("slow",items))
+            await asyncio.wait_for(started.wait(),1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertFalse(active)
+
     async def test_cancelled_waiter_and_cancelled_producer_leave_other_readers_eligible(self):
         # All three tasks request the same book. The abandoned producer's client
         # is closed by its own poll. The remaining waiter retries on its own client.

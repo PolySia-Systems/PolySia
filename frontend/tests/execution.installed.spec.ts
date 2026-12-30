@@ -9,70 +9,29 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const desk = page.getByRole("region", { name: "Account orders" })
   const requests: string[] = []
   await page.setViewportSize({ width: 1280, height: 720 })
-  await page.goto("/")
-  const code = page.getByLabel("One-time owner code")
-  await code.waitFor()
-  const [, token] = execFileSync(
-    "docker",
-    ["exec", process.env.POLYSIA_TEST_FIXTURE!, "python", "-m", "polysia.api.owner", "issue"],
-    { encoding: "utf8", timeout: 20000 }
-  )
-    .trim()
-    .split(" ")
-  await code.fill(token)
-  await button("Sign in").click()
-  const overview = page.getByRole("region", { name: "Owner overview" })
-  await expect(overview).toContainText("No installation hold")
-  await expect(overview).toContainText("Account access and outstanding orders unverified")
-  await page.getByRole("link", { name: "Accounts", exact: true }).click()
-  await button("Check account access").click()
-  await expect(desk).toBeVisible()
-  await expect(desk.getByRole("article")).toHaveCount(0)
-  const approve = button("Approve order")
-  const review = button("Review manual buy")
-  await page.getByLabel("Nominal shares").fill("4")
-  await page.getByLabel("Limit per share").fill("0.50")
-  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
-  await cap.fill("2.02")
-  await review.click()
-  await expect(approve).toBeEnabled()
-  await cap.fill("2.00")
-  await expect(approve).toHaveCount(0)
-  await review.click()
-  await expect(page.getByText(/Review refused/)).toBeVisible()
-  await cap.fill("2.02")
-  await review.click()
-  await expect(desk).toContainText("Signed spend 2.")
-  const lost = Promise.withResolvers<void>()
-  await page.route("**/api/order-approve", async (route) => {
-    const intent = route.request().postDataJSON().intent
-    requests.push(intent)
-    const result = await route.fetch({ maxRetries: 0 })
-    expect(result.status()).toBe(200)
-    expect((await result.json()).records[0].intent).toBe(intent)
-    await route.abort("connectionreset")
-    lost.resolve()
-  })
-  await approve.click()
-  await lost.promise
-  await expect(desk.getByRole("article")).toContainText(requests[0], { timeout: 15000 })
-  await expect(desk).toContainText("Order status unknown", { timeout: 15000 })
-  await button("Pause account increases").click()
-  await expect(desk).toContainText("Account increases paused")
-  await button("Check order status").click()
-  await expect(desk).toContainText("settled · 2 shares")
-  await expect(desk).toContainText("Cost 1.005")
-  await expect(desk).toContainText(/closed · Reserved 0/)
-  await desk.getByText("Decision timing and price", { exact: true }).click()
-  await expect(desk).toContainText("The exact outbound time is unknown")
-  await expect(desk).toContainText(/Posted 2(?:\.0+)? shares · Weighted price 0\.5/)
-  await expect(desk).toContainText(/Fees 0\.005/)
-  await expect(review).toBeDisabled()
-  await button("Stop account").click()
-  await expect(desk).toContainText("Account stopped")
-  await expect(desk.getByRole("article")).toHaveCount(1)
-  expect(requests).toHaveLength(1)
-
+  async function enter(first = false) {
+    await page.context().clearCookies()
+    await page.goto("/")
+    const code = page.getByLabel("One-time owner code")
+    await code.waitFor()
+    const [, token] = execFileSync(
+      "docker",
+      ["exec", process.env.POLYSIA_TEST_FIXTURE!, "python", "-m", "polysia.api.owner", "issue"],
+      { encoding: "utf8", timeout: 20000 }
+    )
+      .trim()
+      .split(" ")
+    await code.fill(token)
+    await button("Sign in").click()
+    const overview = page.getByRole("region", { name: "Owner overview" })
+    await expect(overview).toContainText("No installation hold")
+    if (first)
+      await expect(overview).toContainText("Account access and outstanding orders unverified")
+    await page.getByRole("link", { name: "Accounts", exact: true }).click()
+    await button("Check account access").click()
+    if (!first) await button("Harbor 1").click()
+    await expect(desk).toBeVisible()
+  }
   const fixture = process.env.POLYSIA_TEST_FIXTURE!
   const project = process.env.POLYSIA_TEST_PROJECT!
   const image = execFileSync("docker", ["inspect", "-f", "{{.Image}}", fixture], {
@@ -82,7 +41,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const statement = page.getByRole("region", { name: "Account statement" })
   const capture = process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
   const mark = (name: string) => execFileSync("docker", ["exec", fixture, "touch", "/tmp/" + name])
-  for (const variant of ["S3", "S5"]) {
+  function deliver(variant: string, identity?: string) {
     // Reuse only the installed image, read-only socket and fixtures. The
     // process creating the synthetic signature has no network interface.
     const receipt = execFileSync(
@@ -119,11 +78,12 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         "-m",
         "tests.installed_orders",
         variant,
+        ...(identity ? [identity] : []),
       ],
       { encoding: "utf8", timeout: 45000 }
     )
-    const sale = JSON.parse(receipt)
-    expect(sale.posts).toBe(1)
+    const result = JSON.parse(receipt)
+    expect(result.posts).toBe(1)
     execFileSync(
       "docker",
       [
@@ -137,6 +97,82 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       ],
       { input: receipt }
     )
+    return result as { intent: string; wallet: string }
+  }
+  await enter(true)
+  await expect(desk.getByRole("article")).toHaveCount(0)
+  const approve = button("Approve order")
+  const review = button("Review manual buy")
+  await page.getByLabel("Nominal shares").fill("4")
+  await page.getByLabel("Limit per share").fill("0.50")
+  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
+  await cap.fill("2.02")
+  await review.click()
+  await expect(approve).toBeEnabled()
+  await cap.fill("2.00")
+  await expect(approve).toHaveCount(0)
+  await review.click()
+  await expect(page.getByText(/Review refused/)).toBeVisible()
+  await cap.fill("2.02")
+  await review.click()
+  await expect(desk).toContainText("Signed spend 2.")
+  const lost = Promise.withResolvers<void>()
+  await page.route("**/api/order-approve", async (route) => {
+    const intent = route.request().postDataJSON().intent
+    requests.push(intent)
+    const result = await route.fetch({ maxRetries: 0 })
+    expect(result.status()).toBe(200)
+    expect((await result.json()).records[0].intent).toBe(intent)
+    await route.abort("connectionreset")
+    lost.resolve()
+  })
+  await approve.click()
+  await lost.promise
+  const bought = deliver("manual", requests[0])
+  expect(bought.intent).toBe(requests[0])
+  await expect(desk.getByRole("article")).toContainText(requests[0], { timeout: 15000 })
+  await expect(desk).toContainText("Order status unknown", { timeout: 15000 })
+  await expect(desk.getByRole("article")).toContainText(bought.wallet)
+  await expect(desk).toContainText(/Reserved 2\.020* pUSD/)
+  await button("Pause account increases").click()
+  await expect(desk).toContainText("Account increases paused")
+  await button("Check order status").click()
+  await expect(desk).toContainText("settled · 2 shares")
+  await expect(desk).toContainText("Cost 1.005000 pUSD")
+  await expect(desk).not.toContainText("Do not resend")
+  if (capture) {
+    const article = desk.getByRole("article")
+    await article.screenshot({
+      path: test.info().outputPath("manual.png"),
+      mask: [article.locator("code"), article.locator("p").filter({ hasText: /Wallet 0x/ })],
+      maskColor: "#d5dde5",
+    })
+  }
+  await expect(desk).toContainText(/closed · Reserved 0/)
+  await desk.getByText("Decision timing and price", { exact: true }).click()
+  await expect(desk).toContainText("The exact outbound time is unknown")
+  await expect(desk).toContainText(/Posted 2(?:\.0+)? shares · Weighted price 0\.5/)
+  await expect(desk).toContainText(/Fees 0\.005/)
+  await expect(review).toBeDisabled()
+  await button("Stop account").click()
+  await expect(desk).toContainText("Account stopped")
+  await expect(desk.getByRole("article")).toHaveCount(1)
+  expect(requests).toHaveLength(1)
+
+  await button("Activity").click()
+  await page.getByRole("combobox", { name: "Statement section" }).click()
+  await page.getByRole("option", { name: "Signer trades" }).click()
+  await statement.getByText(/Manual · See receipt/).click()
+  await expect(statement).toContainText("Settled fee 0.00500 pUSD")
+  await expect(statement).toContainText(bought.intent)
+  await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
+    "Origin unknown"
+  )
+
+  let partialSale = ""
+  for (const variant of ["S3", "S5"]) {
+    const sale = deliver(variant)
+    if (variant === "S5") partialSale = sale.intent
     await expect(page.getByText("Choose an account to see its private readings.")).toBeVisible({
       timeout: 15000,
     })
@@ -239,6 +275,111 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       "Origin unknown"
     )
   }
+  mark("offer-copy")
+  const readMember = () =>
+    execFileSync(
+      "docker",
+      [
+        "exec",
+        fixture,
+        "python",
+        "-c",
+        'from pathlib import Path; p=Path("/tmp/member"); print(p.read_text() if p.exists() else "")',
+      ],
+      { encoding: "utf8" }
+    ).trim()
+  await expect.poll(readMember, { timeout: 15000 }).toMatch(/^[a-f0-9-]{36}$/)
+  const member = readMember()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
+  // The Builder shares the funding review entry point. Only an isolated offer exists.
+  await page
+    .getByRole("group", { name: new RegExp(member) })
+    .getByText("Review for Live")
+    .click()
+  await button("Check funding accounts").click()
+  await page.getByRole("combobox", { name: "Funding account" }).click()
+  await page.getByRole("option", { name: /Harbor 1/ }).click()
+  await page.getByLabel("Total fee limit · pUSD").fill("0.50")
+  await page.getByRole("checkbox", { name: /Copy new signals automatically.*Isolated/ }).check()
+  await button("Review combined allocation").click()
+  const mandate = page.getByRole("region", { name: "Order mandate" })
+  await expect(mandate).toContainText("Isolated execution · No real funds")
+  await expect(mandate).toContainText("Allow copy buys of asset 8090")
+  await button("Confirm automatic copy").press("Enter")
+  await expect(page.getByRole("region", { name: "Accepted mandate" })).toContainText(
+    "Automatic copy · Copy only"
+  )
+  const copied = deliver("copy", member)
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
+  await expect(button("Hide account details")).toHaveAttribute("aria-expanded", "true")
+  await button("Harbor 1").click()
+  const copy = desk.getByRole("article").filter({ hasText: copied.intent })
+  await expect(copy).toContainText("Copy · Buy outcome 1 · Asset 8090")
+  await expect(copy).toContainText(copied.wallet)
+  await expect(copy).toContainText("Signed spend 5.00 pUSD")
+  await expect(copy).toContainText("Order status unknown")
+  await expect(copy).toContainText(/Reserved 5\.050* pUSD/)
+  const checkCopy = copy.getByRole("button", { name: "Check order status" })
+  const updated = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/account-section") &&
+      response.request().postDataJSON().wallet === copied.wallet &&
+      response.request().postDataJSON().section === "history" &&
+      response.ok(),
+    { timeout: 10000 }
+  )
+  await checkCopy.press("Enter")
+  await updated
+  await expect(checkCopy).toBeFocused()
+  await expect(copy).toContainText("Cost 5.025000 pUSD")
+  await expect(copy).toContainText(/closed · Reserved 0/)
+  await expect(copy).not.toContainText("Do not resend")
+  if (capture) {
+    await copy.screenshot({
+      path: test.info().outputPath("copy.png"),
+      mask: [copy.locator("code"), copy.locator("p").filter({ hasText: /Leader 0x|Wallet 0x/ })],
+      maskColor: "#d5dde5",
+    })
+  }
+  await button("Activity").click()
+  await page.getByRole("combobox", { name: "Statement section" }).click()
+  await page.getByRole("option", { name: "Signer trades" }).click()
+  await statement.getByText(/Copy · See receipt/).click()
+  await expect(statement).toContainText("Settled fee 0.02500 pUSD")
+  await expect(statement).toContainText(copied.intent)
+  await expect(statement).toContainText("Strategy " + member + " · revision 1")
+  await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
+    "Origin unknown"
+  )
+  for (const [variant, intent, posted] of [
+    ["copy", copied.intent, "Cost 5.025000 pUSD"],
+    ["manual", bought.intent, "Cost 1.005000 pUSD"],
+    ["S5", partialSale, "Net proceeds 3.124850"],
+  ]) {
+    execFileSync("docker", [
+      "exec",
+      fixture,
+      "python",
+      "-c",
+      'import sys; from pathlib import Path; Path("/tmp/reopen").write_text(sys.argv[1])',
+      variant,
+    ])
+    execFileSync("docker", ["restart", fixture], { timeout: 30000 })
+    await expect
+      .poll(
+        async () => {
+          const health = await page.request.get("/health").catch(() => undefined)
+          return health?.ok()
+        },
+        { timeout: 25000 }
+      )
+      .toBe(true)
+    await enter()
+    const article = desk.getByRole("article").filter({ hasText: intent })
+    await expect(article).toContainText(posted)
+    await expect(article).not.toContainText("Order status unknown")
+    await expect(article.getByText(/settled ·/)).toHaveCount(1)
+  }
   const restored = execFileSync(
     "docker",
     [
@@ -246,12 +387,14 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       fixture,
       "python",
       "-c",
-      "from tests.installed_orders import verify_sales; verify_sales()",
+      "from tests.installed_orders import verify_receipts; verify_receipts()",
     ],
     { encoding: "utf8", timeout: 30000 }
   )
+  expect(restored).toContain("manual one restored posting 2 .005 1.005000 " + bought.intent)
   expect(restored).toContain("S3 one restored posting 10 .16933 3.930670")
-  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850")
+  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850 " + partialSale)
+  expect(restored).toContain("copy one restored posting 10 .025 5.025000 " + copied.intent)
   await expect(statement).toHaveCount(0, { timeout: 15000 })
   await expect(desk).toHaveCount(0)
   await expect(page.getByText(/Settled fee 0.13515/)).toHaveCount(0)

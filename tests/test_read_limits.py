@@ -18,11 +18,17 @@ from psycopg.types.json import Jsonb
 
 from polysia import discovery_data, public_http, read_limits as limits, read_operator, web
 from polysia.foundation import connect
-from polysia.public_transport import Metered
+from polysia.public_transport import Metered, retry_seconds
 from tests.qa_database import database_enabled
 
 
 class EvidenceAge(TestCase):
+    def test_quota_hint_requires_one_unambiguous_interval(self):
+        def hint(content):
+            return retry_seconds(httpx.Response(429, content=content, headers={"content-type":"application/json"}))
+        self.assertEqual(hint(b'{"retry_after_seconds":60}'), 60)
+        self.assertIsNone(hint(b'{"retry_after_seconds":60,"retry_after_seconds":0}'))
+
     def test_server_restriction_lifetime_is_independent_of_wallet_tuning(self):
         async def venue(_):
             return dict(country="FI", region=None, blocked=False)
@@ -958,6 +964,35 @@ class Limits(TestCase):
         self.assertGreater(limits.admit("blocked","book",False),50000)
         self.assertEqual(limits.admit("healthy","data",False),0)
         limits.finish("healthy",200)
+
+    def test_private_grant_rechecked_after_admission_and_before_retry(self):
+        from polysia import public_sdk
+        from tests.account_peer import sdk_wire
+
+        calls = []
+        def verify():
+            if calls:
+                raise public_sdk.AccountRefused("Revoked during cooldown")
+
+        def venue(request):
+            calls.append(request.url.path)
+            return httpx.Response(503, headers={"retry-after":"0"})
+
+        async def exercise():
+            with sdk_wire(venue):
+                async with public_sdk.account_reader(verify) as service:
+                    with self.assertRaises(public_sdk.AccountRefused):
+                        await service.get_json("/auth/derive-api-key")
+            with sdk_wire(lambda _: httpx.Response(200, json={"ok": True})):
+                async with public_sdk.account_reader(lambda: None) as service:
+                    self.assertEqual(await service.get_json("/auth/derive-api-key"), {"ok": True})
+
+        asyncio.run(exercise())
+        self.assertEqual(calls, ["/auth/derive-api-key"])
+        with connect() as db:
+            traffic, = db.execute("SELECT traffic FROM read_policy").fetchone()
+        self.assertFalse(traffic.get("active"))
+        self.assertFalse(traffic.get("waiting"))
 
     def test_sdk_paginator_never_multiplies_retries(self):
         from polysia.public_sdk import public_client, PublicQuotaExhausted

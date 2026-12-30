@@ -65,9 +65,29 @@ def market_event(market, row):
     return key if valid_event_id(key) else None
 
 
-async def immediate_market(client, slug, outcome, asset=None):
+async def immediate_scope(client, selections):
+    """Bound each wave to two legs. Never leave a sibling reading after a failed sample."""
+    sources, markets = {}, []
+    for offset in range(0, len(selections), 2):
+        wave = [asyncio.create_task(immediate_market(client, item.slug, item.outcome, item.asset, sources))
+                for item in selections[offset:offset+2]]
+        try:
+            markets.extend(await asyncio.gather(*wave))
+        finally:
+            for task in wave:
+                task.cancel()
+            await asyncio.gather(*wave, return_exceptions=True)
+    return markets
+
+
+async def immediate_market(client, slug, outcome, asset=None, sources=None):
     """Resolve the selected leg once. Preflight and final sampling read independently."""
-    market, _ = await public_read(client, "get_market", slug=slug)
+    if sources is not None and slug in sources:
+        market = sources[slug]
+    else:
+        market, _ = await public_read(client, "get_market", slug=slug)
+        if sources is not None:
+            sources[slug] = market
     assets = [str(leg.position_id) for leg in (market.outcomes.yes, market.outcomes.no)]
     if (str(market.version) != "v2" or market.slug != slug or outcome not in (0, 1)
             or not all(map(token_id, assets)) or assets[0] == assets[1]

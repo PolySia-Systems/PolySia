@@ -220,8 +220,7 @@ class Session:
         self.check()
         limit = self.limit
         async with sdk.borrowed(sdk.public_client) as client:
-            markets = [await public_books.immediate_market(client,item.slug,item.outcome,item.asset)
-                       for item in (self.scope,*self.scope.additional)]
+            markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional))
         require([m["asset"] for m in markets]==limit.assets(),"Instrument scope changed")
         data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,markets)
         start = now()
@@ -289,18 +288,22 @@ class Session:
         with connect() as db:
             if not host.Host().bound(db,self.owner):
                 return False
-            entries,fills = execution.usage(db,self.owner.wallet)
             paused,stopped = db.execute("SELECT paused,stopped FROM execution_accounts WHERE wallet=%s",
                                         (self.owner.wallet,)).fetchone()
+            # Recover across grants, rotating past unavailable orders. Reservations
+            # belong only to this writer and keep their original UUID ordering.
+            pending = db.execute("""
+                SELECT id::text,status,CASE WHEN status='reserved' THEN approved END
+                FROM execution_intents
+                WHERE wallet=%s AND status IN ('reserved','uncertain','partial','settling','disputed')
+                  AND (status<>'reserved' OR (approved->>'writer'=%s AND approved->>'mandate'=%s))
+                ORDER BY status='reserved', CASE WHEN status<>'reserved' THEN id<=%s::uuid END, id
+                LIMIT 1""",(self.owner.wallet,self.limit.writer,self.limit.mandate,self.last_recheck)).fetchone()
         peer = host.Host().receiver(self.subject)
-        outstanding = sorted(key for key,_,status,_,_ in entries
-                             if status in ("uncertain","partial","settling","disputed"))
-        if outstanding:
-            # A missing result must not starve independent recovery work.
-            key = next((k for k in outstanding if not self.last_recheck or k>self.last_recheck),outstanding[0])
-            self.last_recheck = key
+        if pending and pending[1]!="reserved":
+            self.last_recheck = pending[0]
             self.snapshot = None
-            self.reconcile(peer,key)
+            self.reconcile(peer,self.last_recheck)
             self.stop.wait(2)
             return True
         # A newly prepared session can finish readback for the same owner.
@@ -310,10 +313,8 @@ class Session:
         if stopped:
             self.stop.set()
             return True
-        pending = [(key,a) for key,_,status,_,a in entries if status=="reserved"
-                   and a["writer"]==self.limit.writer and a["mandate"]==self.limit.mandate]
         if pending:
-            key,approval = pending[0]
+            key,_,approval = pending
             if orders.expire_unsent(peer,self.subject,key,approval):
                 return True
             state = sdk.protected_read(self.sample(pending=True))
@@ -328,7 +329,7 @@ class Session:
             if self.coverage and self.coverage.status=="gap":
                 return False
             if now()-self.last_poll>=5000:
-                self.observe(peer,paused,entries,fills)
+                self.observe(peer,paused)
             return True
         return False
 
@@ -357,9 +358,10 @@ class Session:
             through_ms=start,attempted_ms=start,last_signal_ms=latest or None)
         return batch
 
-    def observe(self,peer,paused,entries,fills):
+    def observe(self,peer,paused):
         grant = peer.grant
         with connect() as db:
+            entries,fills = execution.usage(db,self.owner.wallet)
             terms,_ = execution.immediate_terms(db,grant)
             prior = {r[0] for r in db.execute("""SELECT evidence#>>'{skip,action}' FROM execution_events
                 WHERE wallet=%s AND evidence->>'kind'='copy_skip' AND evidence->>'mandate'=%s""",
@@ -385,6 +387,7 @@ class Session:
         if state.signals and grant.monitor:
             decide(peer,state,paused)
 
+    @sdk.worker_connections()
     def watch(self):
         while self.alive():
             try:

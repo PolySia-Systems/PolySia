@@ -86,6 +86,16 @@ def isolated():
 
 
 class Venue(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        path = self.path.partition("?")[0]
+        if path.startswith("/data/order/"):
+            path = "/data/order/{id}"
+        upgrade = self.headers.get("Upgrade", "").lower() == "websocket"
+        self.server.requests.append(["WS" if upgrade and self.command == "GET" else self.command, path])
+        return True
+
     def log_message(self, *args):
         pass
 
@@ -132,7 +142,7 @@ class Venue(BaseHTTPRequestHandler):
             data = {"balance":"12000000","allowances":{}}
         elif path == "/data/trades" and getattr(self.server, "accepted", None):
             s = self.server
-            fill = trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
+            fill = s.fill if s.response=="stream" else trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
             data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
         elif path == "/data/orders" and self.server.additional:
             orders = [dict(id="0x"+digit*64, status="LIVE", market="0x"+digit*64, side="BUY",
@@ -196,7 +206,7 @@ class Venue(BaseHTTPRequestHandler):
                 self.wfile.write(encoded)
                 return
         if server.response in ("stream","recovered"):
-            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),server.trade_id
             server.accepted = exchange_id(order)
         if server.response == "stream":
             if server.sale:
@@ -204,8 +214,8 @@ class Venue(BaseHTTPRequestHandler):
                 making = server.fill["size"]
                 taking = {"S2": "4.05", "S3": "4.10", "S4": "4.10", "S5": "3.26"}[server.sale]
             else:
-                server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
-                making, taking = "5", "10"
+                making, taking = ("1", "2") if server.partial else ("5", "10")
+                server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,taking+".00","0.50")
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
                 makingAmount=making,takingAmount=taking,transactionsHashes=[],tradeIDs=[server.trade])).encode()
             self.send_response(200)
@@ -222,7 +232,7 @@ class Venue(BaseHTTPRequestHandler):
             self.send_error(int(server.response))
 
 
-def run(identity, response, path):
+def run(identity, response, path, barrier=None):
     isolated()
     from polysia import execution
     from tests import order_fixture
@@ -233,8 +243,11 @@ def run(identity, response, path):
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.sale = response.split("-")[0] if response.startswith("S") else None
+        peer.partial = response == "partial-lost"
         interrupted = response == "interrupted" or response.endswith("-lost")
-        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response=="eight" else response
+        peer.requests = []
+        peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
+        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("eight","long") else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         peer.order_responses, peer.fee_rates = [], set()
@@ -243,22 +256,19 @@ def run(identity, response, path):
         peer.wallet = approval["wallet"]
 
         # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
-        from tests.test_execution import SpendReceiver
+        from tests.installed_orders import wallet_peer
         from polysia import account_access as access
         subject = access.Subject.model_validate(approval["subject"])
-        account = SpendReceiver()
         with connect() as db:
             actor, mandate, proof = db.execute("""SELECT a.owner_ref, a.policy, g.evidence
                 FROM execution_accounts a JOIN account_access g ON g.wallet=a.wallet AND g.actor=a.owner_ref
                 WHERE a.wallet=%s AND g.operation=%s""", (subject.wallet,approval["grant_revision"])).fetchone()
-        account.actor = actor
-        account.accounts[0] = access.Identity(**{k:proof[k] for k in access.Identity.model_fields})
-        account.results[proof["operation"]] = proof
-        account.grant = execution.ImmediateMandate.model_validate(mandate)
+        account = wallet_peer(actor,proof,mandate)
         account.venue = execution.ImmediateQuote.model_validate(
             {k:v for k,v in approval["venue"].items() if k != "signal"})
-        account.cash, account.held = "12.00", "3.00"
-        account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        if account.grant.monitor:
+            signal = execution.SourceTrade.model_validate(approval["venue"]["signal"])
+            account.opportunity = lambda owner, draft: signal if (owner,draft)==(subject,approval["draft"]) else None
         if peer.sale:
             account.owned = "10"
         if response in ("accept","cut"):
@@ -311,6 +321,14 @@ def run(identity, response, path):
 
             def on_order_accepted(self,event):
                 super().on_order_accepted(event)
+                if barrier == "after-ack":
+                    # Let the independent reader start its lookup before the real fill callback.
+                    ready = Path(path).with_suffix(".ready")
+                    pending = ready.with_suffix(".writing")
+                    pending.write_text(json.dumps(dict(venue=peer.accepted,trade=peer.trade)))
+                    pending.replace(ready)
+                    if sys.stdin.buffer.read(1) != b"1":
+                        raise RuntimeError("Order reader ended before capture")
                 if interrupted:
                     import os
                     Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
@@ -341,7 +359,7 @@ def run(identity, response, path):
         # Publish one complete receipt to readers polling the isolated venue.
         completed = Path(path)
         pending = completed.with_suffix(".writing")
-        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,requests=peer.requests,
                                           venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
                                           unresolved=unresolved, refusal=peer.refusal,
                                           intent=peer.identity, order_responses=peer.order_responses,

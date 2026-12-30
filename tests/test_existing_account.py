@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from eth_account import Account
 import httpx
+from tests.account_peer import sdk_wire
 from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
 from polymarket.errors import RequestRejectedError
 
@@ -47,10 +48,8 @@ class ExistingAccount(IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={"balance": "0", "allowances": {}})
             self.fail("Unexpected outbound account request")
 
-        factory = httpx.AsyncClient
-        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **options:
-            factory(**options, transport=httpx.MockTransport(read), trust_env=False)))
-        self.enterContext(patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport))
+        self.enterContext(sdk_wire(read))
+        self.enterContext(patch.object(sdk, "Metered", side_effect=lambda transport, *_, **kwargs: transport))
 
     async def test_owner_reconnect_zero_and_request_fence(self):
         for _ in range(2):

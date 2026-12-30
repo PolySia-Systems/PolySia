@@ -8,7 +8,7 @@ from threading import Barrier, Event
 from tests import historical_orders as historical
 from polysia import account_access as access, execution as run
 from polysia.foundation import connect, database_instance
-from tests.account_peer import Peer
+from tests.account_peer import Peer, sdk_wire
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
 from tests.test_strategy_policy import RULE, START, action, window
@@ -340,6 +340,16 @@ class SignedOrder(TestCase):
                 run_path(guided)
             prompt.assert_called_once()
         self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
+        # Opposite outcomes share terms only inside one selection. Each leg
+        # needs its own book and each subsequent sample must re-read the terms.
+        books["8091"] = Record(**dict(vars(books["8090"]),asset_id="8091"))
+        pair = [Record(slug="first",outcome=i,asset=str(8090+i)) for i in range(2)]
+        client.get_market.reset_mock()
+        client.get_order_book.reset_mock()
+        operator.preflight(pair)
+        sampled = public_sdk.protected_read(public_books.immediate_scope(client,pair))
+        self.assertEqual([m["asset"] for m in sampled],["8090","8091"])
+        self.assertEqual((client.get_market.await_count,client.get_order_book.await_count),(2,4))
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
@@ -390,6 +400,22 @@ class SignedOrder(TestCase):
                 trade["maker_orders"].pop()
                 with self.assertRaisesRegex(run.Withheld, "Incomplete maker coverage"):
                     project()
+
+    def test_native_trade_identity_is_scoped_and_unambiguous(self):
+        trade = "0x" + "9"*64
+        other = trade[:-1] + "a"
+        values = (D(10), D(".5"), D(".025"))
+        for suffix in ("12345678", "87654321"):
+            venue = "0x" + "a"*56 + suffix
+            alias = trade[:27] + "-" + suffix
+            native = {alias: values}
+            self.assertEqual(run.venue_fills(native, venue, {trade}), {trade: values})
+            run.verify_coverage(native, {trade: values}, True, venue=venue)
+            for keys in (set(), {alias}, {alias, trade}, {trade, other}):
+                with self.assertRaises(run.Withheld):
+                    run.venue_fills(native, venue, keys)
+            with self.assertRaises(run.Withheld):
+                run.verify_coverage(native, {trade: values}, True, venue="0x"+"0"*64)
 
     def test_incomplete_breakdown_keeps_other_statement_rows_and_original_terms(self):
         import asyncio
@@ -1508,6 +1534,68 @@ class Execution(TestCase):
             self.assertEqual(peer.admissions,[key] if racing and sent else [])
             self.assertNotIn(key,desk.pending())
 
+    def test_idle_poll_skips_history_and_prioritizes_wallet_recovery(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from polysia import execution_session as session
+
+        writer, mandate = ref(), ref()
+        grant = SimpleNamespace(reference=mandate, strategies={}, actions=[])
+        wallet = "0x"+"7"*40
+        runner = session.Session.__new__(session.Session)
+        runner.check,runner.owner,runner.subject = Mock(),SimpleNamespace(wallet=wallet),Mock()
+        runner.limit = SimpleNamespace(writer=writer,mandate=mandate)
+        runner.coverage = runner.last_recheck = None
+        runner.last_poll = session.now()
+        runner.stop = Mock()
+        active = False
+
+        @contextmanager
+        def local():
+            nonlocal active
+            active = True
+            try:
+                yield db
+            finally:
+                active = False
+
+        with (connect() as db, patch.object(session,"connect",local),
+              patch.object(session.host,"Host") as host, patch.object(run,"usage") as history,
+              patch.object(session.orders,"expire_unsent",return_value=True) as expire):
+            db.execute("CREATE TEMP TABLE execution_accounts(wallet text,paused bool,stopped bool)")
+            db.execute("INSERT INTO execution_accounts VALUES(%s,false,false)", (wallet,))
+            db.execute("CREATE TEMP TABLE execution_intents(id uuid,wallet text,status text,approved jsonb)")
+            peer = host.return_value.receiver.return_value
+            peer.grant = grant
+            for _ in range(10):
+                self.assertFalse(runner.refresh())
+            grant.strategies = {"a":1}
+            with patch.object(runner,"observe") as observe:
+                self.assertTrue(runner.refresh())
+                observe.assert_not_called()
+                runner.last_poll -= 5000
+                self.assertTrue(runner.refresh())
+                observe.assert_called_once_with(peer,False)
+            for other_writer,other_grant in ((ref(),mandate),(writer,ref()),(writer,mandate)):
+                reservation = ref()
+                db.execute("""INSERT INTO execution_intents VALUES(%s,%s,'reserved',
+                    jsonb_build_object('writer',%s::text,'mandate',%s::text))""",
+                    (reservation,wallet,other_writer,other_grant))
+            disputed = ref()
+            db.execute("INSERT INTO execution_intents VALUES(%s,%s,'disputed','{}')",(disputed,wallet))
+            runner.reconcile = Mock(side_effect=lambda *_:self.assertFalse(active))
+            self.assertTrue(runner.refresh())
+            runner.reconcile.assert_called_once_with(peer,disputed)
+            db.execute("UPDATE execution_intents SET status='closed' WHERE id=%s",(disputed,))
+            self.assertTrue(runner.refresh())
+            expire.assert_called_once_with(peer,runner.subject,reservation,dict(writer=writer,mandate=mandate))
+            db.execute("UPDATE execution_accounts SET stopped=true")
+            self.assertTrue(runner.refresh())
+            runner.stop.set.assert_called_once()
+            expire.assert_called_once()
+            history.assert_not_called()
+
     def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
         from contextlib import ExitStack, nullcontext
         from types import SimpleNamespace
@@ -1582,7 +1670,7 @@ class Execution(TestCase):
             stack.enter_context(patch.object(session.host, "writer_session", return_value=writer))
             owner = access.selected(peer, db, subject)
             proof = SimpleNamespace(installation=subject.lifetime, operation=owner.operation,
-                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer))
+                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer, mandate=peer.grant.reference))
             stopped = session.Session(None, owner, proof, peer)
             stopped.stop.set()
             measuring = True
@@ -1638,6 +1726,7 @@ class Execution(TestCase):
                     self.assertFalse(any("0x"+c*64 in url for url in observed["lookups"] for c in "ab"))
                 self.assertEqual(observed["refusal"], refusal)
                 self.assertEqual(len(observed["attempts"]), int(refusal is None))
+                self.assert_native_requests(observed)
                 funds = access.read(peer, subject, "funds")
                 self.assertEqual((funds.coverage, D(funds.source.reserved)), ("complete", D(3)))
 
@@ -1700,8 +1789,13 @@ class Execution(TestCase):
     def test_first_settlement_under_correction(self):
         self.component_sale("S3", False, "10", ".41", ".16933", "3.930670", delayed=True)
 
-    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False):
-        from tests.installed_orders import native_sale
+    def test_previously_settled_sale_requires_authorized_correction(self):
+        for lost in (True, False):
+            with self.subTest(lost=lost):
+                self.component_sale("S3", lost, "10", ".41", ".16926", "3.930740", challenge=True)
+
+    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False, challenge=False):
+        from tests.installed_orders import native_sale, restored_order
         from types import SimpleNamespace
         from polymarket.models.clob.account import ClobTrade, OpenOrder
         from polysia import execution_orders as desk, execution_recovery as recovery
@@ -1798,7 +1892,6 @@ class Execution(TestCase):
         self.assertEqual(len(data["attempts"]), 1)
         if delayed:
             from copy import deepcopy
-            from tests.installed_orders import restored_sale
             altered = deepcopy(events)
             transaction = next(e for e in altered if e.get("transactions"))
             transaction["transactions"][trade] = "0x"+"8"*64
@@ -1806,7 +1899,8 @@ class Execution(TestCase):
                 recovery.commitment(item, altered, {})
             with connect() as db:
                 self.assertEqual(run.original(db, subject, key)[0], "closed")
-            self.assertEqual(restored_sale(peer, subject, key), [fill])
+        if not challenge:
+            self.assertEqual(restored_order(peer, subject, key), [fill])
             return
         if case == "S3":
             # A complete contradiction must reach the locked dispute path even
@@ -1837,6 +1931,8 @@ class Execution(TestCase):
                     posting, = run.postings(db, subject.wallet, key)[key].values()
                     self.assertEqual(D(posting["cost"]), D(proceeds))
                     self.assertEqual(posting["components"], [p.model_dump() for p in legs[0]._components])
+            if not lost:
+                self.assertEqual(restored_order(peer, subject, key), [posting])
         if case == "S3" and lost:
             from copy import deepcopy
             altered = deepcopy(events)
@@ -1885,12 +1981,47 @@ class Execution(TestCase):
             self.assertEqual(recovery.commitment(item, journal, {}), ("closed", D(0), updated))
             with self.assertRaises(ValueError):
                 recovery.commitment(item, [e for e in journal if e["kind"] != "resolution"], {})
+            self.assertEqual(restored_order(peer, subject, key), [updated[trade]])
 
     def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
         self.native_settlement("recovered")
 
     def test_native_stream_repeats_a_trade_without_double_posting(self):
         self.native_settlement("stream")
+
+    def test_native_long_trade_survives_duplicate_delivery(self):
+        self.native_settlement("long")
+
+    def test_native_identity_across_acknowledgment_and_order_lookup(self):
+        for arrival in ("before", "during"):
+            for response in ("stream", "long"):
+                for association in ("present", "missing", "empty"):
+                    with self.subTest(arrival=arrival, response=response, association=association):
+                        self.native_settlement(response, arrival=arrival, association=association)
+
+    def test_native_callback_supersedes_stale_ack_only_read(self):
+        self.native_settlement("long", arrival="stale", association="missing")
+
+    def test_native_cancellation_contradicts_settlement_for_both_trade_id_forms(self):
+        for variant in ("stream", "long"):
+            with self.subTest(variant=variant):
+                self.native_settlement(variant, initially_empty=False)
+
+    def assert_native_requests(self, data):
+        # The native account reporter refreshes its own exchange cache after fills.
+        # This GET is never available to the independent account reader.
+        reads = {"/markets/keyset", "/version", "/v2/positions", "/balance-allowance", "/balance-allowance/update",
+                 "/data/trades", "/data/orders", "/data/order/{id}"}
+        writes = []
+        for method, path in data["requests"]:
+            if method == "WS":
+                self.assertEqual(path, "/")
+            elif method == "GET":
+                self.assertIn(path, reads)
+            else:
+                writes.append((method, path))
+        self.assertEqual(writes, [("POST", "/order")] * len(data["attempts"]))
+        self.assertEqual(data["requests"].count(["GET", "/data/order/{id}"]), data["readbacks"])
 
     def test_native_copy_timing_tracks_the_settled_receipt(self):
         self.native_settlement("stream", copy=True)
@@ -1919,7 +2050,8 @@ class Execution(TestCase):
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
-    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False):
+    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False,
+                          arrival="before",association=None):
         from datetime import datetime
         import json
         import httpx
@@ -1950,24 +2082,47 @@ class Execution(TestCase):
             instruction = peer.manual()
         approved, proof = run.review_immediate(peer,subject,instruction,intent)
         run.review_immediate(peer,subject,instruction,intent,review=proof)
-        with TemporaryDirectory() as folder:
-            output = Path(folder)/"receipt"
-            interrupted = response=="interrupted"
-            child = subprocess.run([sys.executable,"-m","tests.native_receiver",intent,response,str(output)],
-                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22)
+        output = Path(self.enterContext(TemporaryDirectory()))/"receipt"
+        interrupted = response=="interrupted"
+        during = arrival in ("during","stale")
+        command = [sys.executable,"-m","tests.native_receiver",intent,response,str(output)]
+        if during:
+            command.append("after-ack")
+        child = self.enterContext(subprocess.Popen(command, stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.addCleanup(child.kill)
+        def finish():
+            child.communicate(input=b"1" if during else None,timeout=22)
             self.assertEqual(child.returncode,79 if interrupted else 0)
             data = json.loads(output.read_text())
-        self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
-                         (1,1 if response=="recovered" else 0,interrupted))
+            self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
+                             (1,1 if response=="recovered" else 0,interrupted))
+            if not interrupted:
+                self.assert_native_requests(data)
+            return data
+        if during:
+            from time import monotonic, sleep
+            ready = output.with_suffix(".ready")
+            end = monotonic()+22
+            while not ready.exists():
+                self.assertIsNone(child.poll())
+                self.assertLess(monotonic(),end)
+                sleep(.01)
+            data = json.loads(ready.read_text())
+        else:
+            data = finish()
+        expected_id = data["trade"][:27]+"-"+data["venue"][-8:] if response=="long" else data["trade"]
+        def check_receipt(native):
+            self.assertEqual(run.native_fills(approved,native),{expected_id:(D(10),D(".50"),D(".025"))})
         with connect() as db:
             native = run.latest_link(db,subject,intent)
-            if interrupted:
+            if interrupted or during:
                 self.assertIsNone(native)
                 native = run.acknowledgment(db,subject,intent)
             self.assertIsNotNone(native)
             self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
             timing = desk.receipt_timing(approved,desk.receipt_times(db,wallet)[intent])
-            if interrupted or native.get("result",{}).get("recovered"):
+            if interrupted or during or native.get("result",{}).get("recovered"):
                 self.assertIsNone(timing.native)
             else:
                 self.assertGreater(timing.native.checks_us,0)
@@ -2012,8 +2167,8 @@ class Execution(TestCase):
                     self.assertIsNone(desk.copy_sample(samples,peer.grant,ref()))
                     self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),
                                                        approved["grant_revision"]))
-            if not interrupted:
-                self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
+            if not interrupted and not during:
+                check_receipt(native)
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
         # A native fee and fill are not proof of settlement. No second send on restart.
         with self.assertRaisesRegex(run.Withheld,"Unresolved"):
@@ -2029,6 +2184,10 @@ class Execution(TestCase):
         order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
             asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
             order_type="FAK",created_at=moment,expiration="0",status="MATCHED",outcome="Yes")
+        if association=="present" or association is None and response=="long":
+            order["associate_trades"] = [data["trade"]]
+        elif association=="empty":
+            order["associate_trades"] = []
         position = dict(proxy_wallet=wallet,token_id="8090",condition_id=approved["condition"],
             title="Synthetic",outcome="Yes",current_size="10",avg_price="0.5",
             entry_cost_usdc="5",entry_fees_usdc="0.025",total_cost_usdc="5.025",current_price="0.5",
@@ -2037,8 +2196,18 @@ class Execution(TestCase):
             negative_risk=False,archived=False,verified=True)
         samples = []
         def wire(request):
+            nonlocal native
             self.assertEqual(request.method,"GET")
             path = request.url.path
+            if during and path=="/data/order/"+venue and "result" not in native:
+                with connect() as db:
+                    self.assertIsNone(run.latest_link(db,subject,intent))
+                completed = finish()
+                self.assertEqual((completed["venue"],completed["trade"]),(venue,data["trade"]))
+                with connect() as db:
+                    native = run.latest_link(db,subject,intent)
+                    self.assertIsNotNone(native)
+                    check_receipt(native)
             outside = "0x"+"c"*64
             if path=="/data/order/"+outside:
                 return httpx.Response(200,json=order|dict(id=outside,order_type="GTC",original_size="1",
@@ -2073,7 +2242,16 @@ class Execution(TestCase):
                             return httpx.Response(503)
                         if unavailable=="moving" and len(samples)%2==0:
                             balance = str(int(balance)-1000000)
-            receipt = order|dict(status="CANCELED",size_matched="0") if empty else order
+            receipt = order|dict(status="CANCELED",size_matched="0",associate_trades=[]) if empty else order
+            if mode=="mismatch":
+                receipt = order|dict(associate_trades=["another-trade"])
+            if mode=="incomplete" and path=="/data/trades":
+                return httpx.Response(200,json=dict(data=[],next_cursor="LTE=",limit=100,count=0))
+            if mode=="collision" and path=="/data/trades":
+                halves = [matched_buy(wallet,venue,key,"5","0.50") for key in (data["trade"],data["trade"][:-1]+"a")]
+                for part in halves:
+                    part.update(match_time=str(moment),last_update=str(moment+1))
+                return httpx.Response(200,json=dict(data=halves,next_cursor="LTE=",limit=100,count=2))
             if mode=="transaction":
                 balance = "5575000"
                 if path=="/data/trades":
@@ -2094,10 +2272,8 @@ class Execution(TestCase):
                 "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
                                     pagination=dict(has_more=False,next_cursor=None)),
             }[path])
-        factory = httpx.AsyncClient
-        self.enterContext(patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
-                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)))
-        self.enterContext(patch.object(sdk,"Metered",side_effect=lambda http,*_:http))
+        self.enterContext(sdk_wire(wire))
+        self.enterContext(patch.object(sdk,"Metered",side_effect=lambda http,*_, **kwargs:http))
         mode = "new"
         grant,_ = sdk.protected_read(sdk.existing_owner(signer.key.hex(),lambda:None))
         provider.remember(subject.session,datetime.fromisoformat(peer.accounts[0].expires),grant)
@@ -2121,6 +2297,52 @@ class Execution(TestCase):
                 return worker.reconcile(execution_host.Host().receiver(worker.subject),intent)
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
                          action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
+        if association:
+            from tests.installed_orders import restored_order
+            if not during and response=="long" and association=="missing":
+                mode = "collision"
+                with self.assertRaisesRegex(run.Withheld,"Ambiguous venue trade"):
+                    reload()
+                for mode in ("mismatch","incomplete","wrong","old","outcome"):
+                    with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                        reload()
+                    with connect() as db:
+                        self.assertFalse(run.postings(db,wallet,intent))
+                        self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
+            if arrival=="stale":
+                inspect = provider.inspect_order
+                reads = []
+                def changing(*args, **kwargs):
+                    nonlocal mode
+                    mode = "complete" if reads else "empty"
+                    reads.append(mode)
+                    return inspect(*args, **kwargs)
+                with patch.object(provider,"inspect_order",changing):
+                    reload()
+                self.assertEqual(reads,["empty","complete"])
+            for mode in ("complete","repeat"):
+                reload()
+                with connect() as db:
+                    self.assertEqual(run.latest_link(db,subject,intent),native)
+                    self.assertFalse(native["result"].get("recovered"))
+                    self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                        (intent,)).fetchone(),("closed",D(0)))
+                    self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
+                        WHERE intent=%s AND evidence->>'kind' IN ('dispatch','acknowledged','native','settled','conflict')
+                        GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
+                        [("acknowledged",1),("dispatch",1),("native",1),("settled",1)])
+            peer.cash,peer.owned,peer.serial = "6.975","10",2
+            peer.debits = [dict(venue_order=venue,trade=data["trade"],amount="5.025")]
+            next_order, _ = run.review_immediate(peer,subject,peer.manual("2"),ref())
+            self.assertEqual(D(next_order["available"]),D("3.975"))
+            fill, = restored_order(peer,subject,intent)
+            self.assertEqual((fill["kind"],fill["venue_order"],fill["trade"]),("settled",venue,data["trade"]))
+            self.assertEqual(tuple(D(fill[k]) for k in ("quantity","price","fee","cost")),
+                             (D(10),D(".50"),D(".025"),D("5.025")))
+            # The restore check revoked the synthetic grant. A stale reader has no authority.
+            with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                reload()
+            return
         if initially_empty is not None:
             from polysia import execution_recovery
             initial = "empty" if initially_empty else "complete"
@@ -2204,6 +2426,14 @@ class Execution(TestCase):
                 self.assertEqual((result["events"],result["recovered"]),([],"authenticated_fak"))
                 self.assertEqual(D(result["fills"][0]["fee"]),D("0.025"))
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
+            if response == "long":
+                from polysia import execution_recovery
+                item, = [v for v in execution_recovery.ledger(db)["intents"] if v["id"]==intent]
+                events = [v for v, in db.execute("""SELECT evidence FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""",(intent,))]
+                for _ in range(2):
+                    status, _, fills = execution_recovery.commitment(item, events, {})
+                    self.assertEqual((status, list(fills)), ("closed", [data["trade"]]))
             self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
@@ -2307,6 +2537,7 @@ class Execution(TestCase):
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
                 data = json.loads(output.read_text())
                 self.assertEqual(data["intent"], intent)
+                self.assert_native_requests(data)
                 if reply == "fee":
                     self.assertEqual(data["order_responses"], [])
                     self.assertEqual(data["fee_rates"], [0.02])

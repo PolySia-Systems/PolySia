@@ -8,6 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+from tests.account_peer import sdk_wire
 
 from polysia import public_sdk as sdk, execution_statement as statement
 from polysia.errors import WorkspaceError
@@ -28,10 +29,8 @@ class Statements(IsolatedAsyncioTestCase):
             self.assertEqual((request.method, request.url.path), ("GET", "/v2/activity"))
             return httpx.Response(200, json=dict(data=items, pagination=dict(has_more=False, next_cursor=None)))
 
-        factory = httpx.AsyncClient
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
-                          factory(**opts, transport=httpx.MockTransport(read), trust_env=False)), \
-                patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport):
+        with sdk_wire(read), \
+                patch.object(sdk, "Metered", side_effect=lambda transport, *_, **kwargs: transport):
             async with sdk.public_client() as client:
                 async def visit():
                     return await statement.catch_up(client, WALLET, None,
@@ -68,10 +67,8 @@ class Statements(IsolatedAsyncioTestCase):
             return httpx.Response(200, json=dict(data=[row], pagination=dict(has_more=cursor<4,
                 next_cursor=str(cursor+1) if cursor<4 else None)))
 
-        factory = httpx.AsyncClient
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
-                          factory(**opts, transport=httpx.MockTransport(read), trust_env=False)), \
-                patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport):
+        with sdk_wire(read), \
+                patch.object(sdk, "Metered", side_effect=lambda transport, *_, **kwargs: transport):
             async def visit(prior, now):
                 async with sdk.public_client() as client:
                     return await statement.catch_up(client,WALLET,prior,when(now),lambda: None,str(uuid4()))
@@ -109,10 +106,8 @@ class Statements(IsolatedAsyncioTestCase):
             return httpx.Response(200, json=dict(data=[trade("1"), trade("2")],
                                                  pagination=dict(has_more=False, next_cursor=None)))
 
-        factory = httpx.AsyncClient
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
-                          factory(**opts, transport=httpx.MockTransport(read), trust_env=False)), \
-                patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport):
+        with sdk_wire(read), \
+                patch.object(sdk, "Metered", side_effect=lambda transport, *_, **kwargs: transport):
             async with sdk.public_client() as client:
                 result, complete = await statement.wallet_pages(
                     client.list_activity(user=WALLET, full_history=True), lambda: None, WALLET)

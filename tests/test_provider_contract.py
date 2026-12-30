@@ -9,6 +9,7 @@ from unittest import TestCase, IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
 
 import httpx
+from tests.account_peer import sdk_wire
 from hypothesis import given, strategies as st
 from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 
@@ -44,14 +45,10 @@ class ProviderTransport(IsolatedAsyncioTestCase):
             body = json.dumps(dict(data=[row], pagination=dict(has_more=False, next_cursor=None)))
             return httpx.Response(200, text=body.replace('"token"', "0.10000000000000001"))
 
-        factory = httpx.AsyncClient
-
-        def isolated(**options):
-            return factory(**options, transport=httpx.MockTransport(read), trust_env=False)
 
         # Exercise SDK decoding without opening the workspace. The installed
         # read-limit tests exercise the real meter with the same SDK client.
-        with patch.object(httpx, "AsyncClient", side_effect=isolated), \
+        with sdk_wire(read), \
                 patch("polysia.public_sdk.Metered", side_effect=lambda transport, *_: transport):
             async with public_client() as client:
                 item = (await client.list_activity(user=WALLETS[0], page_size=10).first_page()).items[0]

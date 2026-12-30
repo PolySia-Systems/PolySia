@@ -26,6 +26,8 @@ services:
       retries: 30
   app:
     restart: unless-stopped
+    # Allow the supervisor to drain its ASGI worker even if the collector is down.
+    stop_grace_period: 10s
     image: ${COMPOSE_PROJECT_NAME}-app
     logging: *bounded_logs
     build: .
@@ -58,6 +60,7 @@ services:
     pull_policy: never
     command: ["python", "-m", "polysia.shadow", "worker", "--serve"]
     restart: unless-stopped
+    stop_grace_period: 10s
     depends_on:
       app:
         # Full /health still gates qualification. Research needs only initialized storage.

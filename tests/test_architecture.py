@@ -44,6 +44,102 @@ PROVIDER_CALLS = {"list_wallet_open_orders", "get_market", "get_order_book", "li
                   "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient",
                   "get_portfolio_value", "get_resolutions", "get_user_stats", "get_user_pnl",
                   "list_combo_activity", "list_combo_positions", "list_trades"}
+SCOPED_READS = {"get_order_books", "get_price", "get_prices", "list_account_trades"}
+SDK_WRITES = {"cancel_order", "cancel_orders", "cancel_all_orders", "cancel_all_wallet_orders",
+              "cancel_market_orders", "post_heartbeat"}
+
+
+def provider_member(node):
+    """Include bound methods and literal getattr without treating local models as clients."""
+    if isinstance(node, ast.Attribute):
+        return node.value, node.attr
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)):
+        return node.args[0], node.args[1].value
+    return None, None
+
+
+class ProviderRoles(ast.NodeVisitor):
+    """Track provider aliases per lexical scope, including injected clients."""
+    def __init__(self):
+        self.bindings = {}
+        self.accesses = set()
+
+    def provider(self, node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return self.provider(node.left) or self.provider(node.right)
+        if isinstance(node, ast.Subscript):
+            return self.provider(node.value) or self.provider(node.slice)
+        if isinstance(node, ast.Tuple):
+            return any(map(self.provider, node.elts))
+        if isinstance(node, ast.Call):
+            if self.name(node.func) == "borrowed" and node.args:
+                return self.provider(node.args[0])
+            return self.provider(node.func)
+        if isinstance(node, ast.Name) and node.id in self.bindings:
+            return self.bindings[node.id]
+        return self.name(node).lower().endswith(
+            ("client", "sdk", "provider", "clob", "transport", "service", "account_reader"))
+
+    @staticmethod
+    def name(node):
+        return node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
+
+    def annotated(self, name, annotation):
+        # A nullable or forward-referenced provider still owns its methods.
+        # An opaque annotation cannot dismiss a client role inferred from its name.
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval").body
+            except SyntaxError:
+                annotation = None
+        if annotation is None or any(self.name(part) in {"Any", "object"} for part in ast.walk(annotation)):
+            return self.provider(annotation) or self.provider(ast.Name(id=name))
+        return self.provider(annotation)
+
+    def visit_FunctionDef(self, node):
+        outer = self.bindings
+        self.bindings = outer.copy()
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            self.bindings.pop(arg.arg, None)
+            if arg.annotation:
+                self.bindings[arg.arg] = self.annotated(arg.arg, arg.annotation)
+        self.generic_visit(node)
+        self.bindings = outer
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Assign(self, node):
+        self.visit(node.value)
+        source = self.provider(node.value)
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                self.bindings[target.id] = source
+
+    def visit_AnnAssign(self, node):
+        self.generic_visit(node)
+        if isinstance(node.target, ast.Name):
+            self.bindings[node.target.id] = self.provider(node.value) or self.annotated(node.target.id, node.annotation)
+
+    def visit_TypeAlias(self, node):
+        self.bindings[node.name.id] = self.annotated(node.name.id, node.value)
+
+    def visit_withitem(self, node):
+        self.visit(node.context_expr)
+        if isinstance(node.optional_vars, ast.Name):
+            self.bindings[node.optional_vars.id] = self.provider(node.context_expr)
+
+    def visit_ImportFrom(self, node):
+        for alias in node.names:
+            if alias.asname:
+                self.bindings[alias.asname] = self.provider(ast.Name(id=alias.name))
+
+    def generic_visit(self, node):
+        receiver, member = provider_member(node)
+        if member and self.provider(receiver):
+            self.accesses.add(node)
+        super().generic_visit(node)
 
 
 def violations(package):
@@ -86,7 +182,10 @@ def violations(package):
             targets.add(module)
         path = package.joinpath(*name.split("."))
         source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
-        for node in ast.walk(ast.parse(source.read_bytes())):
+        tree = ast.parse(source.read_bytes())
+        roles = ProviderRoles()
+        roles.visit(tree)
+        for node in ast.walk(tree):
             if isinstance(node, (ast.ImportFrom, ast.Import)):
                 if isinstance(node, ast.ImportFrom):
                     if node.level:
@@ -101,12 +200,14 @@ def violations(package):
             if (role not in ADAPTERS and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "search" and any(k.arg == "search_profiles" for k in node.keywords)):
                 issues.append(f"{name}:{node.lineno} searches a provider outside its adapter")
-            if isinstance(node, ast.Attribute):
-                native = node.attr in {"submit_order", "submit_order_list"}
-                sdk = node.attr in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
-                if sdk or (native and name != "shadow_match"):
+            _, member = provider_member(node)
+            if member:
+                native = member in {"submit_order", "submit_order_list"}
+                sdk = member in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
+                if sdk or (native and name != "shadow_match") or (member in SDK_WRITES and node in roles.accesses):
                     issues.append(f"{name}:{node.lineno} introduces a second submission path")
-                if node.attr in PROVIDER_CALLS and role not in ADAPTERS:
+                if role not in ADAPTERS and (member in PROVIDER_CALLS or
+                                             member in SCOPED_READS and node in roles.accesses):
                     issues.append(f"{name}:{node.lineno} calls a provider outside its adapter")
     if not roots:
         raise AssertionError("No financial modules were checked")
@@ -192,6 +293,32 @@ assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi"
                 source = f"def send(client, order): client.{attribute}(order)"
                 self.assertEqual(check_fixture(shadow_worker="", **{module:source}),
                                  [f"{module}:1 introduces a second submission path"])
+
+    def test_scoped_provider_methods_and_local_neighbors(self):
+        for method in ("get_order_books", "get_price", "list_account_trades", "cancel_order", "cancel_all_wallet_orders"):
+            with self.subTest(method=method):
+                read = method in SCOPED_READS
+                direct = f"invoke = client.{method}"
+                indirect = f"getattr(session.client, '{method}')()"
+                for source in (direct, indirect, f"s = provider\ns.{method}()",
+                               f"async def run(client: AsyncPublicClient | None):\n    if client: await client.{method}()",
+                               f"def run(client: object): client.{method}()",
+                               f"type Reader = Optional[AsyncPublicClient]\ndef run(api: 'Reader'): api.{method}()",
+                               f"api: Union[AsyncPublicClient, None] = resolve()\napi.{method}()",
+                               f"s = service\ngetattr(s, '{method}')()",
+                               f"api = client\nf = api.{method}\nf()",
+                               f"async with sdk.borrowed(sdk.public_client) as client:\n    client.{method}()",
+                               f"from fixture.public_sdk import public_client as make\napi = make()\napi.{method}()",
+                               f"async with sdk.account_reader(check) as api:\n    api.{method}()"):
+                    self.assertTrue(check_fixture(shadow_worker=source))
+                    self.assertEqual(bool(check_fixture(shadow_worker="", public_books=source, public_sdk="")), not read)
+                self.assertEqual(check_fixture(shadow_worker=f"record.{method}()"), [])
+                local = f"wallet_client = LocalRecord()\nwallet_client.{method}()"
+                self.assertEqual(check_fixture(shadow_worker=local), [])
+                local_pool = f"async with borrowed(LocalRecord) as client:\n    client.{method}()"
+                self.assertEqual(check_fixture(shadow_worker=local_pool), [])
+                local_type = f"def run(client: 'LocalRecord | None'):\n    if client: client.{method}()"
+                self.assertEqual(check_fixture(shadow_worker=local_type), [])
 
     def test_nested_import_and_reexport_report_the_full_chain(self):
         sources = {"shadow_worker": "def later(): from .shadow_helpers import acquire",

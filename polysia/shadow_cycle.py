@@ -356,13 +356,17 @@ def replay(run_id, events, *, permit=None):
     deliveries = tuple(validate_observation(event, sale_policy=later) for event in events)
     if any(event["leader"] != leader for event in deliveries):
         raise ValueError("Input source or leader differs from run snapshot")
-    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+    # One verified leader per batch. Only a sale in the same delivery can supersede a buy.
+    latest_sale = {}
+    if later:
+        for sale in deliveries:
+            if sale["side"] == "SELL" and sale["source_ms"] <= sale["received_ms"]:
+                key = sale["asset"], sale["received_ms"]
+                latest_sale[key] = max(sale["source_ms"], latest_sale.get(key, sale["source_ms"]))
     decisions = []
     for event in deliveries:
-        superseded = (later and event["side"] == "BUY" and any(
-                sale["side"] == "SELL" and sale["leader"] == leader
-                and sale["asset"] == event["asset"] and sale["received_ms"] == event["received_ms"]
-                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in deliveries))
+        superseded = (later and event["side"] == "BUY"
+                      and event["source_ms"] <= latest_sale.get((event["asset"], event["received_ms"]), -1))
         decisions.append(_process_observation(run_id, event, source="replay", superseded=superseded, permit=permit))
     return dict(decisions=decisions, run=str(run_id))
 
@@ -559,9 +563,6 @@ def recover_locked(db, run_id, cfg, state):
     pending = UUID(state["pending"])
     intent = db.execute("SELECT intent FROM shadow_intents WHERE run_id=%s AND id=%s AND result IS NULL",
                         (run_id, pending)).fetchone()[0]
-    history = [dict(old, result=res) for old, res in db.execute(
-        "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
-        "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
     shadow_match_worker.compatible(cfg)
     checked = now_ms() if cfg["source"] == "public" else intent["received_ms"]
     if not fresh_evidence(intent["source_entry_ms"], intent["book"], intent["received_ms"], checked):
@@ -570,7 +571,11 @@ def recover_locked(db, run_id, cfg, state):
         return "expired"
     if intent.get("book_model") != cfg["book_model"]:
         raise ValueError("Incompatible matching model in approved reservation")
-    result = shadow_match_worker.match([*history, intent], cfg["budget"], **({"research": True} if "research" in cfg else {}))
+    history = [dict(old, result=res) for old, res in db.execute(
+        "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
+        "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
+    history.append(intent)
+    result = shadow_match_worker.match(history, cfg["budget"], **({"research": True} if "research" in cfg else {}))
     size, gross, cost = fill_totals(result["fills"])
     if size > D(intent["size"]) or D(state["reserved"]) != D(intent["reserve"]):
         raise MatchConflict("Engine fills or reservation do not reconcile")

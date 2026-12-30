@@ -62,13 +62,13 @@ def preflight(selections):
     from polysia import public_books, public_http, public_sdk
 
     async def resolve():
-        instruments = []
+        instruments, sources = [], {}
         async with public_sdk.public_client() as client:
             for item in selections:
                 label = f"{item.slug} outcome {item.outcome+1}"
                 try:
                     market = await public_books.immediate_market(
-                        client, item.slug, item.outcome, getattr(item, "asset", None))
+                        client, item.slug, item.outcome, getattr(item, "asset", None), sources)
                 except public_sdk.PolymarketError, TimeoutError, WorkspaceError, AttributeError:
                     sys.exit(f"{label} · Market data unavailable. Retry the whole selection later.")
                 except ValueError as error:

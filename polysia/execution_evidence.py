@@ -1,5 +1,6 @@
 """The reviewed route and the final dispatch bound the same economic decision."""
 from collections import defaultdict
+import re
 from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
@@ -23,6 +24,30 @@ VenueHash = Annotated[str, Field(pattern="^0x[0-9a-f]{64}$")]
 TradeId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
 _trade = TypeAdapter(TradeId)
 _identifier = TypeAdapter(Identifier)
+
+
+def venue_fills(native, venue, reported, *, comparing=False):
+    """Resolve Nautilus NEX taker IDs only against the same order's full trade set.
+
+    The adapter emits 27 trade characters and the last eight order characters.
+    Never store this lossy ID as the venue trade, or infer a missing suffix.
+    """
+    aliases = {}
+    for trade in reported:
+        if re.fullmatch(r"0x[0-9a-fA-F]{64}", trade):
+            alias = trade[:27] + "-" + venue[-8:]
+            require(alias not in aliases and alias not in reported, "Ambiguous venue trade")
+            aliases[alias] = trade
+    result = {}
+    for key, amounts in native.items():
+        if re.fullmatch(r"0x[0-9a-fA-F]{25}-[0-9a-f]{8}", key):
+            # A different authenticated terminal set must reach the locked
+            # dispute check. Posting and restore always require a unique match.
+            require(key not in reported and (key in aliases or comparing), "Await complete venue trade identity")
+            key = aliases.get(key, key)
+        require(key not in result, "Duplicate venue trade")
+        result[key] = amounts
+    return result
 
 
 def canonical_id(value):

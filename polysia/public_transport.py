@@ -2,17 +2,16 @@
 import asyncio
 from contextlib import ExitStack
 from contextvars import ContextVar
-from math import ceil
+from math import ceil, isfinite
 from random import uniform
 from time import monotonic
 from uuid import uuid4
 
 import httpx
 import psycopg
-from polymarket.clients._transport import _extract_retry_after
 
 from polysia import diagnostics, read_limits
-from polysia.errors import WorkspaceError
+from polysia.errors import WorkspaceError, decode
 from polysia.foundation import workspace_operation
 
 urgent = ContextVar("protected_observation", default=False)
@@ -64,9 +63,10 @@ async def reconcile(operation, token, owner, *result, pending=None):
 
 
 class Metered(httpx.AsyncBaseTransport):
-    def __init__(self, transport, group, retry_after, limit=8 << 20):
+    def __init__(self, transport, group, retry_after, limit=8 << 20, *, check=None):
         self.transport, self.group = transport, group
         self.retry_after, self.limit = retry_after, limit
+        self.check = check
 
     async def aclose(self):
         await self.transport.aclose()
@@ -85,10 +85,13 @@ class Metered(httpx.AsyncBaseTransport):
                 if isinstance(delay, read_limits.Refusal):
                     raise refused(delay.value)
                 if delay == 0:
+                    # The grant can expire while queued or between physical attempts.
+                    if self.check:
+                        self.check()
                     return
                 active.close()
                 await asyncio.sleep(delay / 1000 + uniform(.002, .015))
-        except (asyncio.CancelledError, httpx.TransportError, *STORAGE):
+        except (asyncio.CancelledError, Exception):
             if pending is not None:
                 await reconcile(read_limits.unsent, token, owner, pending=pending)
             raise
@@ -150,7 +153,7 @@ class Metered(httpx.AsyncBaseTransport):
                 buffered = httpx.Response(status, content=bytes(data), headers=response.headers,
                                           extensions=response.extensions)
                 if status in (429, 503) and "retry-after" not in response.headers:
-                    seconds = _extract_retry_after(buffered)
+                    seconds = retry_seconds(buffered)
                     if seconds is not None:
                         cooldown = max(100, ceil(min(seconds, 2**42)*1000))
                 producer = read_limits.acquisition.get()
@@ -164,3 +167,15 @@ class Metered(httpx.AsyncBaseTransport):
             raise
         finally:
             await reconcile(read_limits.finish, token, owner, status, cooldown, len(data))
+
+
+def retry_seconds(response):
+    if "application/json" not in response.headers.get("content-type", "").lower():
+        return None
+    try:
+        value = decode(response.content).get("retry_after_seconds")
+        if type(value) in (float, int) and isfinite(value) and value >= 0:
+            return value
+    except (AttributeError, WorkspaceError, OverflowError):
+        pass
+    return None
