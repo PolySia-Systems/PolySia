@@ -487,6 +487,7 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
     const account = read("custody").wallet as string
     async function open() {
+      await context.clearCookies()
       page = await context.newPage()
       await page.goto("/")
       const code = page.getByLabel("One-time owner code")
@@ -551,6 +552,7 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await open()
     await expect(page.getByText(/Isolated profile/)).toBeVisible()
     await button("Add Polymarket account").click()
+    await expect(page.getByLabel("Read access in hours")).toHaveValue("1")
     await page.getByLabel("Polymarket account private key").fill("2".repeat(64))
     const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"))
     await button("Connect account").click()
@@ -573,7 +575,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       const evidence = await (await result).json()
       expect(evidence.wallet).toBe(account)
       if (amount === null) expect(evidence.available).toBeNull()
-      else expect(Number(evidence.available)).toBe(Number(amount))
+      else {
+        expect(evidence.available).not.toBeNull()
+        expect(Number(evidence.available)).toBe(Number(amount))
+      }
       if (amount === null) {
         await expect(balance).toHaveCount(0)
         await expect(button("Check funds")).toHaveAccessibleDescription(/Available cash unknown/)

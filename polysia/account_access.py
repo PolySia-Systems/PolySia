@@ -149,13 +149,18 @@ class Decision(Subject):
     label: Name | None = Field(default=None, exclude_if=is_none)
 
 
+MAX_READ_HOURS = 24
+SCOPE_LIMIT = 16
+INSTRUCTION_LIMIT = 128
+
+
 class ExistingAccount(Strict):
     lifetime: Identifier
     operation: Identifier
     key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
     delegated: bool = False
-    hours: Literal[1,4] = 1
+    hours: Annotated[int,Field(ge=1,le=MAX_READ_HOURS)] = 1
 
 
 class ConnectionReceipt(Strict):
@@ -181,7 +186,6 @@ class Holding(Strict):
 
 # A decision needs at most one position per open sale plus its explicit scope.
 # This is independent of the display page size and the age of the account.
-SCOPE_LIMIT = 8
 DecisionHoldings = list[Holding]
 
 
@@ -597,7 +601,7 @@ class Provider:
 
     def remember(self, session, expires, grant):
         # Erase idle credentials even when no browser returns. Use both elapsed and wall time.
-        delay = min(4*3600, (expires - datetime.now(UTC)).total_seconds())
+        delay = min(MAX_READ_HOURS*3600, (expires - datetime.now(UTC)).total_seconds())
         if delay <= 0:
             conflict()
         with self._lock:
@@ -1365,6 +1369,8 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             elif pages is None or closed is None:
                 # A failed ancillary read cannot confirm continuing private authority.
                 await public_sdk.require_existing(service, grant)
+            elif not grant.owner and closed is False and not result["allowances"].covers:
+                result["coverage_hold"] = "approvals"
         result["closed_only"] = closed
         matched = page_commitments(pages or (), wallet, check, details=True)
         if matched is None or matched[0] > Decimal(result["balance"]):

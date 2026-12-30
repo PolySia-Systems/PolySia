@@ -929,7 +929,8 @@ def settled_lots(entries,fills):
 
 
 class ImmediateMandate(Mandate):
-    """Separate permission for spend-limited buys, never derived from account read access."""
+    """Bounded buys and optional sales under an explicit, revocable order permission."""
+    entries: Annotated[int,Field(ge=1,le=access.INSTRUCTION_LIMIT)]
     environment: Literal["provider"]
     live: Literal[True] = Field(default=None, exclude_if=is_none)
     revision: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]

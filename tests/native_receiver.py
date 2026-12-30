@@ -250,7 +250,7 @@ def run(identity, response, path, barrier=None):
         interrupted = response == "interrupted" or response.endswith("-lost")
         peer.requests = []
         peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
-        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("eight","long") else response
+        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("capacity","long") else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         peer.order_responses, peer.fee_rates = [], set()
@@ -287,7 +287,7 @@ def run(identity, response, path, barrier=None):
         from types import SimpleNamespace
         from nautilus_trader.model import InstrumentId
         from polysia.errors import MatchConflict
-        peer.additional = [SimpleNamespace(asset=a, condition="0x"+str(i)*64, protocol="v2")
+        peer.additional = [SimpleNamespace(asset=a, condition=f"0x{i:064x}", protocol="v2")
                            for i, a in enumerate(account.grant.assets[1:], 2)]
         node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional)
         peer.refusal = None
@@ -345,7 +345,7 @@ def run(identity, response, path, barrier=None):
 
             def on_start(self):
                 for i, asset in enumerate(account.grant.assets, 1):
-                    expected = "0x"+str(i)*64+"-"+asset+".POLYMARKET"
+                    expected = (CONDITION if i==1 else f"0x{i:064x}")+"-"+asset+".POLYMARKET"
                     loaded = self.cache.instrument(InstrumentId.from_str(expected))
                     if loaded and str(loaded.id) == expected and loaded.info["market_version"] == "v2":
                         peer.loaded.append(asset)

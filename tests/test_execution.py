@@ -295,7 +295,8 @@ class SignedOrder(TestCase):
         rates = []
         async def record_terms(*args):
             market = await observe(*args)
-            rates.append(market["fee_rate"])
+            if "fee_rate" in market:
+                rates.append(market["fee_rate"])
             return market
         replace(public_books, "immediate_market", side_effect=record_terms)
         route = replace(public_http, "restriction", return_value={"blocked": False})
@@ -359,6 +360,21 @@ class SignedOrder(TestCase):
             healthy = public_sdk.protected_read(public_books.immediate_scope(client,selected,partial=True))
             self.assertEqual([m["asset"] for m in healthy],["8090"])
             books["8091"].bids = prior
+        upcoming = Record(slug="second",outcome=1,asset="8093",when_open=True)
+        sources["second"].state.accepting_orders = False
+        with self.assertRaisesRegex(SystemExit,"Market closed"):
+            operator.preflight([Record(slug="second",outcome=1,asset="8093")])
+        choices = [pair[0],upcoming]
+        initial = public_sdk.protected_read(public_books.immediate_scope(client,choices))
+        self.assertIn("book",initial[0])
+        self.assertNotIn("book",initial[1])
+        sources["second"].state.accepting_orders = True
+        opened = public_sdk.protected_read(public_books.immediate_scope(client,choices,partial=True))
+        self.assertEqual(opened[1]["condition"],initial[1]["condition"])
+        self.assertEqual(opened[1]["book"]["bid"],"0.4")
+        upcoming.asset = "8094"
+        changed = public_sdk.protected_read(public_books.immediate_scope(client,choices,partial=True))
+        self.assertEqual([m["asset"] for m in changed],["8090"])
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
@@ -1823,14 +1839,14 @@ class Execution(TestCase):
         import sys
         from tempfile import TemporaryDirectory
         for variant, refusal in (
-                ("eight", None),
+                ("capacity", None),
                 ("stream", None),
                 ("revoked", "Changed wallet or permission"),
                 ("changed", "Native terms changed before handoff")):
             with self.subTest(variant=variant), TemporaryDirectory() as folder:
                 peer = SpendReceiver()
                 self.addCleanup(self.cleanup, peer)
-                assets = [str(8090+2*i) for i in range(8 if variant == "eight" else 1)]
+                assets = [str(8090+2*i) for i in range(16 if variant == "capacity" else 1)]
                 subject = peer.offer([], additional=assets[1:])
                 order, key = peer.manual(), ref()
                 _, review = run.review_immediate(peer, subject, order, key)
@@ -1842,7 +1858,7 @@ class Execution(TestCase):
                 self.assertEqual(observed["intent"], key)
                 self.assertEqual(observed["loaded"], assets)
                 self.assertTrue(observed["lookups"])
-                if variant == "eight":
+                if variant == "capacity":
                     self.assertGreater(observed["outside_reads"], 0)
                     self.assertFalse(any("0x"+c*64 in url for url in observed["lookups"] for c in "ab"))
                 self.assertEqual(observed["refusal"], refusal)

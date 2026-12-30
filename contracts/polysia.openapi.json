@@ -5951,10 +5951,8 @@
           },
           "hours": {
             "default": 1,
-            "enum": [
-              1,
-              4
-            ],
+            "maximum": 24.0,
+            "minimum": 1.0,
             "title": "Hours",
             "type": "integer"
           },
@@ -7104,6 +7102,11 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,159}$",
             "title": "Slug",
             "type": "string"
+          },
+          "when_open": {
+            "const": true,
+            "title": "When Open",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15099,7 +15102,7 @@
             "items": {
               "$ref": "#/components/schemas/Instrument"
             },
-            "maxItems": 7,
+            "maxItems": 15,
             "minItems": 1,
             "title": "Additional",
             "type": "array"
@@ -15115,7 +15118,7 @@
             "type": "boolean"
           },
           "entries": {
-            "maximum": 64.0,
+            "maximum": 128.0,
             "minimum": 1.0,
             "title": "Entries",
             "type": "integer"

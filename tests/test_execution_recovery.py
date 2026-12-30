@@ -170,6 +170,29 @@ def receipt_variants(ledger, reply):
 
 
 class StoppedSource(TestCase):
+    def test_explicit_capacity_is_cumulative_and_finite(self):
+        from types import SimpleNamespace
+        from polysia import execution_host as host
+        config = dict(wallet="0x"+"1"*40,slug="first",outcome=0,asset="8090",maximum="500",fees="2",
+            per_order="4",entries=128,minutes=1440,manual=False,automatic=True,reductions=True,
+            additional=[dict(slug=str(i)*80,outcome=0,asset=str(8090+i),when_open=True) for i in range(1,16)])
+        scope = host.Scope.model_validate(config)
+        scope.check()
+        self.assertLess(len(scope.model_dump_json()),8192)
+        for change in (dict(minutes=1441),dict(entries=129),dict(additional=config["additional"]*2)):
+            with self.assertRaises(ValueError):
+                host.Scope.model_validate(config|change)
+        grant = SimpleNamespace(entries=128,per_order="4",turnover="500",maximum="500",loss="500",
+                                account_usd=None,fees="2")
+        entries = [(str(i),None,"closed",0,dict(order=dict(side="BUY"),max_fee="0.01")) for i in range(128)]
+        fills = {k:{"t":dict(kind="settled",side="BUY",cost="2")} for k,*_ in entries}
+        def capacity(n):
+            return execution.headroom(grant,entries[:n],fills,used=Decimal(2*n),available=Decimal(500),unposted=0)
+        capacity(127).check(False,Decimal(2),Decimal("0.01"))
+        with self.assertRaisesRegex(ValueError,"exhausted"):
+            capacity(128).check(False,Decimal(2),Decimal("0.01"))
+        self.assertEqual(capacity(128).fee,Decimal("0.72"))
+
     def test_exit_headroom_includes_the_entry_and_each_remaining_lot(self):
         from types import SimpleNamespace
         buy = dict(order=dict(id="new",side="BUY",signed={"amount":"2"},minimum="1",

@@ -48,6 +48,7 @@ class MarketSelection(Strict):
 
 class Instrument(MarketSelection):
     asset: Asset
+    when_open: Literal[True] = Field(default=None, exclude_if=is_none)
 
 
 class SessionLimit(Strict):
@@ -64,7 +65,7 @@ class SessionLimit(Strict):
     manual: bool
     host_intervention: bool
     expires_ms: int
-    entries: Annotated[int, Field(ge=1,le=64)]
+    entries: Annotated[int, Field(ge=1,le=access.INSTRUCTION_LIMIT)]
     per_order: Money
     automatic: Literal[True] = Field(default=None, exclude_if=is_none)
     reductions: Literal[True] = Field(default=None, exclude_if=is_none)

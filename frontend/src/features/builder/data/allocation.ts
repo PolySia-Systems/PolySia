@@ -118,7 +118,7 @@ function checked(body: AllocationRequest, data: AllocationReview) {
       )
         throw invalid()
     }
-    if (new Set(assets).size !== assets.length || assets.length > 8) throw invalid()
+    if (new Set(assets).size !== assets.length || assets.length > 16) throw invalid()
     if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
   }
   return data

@@ -256,7 +256,7 @@ export async function connect(
   key: string,
   replace?: Access,
   delegated = false,
-  hours: 1 | 4 = 1
+  hours = 1
 ) {
   const { data } = await connectAccount({
     ...policy(),
@@ -265,7 +265,7 @@ export async function connect(
       operation,
       key,
       delegated,
-      ...(hours === 4 ? { hours } : {}),
+      ...(hours !== 1 ? { hours } : {}),
       ...(replace
         ? {
             replace: {

@@ -73,15 +73,15 @@ class Scope(orders.Instrument):
     maximum: access.Money
     fees: access.Money
     per_order: access.Money
-    entries: Annotated[int,Field(ge=1,le=64)]
-    minutes: Annotated[int,Field(ge=1,le=240)]
+    entries: Annotated[int,Field(ge=1,le=access.INSTRUCTION_LIMIT)]
+    minutes: Annotated[int,Field(ge=1,le=access.MAX_READ_HOURS*60)]
     manual: bool
     automatic: bool
     reductions: bool
 
     def check(self):
         instruments = [self,*self.additional]
-        require((self.manual or self.automatic)
+        require((self.manual or self.automatic) and not self.when_open
                 and len({item.asset for item in instruments})==len(instruments)
                 and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
                 and all(execution.token_id(item.asset) for item in instruments)

@@ -11,8 +11,6 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
 import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -108,9 +106,9 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             input.value = ""
             show(null)
             const duration = event.currentTarget.elements.namedItem(
-              "extended"
+              "hours"
             ) as HTMLInputElement | null
-            void enroll(key, form !== "add", form === "session", duration?.checked ? 4 : 1)
+            void enroll(key, form !== "add", form === "session", duration?.valueAsNumber ?? 1)
           }}
         >
           <h3>
@@ -139,11 +137,17 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             discarded. Local reads end after one hour by default or on app restart.
           </p>
           {form !== "session" && (
-            <Label className="flex items-start gap-2">
-              <Checkbox name="extended" />
-              Keep read access in memory for up to four hours on this private installation. No order
-              permission or automatic renewal.
-            </Label>
+            <InputField
+              label="Read access in hours"
+              name="hours"
+              type="number"
+              min={1}
+              max={24}
+              step={1}
+              required
+              defaultValue={1}
+              description="Choose 1 to 24 hours in memory. Disconnect at any time. No automatic renewal or order permission."
+            />
           )}
           <Collapsible>
             <CollapsibleTrigger>Which key do I need?</CollapsibleTrigger>
@@ -999,12 +1003,12 @@ export function Connections({
           {scope.mode === "provider" && (!row || adding) && (
             <p className="px-4 py-2 text-sm">
               {scope.execution === "live"
-                ? "Live profile · Connect for read access. Review a separate signing permission in Builder before trading."
+                ? "Live profile · Connect an existing Deposit Wallet for read access. Review a separate signing permission in Builder before trading."
                 : scope.execution === "isolated"
-                  ? "Isolated profile · Connect a test account, then review a test permission in Builder. Live is off."
+                  ? "Isolated profile · Connect a test Deposit Wallet, then review a test permission in Builder. Live is off."
                   : scope.execution === "unavailable"
-                    ? "Order service unavailable. Connect for read access and check Operations."
-                    : "Shadow profile · Connect for read access. A host operator must prepare the trading profile before order review."}
+                    ? "Order service unavailable. Connect an existing Deposit Wallet for read access and check Operations."
+                    : "Shadow profile · Connect an existing Deposit Wallet for read access. A host operator must prepare the trading profile before order review."}
             </p>
           )}
           {scope.mode === "provider" && (

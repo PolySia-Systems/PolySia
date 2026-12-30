@@ -277,7 +277,7 @@ class Session:
         self.check()
         earlier = self.snapshot
         quotes = [self.quote(market,start,new_signal,pending) for market in markets
-                  if start<market["book"]["source_ms"]+execution.pricing.MAX_DELAY_MS]
+                  if "book" in market and start<market["book"]["source_ms"]+execution.pricing.MAX_DELAY_MS]
         funds = data["source"]
         state = host.Observation(mandate=limit.mandate,route=limit.route,wallet=self.owner.wallet,
             operation=self.owner.operation,revision=1,observed=data["observed"],complete=bool(data.get("_covered")),
@@ -543,7 +543,8 @@ def serve(console,writer,factory):
     import fcntl
     console.settimeout(45)
     with console.makefile("rb") as stream:
-        scope = host.Scope.model_validate_json(stream.readline(4096))
+        scope = host.Scope.model_validate_json(stream.readline(8192))
+        scope.check()
         secret = stream.readline(69).strip().decode("ascii")
     owner,proof = prepared(scope,writer)
     path = host.WRITER/owner.session
@@ -561,9 +562,13 @@ def serve(console,writer,factory):
             provider.remember(owner.session,datetime.fromisoformat(owner.expires),grant)
             session = Session(scope,owner,proof,provider)
             session.snapshot = sdk.protected_read(session.sample())
-            require([q.asset for q in session.snapshot.quotes()]==session.limit.assets(),
+            quoted = {q.asset:q for q in session.snapshot.quotes()}
+            pending = {item.asset for item in scope.additional if item.when_open}
+            require(set(quoted)|pending==set(session.limit.assets())==set(session.universe),
                     "Initial quote coverage incomplete")
-            node,instrument = factory(grant,secret,session.snapshot.quotes())
+            instruments = [quoted.get(asset) or SimpleNamespace(**session.universe[asset],protocol="v2")
+                           for asset in session.limit.assets()]
+            node,instrument = factory(grant,secret,instruments)
             del secret
             session.run(server,console,node,instrument)
         finally:

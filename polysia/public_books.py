@@ -8,7 +8,7 @@ from threading import Lock
 from polymarket import PolymarketError
 
 from polysia.pricing import BOOK_PLACES, CENT, MAX_AMOUNT, SIZE_PLACES, MAX_DELAY_MS, book_prices, milliseconds, number, taker_terms
-from polysia.public_identity import decimal_text, same_condition, token_id, valid_event_id
+from polysia.public_identity import condition_key, decimal_text, same_condition, token_id, valid_event_id
 from polysia.clock import now_ms
 
 
@@ -69,7 +69,8 @@ async def immediate_scope(client, selections, *, partial=False):
     """Keep initial qualification strict. A later missing book cannot supply a quote."""
     sources, markets = {}, []
     for offset in range(0, len(selections), 2):
-        wave = [asyncio.create_task(immediate_market(client, item.slug, item.outcome, item.asset, sources))
+        wave = [asyncio.create_task(immediate_market(client, item.slug, item.outcome, item.asset, sources,
+                                                   bool(getattr(item,"when_open",False))))
                 for item in selections[offset:offset+2]]
         try:
             for result in await asyncio.gather(*wave,return_exceptions=partial):
@@ -85,7 +86,7 @@ async def immediate_scope(client, selections, *, partial=False):
     return markets
 
 
-async def immediate_market(client, slug, outcome, asset=None, sources=None):
+async def immediate_market(client, slug, outcome, asset=None, sources=None, when_open=False):
     """Resolve the selected leg once. Preflight and final sampling read independently."""
     if sources is not None and slug in sources:
         market = sources[slug]
@@ -101,13 +102,19 @@ async def immediate_market(client, slug, outcome, asset=None, sources=None):
     asset = assets[outcome]
     state, terms = market.state, market.trading
     if (state.active is not True or state.closed is not False or state.archived is not False
-            or state.accepting_orders is not True or state.enable_order_book is not True
+            or state.enable_order_book is not True
             or not isinstance(state.neg_risk, bool) or terms.taker_delay_ms not in (0, None)):
         raise ValueError("Market closed or unavailable for immediate orders")
     fees = terms.fee_schedule
     if terms.fees_enabled is not True or fees is None:
         raise ValueError("Missing enabled fee schedule")
     rate, rebate = taker_terms(fees.rate, fees.exponent, fees.taker_only, fees.rebate_rate)
+    if state.accepting_orders is not True:
+        if when_open and state.accepting_orders is False and condition_key(str(market.condition_id)):
+            # Identity only. No book, price, or admission until the whole leg qualifies.
+            return dict(asset=asset,condition=str(market.condition_id),outcome_index=outcome,
+                        neg_risk=state.neg_risk,protocol="v2")
+        raise ValueError("Market closed or unavailable for immediate orders")
     book, received = await public_read(client, "get_order_book", asset_id=asset)
     if (str(book.asset_id) != asset or not same_condition(book.condition_id, market.condition_id)
             or book.neg_risk is not state.neg_risk or terms.minimum_order_size != book.min_order_size
