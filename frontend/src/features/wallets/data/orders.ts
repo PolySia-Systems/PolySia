@@ -23,6 +23,16 @@ function verify(ok: unknown): asserts ok {
 function terms(book: OrderBook, order: OrderTerms) {
   const retired = "run" in order && order.run !== book.run
   const sale = order.unit === "shares"
+  if (order.handover) {
+    const lot = order.handover
+    verify(
+      sale &&
+        order.opening &&
+        lot.asset === order.asset &&
+        exact(order.signed) <= exact(lot.shares) &&
+        (retired || identical(lot, book.lots?.[order.opening]))
+    )
+  }
   if ("run" in order) verify(retired === (order.mandate !== book.mandate))
   const size = exact(order.nominal),
     limit = exact(order.limit),
@@ -117,10 +127,16 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
             r.unit === "pUSD" &&
             r.asset === order.asset &&
             r.member === order.member &&
-            r.run === order.run &&
             r.leader === order.leader &&
-            r.strategy_run === order.strategy_run &&
-            r.mandate === order.mandate
+            (order.handover
+              ? r.run === order.handover.run &&
+                r.mandate === order.handover.mandate &&
+                r.run !== order.run &&
+                r.mandate !== order.mandate &&
+                r.status === "closed"
+              : r.run === order.run &&
+                r.strategy_run === order.strategy_run &&
+                r.mandate === order.mandate)
         )
       )
     if (order.timing) {

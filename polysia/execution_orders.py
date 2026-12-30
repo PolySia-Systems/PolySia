@@ -76,6 +76,7 @@ class SessionLimit(Strict):
 class Retiring(Strict):
     mandate: Identifier
     revision: SavedRevision
+    lots: dict[Identifier,orders.CarriedLot] | None = Field(default=None, exclude_if=is_none)
 
 
 class AllocationReview(Strict):
@@ -135,6 +136,7 @@ def checked_receipt(evidence, subject, owner, grant):
     members = {m.draft: dict(leader=m.leader) for m in plan.members}
     require(limit and len(plan.members)==len(members)
             and plan.live is limit.live is grant.live
+            and (review.replaces.lots if review.replaces else None)==grant.lots
             and plan.subject.model_copy(update={"revision":subject.revision})==subject
             and 0<plan.subject.revision<=subject.revision
             and (owner.operation,owner.wallet,owner.session,owner.signer)==
@@ -282,7 +284,10 @@ def allocation_review(peer, body, venue=None):
                 offer = None
             if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
                 previous = orders.replaceable_permission(db,peer,body.subject,owner,body.maximum,
-                    offer.mandate,offer.run,offer.generation,body.fees,offer.entries)
+                    offer.mandate,offer.run,offer.generation,body.fees,offer.entries,
+                    assets=offer.assets(),per_order=offer.per_order,manual=offer.manual,
+                    reductions=bool(body.reductions),strategies=strategies,
+                    weights={m.draft:m.weight for m in body.members},groups=body.groups)
                 if previous:
                     replaces = Retiring(**previous)
                 else:
@@ -294,9 +299,9 @@ def allocation_review(peer, body, venue=None):
             **({"permission":offer} if offer else {}))
 
 
-def verified_funds(provider, subject, active):
+def verified_funds(provider, subject, active, *, reduction=False):
     funds = provider.read(subject, "funds", active)
-    require(access.collateral_verified(funds),
+    require(access.collateral_verified(funds,reduction=reduction),
             "Current wallet commitments, collateral approvals and unrestricted access are required")
     return funds
 
@@ -396,7 +401,7 @@ def provision_allocation(provider, venue, confirmation, active, *, authorize=nul
     limit = review.permission
     require(limit and review.reference==confirmation.reference and limit.mandate==confirmation.mandate,
             "No matching host offer")
-    funds = verified_funds(provider, subject, active)
+    funds = verified_funds(provider, subject, active, reduction=bool(review.replaces and review.replaces.lots))
     with connect() as db:
         owner = access.selected(provider, db, subject)
     grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
@@ -404,6 +409,7 @@ def provision_allocation(provider, venue, confirmation, active, *, authorize=nul
         signer=owner.signer,session=owner.session,reference=limit.mandate,run=limit.run,
         route=limit.route,generation=limit.generation,revision=installed_release()["source_revision"],
         manual=limit.manual,host_intervention=limit.host_intervention,assets=limit.assets(),
+        lots=review.replaces.lots if review.replaces else None,
         entries=limit.entries,maximum=plan.maximum,per_order=limit.per_order,fees=plan.fees,
         turnover=plan.maximum,loss=plan.maximum,
         actions=["increase","reconcile","cancel"]+(["reduce"] if plan.reductions else []),
@@ -503,6 +509,7 @@ class QuoteFees(Strict):
 
 
 class OrderTerms(Strict):
+    handover: orders.CarriedLot | None = Field(default=None, exclude_if=is_none)
     quote_fees: QuoteFees = Field(default=None, exclude_if=is_none)
     intent: Identifier
     origin: Literal["manual","copy"]
@@ -662,6 +669,8 @@ class Monitoring(Strict):
 
 
 class OrderBook(Strict):
+    receipt_only: bool = False
+    lots: dict[Identifier,orders.CarriedLot] | None = Field(default=None, exclude_if=is_none)
     subject: Subject
     mandate: Identifier
     run: Identifier
@@ -700,6 +709,7 @@ def describe(approved):
         simulated=stamp(orders.pricing.fee(size * price)),
         estimated=format(orders.taker_quote_fee(D(order["fee_rate"]), size, price), ".6f"))
     return dict(quote_fees=quote_fees, intent=order["id"], origin=approved["origin"], action=approved["source_action"],
+                handover=approved.get("handover"),
                 opening=orders.sale_opening(approved),exit_reason=approved.get("exit_reason"),
                 member=approved.get("draft"), leader=signal["leader"] if signal else None,
                 source_ms=signal["source_ms"] if signal else None, asset=order["asset"],
@@ -869,9 +879,10 @@ def _receipt_records(db, subject, owner, grant):
 
 def report(peer, subject):
     with connect() as db:
-        state, owner, grant = orders.immediate_state(db,peer,subject)
+        state, owner, grant = orders.receipt_state(db,peer,subject)
         revision, _, paused, _, stopped = state
-        ready = peer.ready_for_dispatch(subject,grant,installed_release())
+        ready = (not stopped and owner.session==grant.session and
+                 peer.ready_for_dispatch(subject,grant,installed_release()))
         observed = skipped = monitoring = None
         if grant.monitor:
             if not stopped and (not paused or "reduce" in grant.actions) and hasattr(peer,"monitoring"):
@@ -912,7 +923,8 @@ def report(peer, subject):
             observed=observed,skipped=skipped,monitoring=monitoring,
             **({"automatic":True} if grant.monitor else {}),
             execution="live" if grant.live else "isolated",host_intervention=grant.host_intervention,
-            ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
+            receipt_only=owner.session!=grant.session,
+            ready=ready,paused=paused,stopped=stopped,manual=grant.manual,lots=grant.lots,
             manual_sales=grant.manual and "reduce" in grant.actions,
             expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
             fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=grant.assets,
@@ -1100,14 +1112,14 @@ def receipt_fills(approved, native, reported):
     return fills
 
 
-def provider_result(provider, subject, approved, dispatch, native, active, prior):
+def provider_result(provider, subject, approved, dispatch, native, active, prior, *, reader=None):
     """Reconcile the admitted IOC by venue ID. A change in wallet totals alone proves no fill."""
     order = approved["order"]
     key = native.venue_order
     interval = dispatch["at"],min(approved["mandate_expires_ms"],approved["venue"]["expires_ms"],
                                   approved["venue"]["route_expires_ms"])
     movements = []
-    report, legs, cash, positions = provider.inspect_order(subject,approved["grant_revision"],key,active,
+    report, legs, cash, positions = provider.inspect_order(subject,reader or approved["grant_revision"],key,active,
                                                           interval=interval,movements=movements)
     require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
             and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
@@ -1191,7 +1203,7 @@ def provider_result(provider, subject, approved, dispatch, native, active, prior
         # A first result needs corroborated custody. A different authenticated
         # result for an existing link must reach the locked conflict check.
         raise orders.Withheld("Await matching custody and cash for the acknowledged order")
-    reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
+    reply = orders.ProviderReadback(wallet=subject.wallet,session=approved["subject"]["session"],identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
         terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches,
         components={leg.trade: leg._components for leg in legs if leg._components})
@@ -1217,21 +1229,24 @@ def _reconcile_once(peer, subject, mandate, identity, operation, evidence, provi
     transactions = None
 
     def load(db):
-        _, owner, grant = orders.immediate_state(db,peer,subject)
+        _, owner, grant = orders.receipt_state(db,peer,subject)
         require(grant.reference==mandate, "Permission changed")
         item = db.execute("SELECT approved->>'mandate' FROM execution_intents WHERE wallet=%s AND id=%s",
                           (subject.wallet,identity)).fetchone()
         authorization = item and orders.journal_grants(db,subject,owner,grant).get(item[0])
-        require(authorization and authorization[0]==owner and "reconcile" in authorization[1].actions,
+        require(authorization and "reconcile" in authorization[1].actions and
+                (authorization[0]==owner or provider is not None and not owner.delegation
+                 and provider.actor==peer.actor and evidence is None and operation is not None),
                 "Unknown original permission")
-        original_grant = authorization[1]
-        status, original = orders.original(db,subject,identity,authorization=(owner,original_grant))
+        status, original = orders.original(db,orders.receipt_subject(subject,authorization[0]),
+                                           identity,authorization=authorization)
         require("reconcile" in grant.actions and status not in ("reserved","withheld"),
                 "No matching dispatch or reconciliation right")
-        return original
+        return original,owner.operation
 
     with connect() as db:
-        approved = load(db)
+        approved,reader = load(db)
+        recorded = Subject.model_validate(approved["subject"])
         if operation is not None and orders.rechecked(db,subject,identity,operation):
             return
         captured = orders.captured_link(db,subject,identity,read_pending=provider is not None and evidence is None)
@@ -1249,7 +1264,7 @@ def _reconcile_once(peer, subject, mandate, identity, operation, evidence, provi
             captured or peer.native_receipt(subject,identity))
         if provider is not None:
             native,reply,verified,transactions = provider_result(
-                provider,subject,approved,dispatch,native,active,observed)
+                provider,subject,approved,dispatch,native,active,observed,reader=reader)
         else:
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
@@ -1260,11 +1275,11 @@ def _reconcile_once(peer, subject, mandate, identity, operation, evidence, provi
         digest = instance_stamp(subject.lifetime,"readback",identity,[reply.model_dump(),transactions])
         operation = str(UUID(digest[:32],version=4))
     with connect() as db:
-        require(load(db)==approved and (active is None or active()), "Original approval changed")
+        require(load(db)==(approved,reader) and (active is None or active()), "Original approval changed")
         if provider is not None:
             current = access.selected(provider,db,subject)
             require(current.status=="readable" and not current.paused and provider._grant(current)
-                    and current.operation==approved["grant_revision"], "Read permission changed")
+                    and current.operation==reader, "Read permission changed")
         if orders.rechecked(db,subject,identity,operation):
             return
         review = orders.approval_stamp(subject.lifetime,approved)
@@ -1276,12 +1291,11 @@ def _reconcile_once(peer, subject, mandate, identity, operation, evidence, provi
                 and record[1]["signed"]==approved["order"]["signed"] and native.wallet==subject.wallet
                 and record[1]["grant_revision"]==native.grant_revision==approved["grant_revision"]
                 and record[1]["generation"]==approved["generation"] and native.venue_order==reply.venue_order
-                and reply.scope==(subject.wallet,subject.session,identity), "Unverified venue linkage")
+                and reply.scope==(recorded.wallet,recorded.session,identity), "Unverified venue linkage")
         require(orders.same_condition(reply.condition,approved["condition"]) and
                 reply.asset==approved["order"]["asset"], "Different market or outcome")
         # A local edit advances the read revision. Post against the immutable approval
         # only after validating the current grant again under the wallet lock.
-        recorded = Subject.model_validate(approved["subject"])
         if provider is not None:
             prior = orders.postings(db, subject.wallet, identity).get(identity, {})
             previous = orders.latest_link(db,recorded,identity)
@@ -1290,11 +1304,11 @@ def _reconcile_once(peer, subject, mandate, identity, operation, evidence, provi
             # An empty set cannot prove custody through per-fill checks. A later
             # incomplete observation may neither release a hold nor undo a closure.
             if not reply.fills and not verified:
-                require(not resolves and (prior or orders.original(db, subject, identity)[0] == "closed"),
+                require(not resolves and (prior or orders.original(db, recorded, identity)[0] == "closed"),
                         "Await matching custody and cash for cancellation")
         if resolves:
             require(operation and captured and provider is not None and active and active()
-                    and orders.original(db, subject, identity)[0] == "disputed"
+                    and orders.original(db, recorded, identity)[0] == "disputed"
                     and orders.conflict(db, identity)["reference"] == resolves
                     and reply.terminal and reply.conclusive
                     and all(f.state == "confirmed" and f.balance_verified for f in reply.fills),

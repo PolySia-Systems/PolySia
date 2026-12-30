@@ -383,7 +383,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 : "Original mandate confirmed · " + s.outcome.accepted?.review.reference}
             </p>
           )}
-          {(s.unresolved || (s.book && !accepted) || s.result.isError) && (
+          {s.receiptOnly && (
+            <Alert>
+              Previous orders are available for reconciliation only. Resolve any pending fills, then
+              review a new host permission for this wallet. Reconnecting cannot restart orders.
+            </Alert>
+          )}
+          {(s.unresolved || (s.book && !s.receiptOnly && !accepted) || s.result.isError) && (
             <div className="grid gap-2 justify-items-start">
               <Alert>
                 {s.confirm.isPending && s.attempted
@@ -431,8 +437,14 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               {evidence.receipt.replaces && (
                 <Alert>
                   Confirming retires the previous permission and starts a new run. Earlier purchases
-                  and fees still count. Existing holdings stay with their original run. Check both
-                  plans before replacing it.
+                  and fees still count toward the same limits. Only the settled shares listed here
+                  can be sold under the new permission.
+                  {Object.entries(evidence.receipt.replaces.lots ?? {}).map(([opening, lot]) => (
+                    <p className="wrap-anywhere" key={opening}>
+                      {lot.shares} shares · Asset {lot.asset} · Purchase {opening} · Original run{" "}
+                      {lot.run}
+                    </p>
+                  ))}
                 </Alert>
               )}
               <strong>
@@ -476,7 +488,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                       ? "Mandate refused. Check current access and review again."
                       : "Check this wallet in Accounts before making another decision."}
                 </Alert>
-              ) : evidence.cash.closed_only === false && evidence.cash.source ? (
+              ) : evidence.cash.closed_only === false &&
+                evidence.cash.source &&
+                (!evidence.cash.coverage_hold ||
+                  (evidence.cash.coverage_hold === "approvals" &&
+                    evidence.receipt.replaces?.lots)) ? (
                 <Button
                   className="w-fit"
                   disabled={s.confirm.isPending || !s.canConfirm}
@@ -493,7 +509,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                         : "Confirm order mandate"}
                 </Button>
               ) : (
-                <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>
+                <Alert>
+                  {evidence.cash.coverage_hold === "multiple_keys"
+                    ? "Multiple API keys prevent full coverage of open orders. Authority held."
+                    : "New buys held. Check restrictions, approvals and open orders in Accounts."}
+                </Alert>
               )}
             </section>
           ) : null}

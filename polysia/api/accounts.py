@@ -60,8 +60,16 @@ def connections(request: Request):
                 writer = execution_host.writer_session(execution_host.WRITER)
                 directory.execution = ("live" if writer and order_capability(db) else "unavailable") if live_profile() else (
                     "isolated" if writer else "disabled")
-            directory.order_reviews = [row.wallet for row in directory.accounts
-                if row.status=="readable" and not row.paused and venue.bound(db,row)]
+            directory.order_reviews = []
+            directory.receipt_only = []
+            for row in directory.accounts:
+                if row.status!="readable" or row.paused:
+                    continue
+                if venue.bound(db,row):
+                    directory.order_reviews.append(row.wallet)
+                elif isinstance(venue,execution_host.Host) and venue.receipts(db,row):
+                    directory.receipt_only.append(row.wallet)
+                    directory.order_reviews.append(row.wallet)
         return directory
 
 
@@ -202,7 +210,9 @@ def order_operation(request, body, operation):
     try:
         with connect() as db:
             row = access.selected(provider,db,subject)
-            if row.status!="readable" or row.paused or not venue.bound(db,row):
+            readback = operation is orders.report or isinstance(body,orders.ReconcileOrder)
+            allowed = getattr(venue,"receipts",venue.bound) if readback else venue.bound
+            if row.status!="readable" or row.paused or not allowed(db,row):
                 raise HTTPException(403)
         peer = venue.receiver(subject)
         if peer.actor != provider.actor:
@@ -211,7 +221,8 @@ def order_operation(request, body, operation):
             return operation(peer,body,request.state.owner_active,provider=provider)
         if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
             if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
-                funds = orders.verified_funds(provider,subject,request.state.owner_active)
+                funds = orders.verified_funds(provider,subject,request.state.owner_active,
+                    reduction=isinstance(body.instruction,execution.ManualSell))
                 return operation(peer,body,request.state.owner_active,corroboration=funds,
                                  authorize=partial(owner_commit, request, fresh=True))
         if operation is orders.report:
@@ -222,6 +233,10 @@ def order_operation(request, body, operation):
         return operation(peer,body,request.state.owner_active)
     except orders.UnknownOutcome:
         return problem(503,"Command outcome unknown. Check the original instruction.",unknown=True)
+    except execution.Withheld as error:
+        if str(error) in execution.EXIT_HOLDS:
+            return problem(409,str(error))
+        return problem(409,"The order, limits or account changed. Read the original account before retrying.")
     except (ValueError,WorkspaceError):
         return problem(409,"The order, limits or account changed. Read the original account before retrying.")
     except (ConnectionError,TimeoutError):

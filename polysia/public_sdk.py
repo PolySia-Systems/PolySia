@@ -19,6 +19,8 @@ from polymarket.errors import PolymarketError, RequestRejectedError, TransportEr
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 from polymarket._internal.actions import auth, account, session_keys
+from polymarket._internal.actions.orders.allowance import resolve_order_balance_allowance_target
+from polymarket._internal.actions.orders.context import resolve_order_exchange_address
 from polymarket._internal.l1_auth import sign_api_key_auth
 from polymarket.clients._transport import AsyncTransport, TransportOptions
 from polymarket.clients.async_secure import _make_l2_header_resolver
@@ -261,6 +263,21 @@ async def collateral(service):
     if not 0 <= balance.balance < 10**20 or any(value < 0 for value in balance.allowances.values()):
         raise AccountRefused("The collateral units could not be verified.")
     return balance
+
+
+async def sale_approved(service, market, shares):
+    """Use the locked SDK's token type and exchange. No refresh or approval request."""
+    asset = market["asset"]
+    kind, token = resolve_order_balance_allowance_target(side="SELL",asset_id=asset)
+    path, params = account.build_balance_allowance_request(asset_type=kind,asset_id=token,signature_type=3)
+    balance = account.parse_balance_allowance(await service.get_json(path,params=params))
+    reported = {key.lower():value for key,value in balance.allowances.items()}
+    exchange = resolve_order_exchange_address(PRODUCTION_CONFIG,asset_id=asset,neg_risk=market["neg_risk"])
+    spenders = {exchange.lower()}
+    if market["neg_risk"]:
+        spenders.add(PRODUCTION_CONFIG.neg_risk_adapter.lower())
+    return (len(reported)==len(balance.allowances) and Decimal(balance.balance).scaleb(-6)==shares
+            and all(reported.get(spender,0)>=max(1,balance.balance) for spender in spenders))
 
 
 def local_signer(secret):

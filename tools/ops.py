@@ -1092,7 +1092,7 @@ def select_profile(project,port,arguments):
                POLYSIA_LIVE_BINDING=binding)
     # Emergency recovery of an already stopped pair never boots its old writer.
     if any(services[k]["State"]["Running"] for k in ("app","shadow-worker")):
-        from release_update import QUIET
+        from release_update import IDLE, QUIET
         from workspace import docker,require
         if not live and all("POLYSIA_LIVE_ENABLED=false" in services[k]["Config"]["Env"]
                             and services[k]["State"]["Running"] for k in ("app","shadow-worker")):
@@ -1101,7 +1101,7 @@ def select_profile(project,port,arguments):
         with maintenance_window(services):
             safe = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
                           "ON_ERROR_STOP=1","-d","polysia","-c",
-                          QUIET+" AND (SELECT send_state FROM schema_metadata)='halted'")
+                          (IDLE if live else QUIET)+" AND (SELECT send_state FROM schema_metadata)='halted'")
             require(safe=="t","Halt Live and verify supervision, custody and obligations before changing profile.")
             compose(project,"stop","shadow-worker","app")
     else:

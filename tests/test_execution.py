@@ -133,6 +133,9 @@ class SpendReceiver(Receiver):
     """Independent synthetic wallet and market for the provider-size branch."""
     qualified = True
 
+    def account_snapshot(self,subject):
+        return dict(super().account_snapshot(subject),buy_approved=True,sell_approved=self.grant.assets)
+
     def writer_session(self):
         return self.grant.route if self.qualified else None
 
@@ -2050,6 +2053,9 @@ class Execution(TestCase):
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
+    def test_expired_owner_rechecks_acknowledgment_without_inheriting_send_rights(self):
+        self.native_settlement("interrupted",arrival="reconnect")
+
     def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False,
                           arrival="before",association=None):
         from datetime import datetime
@@ -2278,6 +2284,45 @@ class Execution(TestCase):
         grant,_ = sdk.protected_read(sdk.existing_owner(signer.key.hex(),lambda:None))
         provider.remember(subject.session,datetime.fromisoformat(peer.accounts[0].expires),grant)
         recorded = subject
+        if arrival=="reconnect":
+            from polysia import execution_host as host
+            provider.fence = run.restrict_connection
+            provider.discard(recorded.session)
+            account = provider.enroll(access.ExistingAccount(lifetime=recorded.lifetime,operation=ref(),
+                key=signer.key.hex(),replace=recorded),lambda:True).account
+            subject = access.Subject(lifetime=recorded.lifetime,wallet=wallet,session=account.session,
+                                     revision=account.revision)
+            self.enterContext(patch.object(host.Host,"actor",peer.actor))
+            self.enterContext(patch.object(host.Receiver,"actor",peer.actor))
+            venue_host = host.Host()
+            reader = venue_host.receiver(subject)
+            with connect() as db:
+                self.assertFalse(venue_host.bound(db,account))
+                self.assertTrue(venue_host.receipts(db,account))
+                self.assertFalse(venue_host.receipts(db,account.model_copy(update={"signer":"0x"+"7"*40})))
+                with self.assertRaises(run.Withheld):
+                    run.immediate_state(db,reader,subject)
+            held = desk.report(reader,subject)
+            self.assertTrue(held.paused and not held.stopped and not held.ready)
+            self.assertEqual(D(held.records[0].reserve),D("5.05"))
+            request = desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
+                                          action="reconcile",mandate=held.mandate)
+            for change in (dict(intent=ref()),dict(mandate=ref())):
+                with self.assertRaises(run.Withheld):
+                    desk.recover(reader,request.model_copy(update=change),provider=provider,active=lambda:True)
+            mode = "wrong"
+            with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                desk.recover(reader,request,provider=provider,active=lambda:True)
+            mode = "complete"
+            for _ in range(2):
+                desk.recover(reader,request,provider=provider,active=lambda:True)
+            with connect() as db:
+                self.assertEqual(run.original(db,recorded,intent),("closed",approved))
+                self.assertEqual(len(run.postings(db,wallet,intent)[intent]),1)
+                self.assertEqual(db.execute("""SELECT count(*) FROM execution_events WHERE intent=%s
+                    AND evidence->>'kind'='dispatch'""",(intent,)).fetchone(),(1,))
+            self.assertFalse(desk.pending(writer=peer.writer_session()))
+            return
         if response=="recovered":
             from types import SimpleNamespace
             from polysia import execution_host, execution_session
@@ -2563,6 +2608,14 @@ class Execution(TestCase):
                         run.captured_link(db,subject,intent)
                 with self.assertRaisesRegex(run.Withheld, "Unresolved"):
                     run.review_immediate(peer,subject,peer.manual(),ref())
+                if reply=="lost":
+                    with connect() as db:
+                        run.restrict_connection(db,peer,subject,"expire",lambda:True)
+                        self.assertEqual(run.position(db,peer,subject)[2:],(True,1,False))
+                        self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                            (intent,)).fetchone(),("uncertain",D("5.05")))
+                        with self.assertRaisesRegex(run.Withheld,"Native result still pending"):
+                            run.captured_link(db,subject,intent,read_pending=True)
                 observed.extend(data["order_responses"])
         self.assertCountEqual(observed, ("425", "429", "503", "lost", "fee"))
 

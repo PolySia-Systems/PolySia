@@ -812,6 +812,12 @@ class InstalledOwner(TestCase):
     def test_expired_connection_cannot_undo_a_terminal_stop(self):
         self.automatic_run("terminal")
 
+    def test_expiry_with_an_unsent_reservation_releases_only_that_claim(self):
+        self.automatic_run("unsent")
+
+    def test_owner_reviews_settled_lot_before_zero_cash_reduction_on_new_session(self):
+        self.automatic_run("manual")
+
     def automatic_run(self, scenario):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -830,6 +836,7 @@ class InstalledOwner(TestCase):
         self.enterContext(patch.object(host,"writer_session",return_value=writer))
         self.app.state.order_host = venue_host = host.Host()
         self.peer.actor = venue_host.actor
+        self.peer.clearance = execution_recovery.maintenance_receipt
         row = self.add(A)
         def cleanup():
             with connect() as db:
@@ -848,12 +855,16 @@ class InstalledOwner(TestCase):
                       weight="100",leader=leader)
         plan = dict(subject=subject.model_dump(),maximum="10.00",fees="0.10",automatic=True,
                     reductions=True,members=[member])
+        if scenario=="manual":
+            del plan["automatic"]
+            plan["members"] = []
         def publish(suffix,body):
             (root/(row["session"]+suffix)).write_text(json.dumps(body))
-        def offer(generation):
+        def offer(generation,**changes):
             limit = dict(mandate=ref(),run=ref(),route=ref(),generation=generation,asset="8090",
                 manual=True,automatic=True,reductions=True,writer=writer,host_intervention=True,
                 expires_ms=time_ns()//1_000_000+900000,entries=4,per_order="6.00")
+            limit.update(changes)
             publish(".permission",dict(transport="disconnected",installation=self.lifetime,
                 release=orders.installed_release()["source_revision"],operation=row["operation"],signer=row["signer"],
                 wallet=A,session=row["session"],maximum="10.01",fees="0.10",limit=limit))
@@ -878,21 +889,10 @@ class InstalledOwner(TestCase):
         observed = json.loads((root/(row["session"]+".market")).read_text())
         observation = dict(mandate=peer.grant.reference,route=peer.grant.route,wallet=A,operation=row["operation"],
             revision=1,observed=datetime.now(UTC).isoformat(),complete=True,permitted=True,closed_only=False,
-            allowances=dict(reported=4,covering_cash=4),
+            allowances=dict(reported=4,covering_cash=4),sell_approved=["8090"],
             cash="12",reserved="3",usable="9",orders=[dict(order_id="outside",asset="12",side="BUY",
                 price="0.50",original="8",matched="2")],holdings=[],debited=[],
             quote=observed["venue"],signals=observed["signals"])
-        event = observed["signals"][draft["id"]]
-        publish(".wallet",observation|dict(signals={draft["id"]:event|dict(source_ms=peer.grant.activation_ms)}))
-        worker.monitor()
-        self.assertEqual(desk.pending(writer=writer),[])
-        publish(".wallet",observation|dict(allowances=dict(reported=4,covering_cash=3)))
-        worker.monitor()
-        self.assertEqual(desk.pending(writer=writer),[])
-        publish(".wallet",observation)
-        worker.monitor()
-        worker.monitor()
-        identity, = desk.pending(writer=writer)
         def dispatch(order,gate):
             gate.authorize(order,order["id"],order["size"],order["limit"])
             taker = Decimal(order["size"])
@@ -907,6 +907,109 @@ class InstalledOwner(TestCase):
                 (root/(key+"."+kind)).write_text(json.dumps(delivered[kind]))
             worker.readback()
             return delivered["report"]
+        def manual(permission, snapshot, *, refuse=False, **instruction):
+            publish(".wallet",snapshot)
+            funds = orders.facts(venue_host.receiver(subject),subject)[0]
+            funds._obligations, funds.closed_only = True,False
+            funds.allowances = account_access.Allowances(**snapshot["allowances"])
+            body = dict(subject=plan["subject"],mandate=permission["mandate"],intent=ref(),
+                observed_orders=int("opening" in instruction),
+                instruction=dict(id=ref(),wallet=A,asset="8090",nominal="4",**instruction))
+            with patch.object(self.peer,"read",return_value=funds):
+                result = self.client.post("/api/order-review",json=body)
+                if refuse:
+                    self.assertEqual(result.status_code,409)
+                    self.assertFalse(desk.pending(writer=writer))
+                    return
+                self.assertEqual(result.status_code,200,result.text)
+                preview = result.json()
+                body.update(review=preview["review"],clock=preview["clock"])
+                for _ in range(2):
+                    response = self.client.post("/api/order-approve",json=body)
+                    self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(desk.pending(writer=writer),[body["intent"]])
+            desk.deliver(venue_host.receiver(subject),body["intent"],dispatch)
+            return body["intent"],settle(body["intent"])
+        if scenario=="manual":
+            identity,bought = manual(first,observation,limit="0.50",maximum="2.02")
+            self.peer.fence = orders.restrict_connection
+            self.peer.discard(row["session"])
+            row = self.add(A,replace=self.subject(row))
+            subject = account_access.Subject(**self.subject(row))
+            plan["subject"] = subject.model_dump()
+            self.assertNotIn("permission",offer(2,entries=5))
+            self.assertNotIn("permission",offer(2,per_order="3.99"))
+            review = offer(2)
+            lot = review["replaces"]["lots"][identity]
+            self.assertEqual((lot["mandate"],Decimal(lot["shares"])),(first["mandate"],4))
+            second = confirm(review)
+            peer = venue_host.receiver(subject)
+            venue.publish("market")
+            latest = json.loads((root/(row["session"]+".market")).read_text())
+            snapshot = dict(observation,mandate=second["mandate"],route=peer.grant.route,operation=row["operation"],
+                observed=datetime.now(UTC).isoformat(),cash="0",reserved="0",usable="0",orders=[],
+                allowances=dict(reported=4,covering_cash=0),quote=latest["venue"],holdings=[dict(asset="8090",shares="4")],
+                debited=[dict(venue_order=bought["venue_order"],trade=bought["fills"][0]["trade"],amount="2.01")])
+            sell = dict(opening=identity,limit="0.49",maximum_fee="0.01")
+            manual(second,dict(snapshot,sell_approved=[]),refuse=True,**sell)
+            manual(second,dict(snapshot,holdings=[dict(asset="8090",shares="5")]),refuse=True,**sell)
+            sale,_ = manual(second,snapshot,**sell)
+            book = self.client.post("/api/orders",json=plan["subject"]).json()
+            self.assertEqual(next(r for r in book["records"] if r["intent"]==sale)["handover"],lot)
+            self.assertEqual(len(list(root.glob("*.venue"))),2)
+            self.assertEqual(self.change(row,"disconnect").status_code,200)
+            with connect() as db:
+                from polysia import read_recovery
+                ledger = execution_recovery.ledger(db,wallet=A)
+                grants = read_recovery.grants_at(db,self.lifetime)
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+                self.assertEqual(ledger["events"][-1]["evidence"]["kind"],"flat")
+                change = next(e["evidence"]["allocation"] for e in ledger["events"] if "previous" in e["evidence"])
+                change["review"]["replaces"]["lots"][identity]["shares"] = "5"
+                with self.assertRaises(ValueError):
+                    execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            return
+        event = observed["signals"][draft["id"]]
+        publish(".wallet",observation|dict(signals={draft["id"]:event|dict(source_ms=peer.grant.activation_ms)}))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation|dict(allowances=dict(reported=4,covering_cash=3),
+                signals={draft["id"]:event|dict(id=ref())}))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation)
+        worker.monitor()
+        worker.monitor()
+        identity, = desk.pending(writer=writer)
+        if scenario=="unsent":
+            self.peer.fence = orders.restrict_connection
+            self.peer.discard(row["session"])
+            row = self.add(A,replace=self.subject(row))
+            plan["subject"] = self.subject(row)
+            self.assertEqual(self.directory()["receipt_only"],[A])
+            held = self.client.post("/api/orders",json=plan["subject"])
+            self.assertEqual(held.status_code,200)
+            book = held.json()
+            self.assertTrue(book["paused"] and not book["ready"] and not book["stopped"])
+            record, = book["records"]
+            self.assertEqual((record["status"],Decimal(record["reserve"])),("withheld",0))
+            self.assertFalse(desk.pending(writer=writer))
+            self.assertFalse((root/(identity+".venue")).exists())
+            confirm(offer(2))
+            disconnected = self.change(row,"disconnect")
+            self.assertEqual(disconnected.status_code,200)
+            with connect() as db:
+                from polysia import read_recovery
+                ledger = execution_recovery.ledger(db)
+                for group in ledger.values():
+                    group[:] = [item for item in group if item["wallet"]==A]
+                grants = read_recovery.grants_at(db,self.lifetime)
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+                expiry = next(e["evidence"] for e in ledger["events"] if "expired_session" in e["evidence"])
+                expiry["withheld"] = []
+                with self.assertRaises(ValueError):
+                    execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            return
         desk.deliver(venue_host.receiver(subject),identity,dispatch)
         if scenario in ("successor","renew","terminal"):
             if scenario=="successor":
@@ -995,6 +1098,8 @@ class InstalledOwner(TestCase):
                 from polysia import read_recovery
                 grants = read_recovery.grants_at(db,self.lifetime)
             execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            self.assertEqual(ledger["events"][-1]["evidence"]["kind"]=="flat",
+                             scenario not in ("renew","successor","suspend"))
             if scenario=="renew":
                 hold = next(e["evidence"] for e in ledger["events"] if "expired_session" in e["evidence"])
                 del hold["expired_session"]
@@ -1887,6 +1992,16 @@ class InstalledOwner(TestCase):
                 return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=100,count=len(rows)))
             offers = [order|dict(id="changed" if updated else "order",
                 signer_address=A if mode=="foreign" else signer.address)]
+            if mode in ("zero","missing-sale","two-keys"):
+                offers = []
+                if path=="/auth/api-keys" and mode=="two-keys":
+                    return httpx.Response(200,json=dict(apiKeys=["fixture","second"]))
+                if path=="/balance-allowance":
+                    if request.url.params["asset_type"]=="COLLATERAL":
+                        return httpx.Response(200,json=dict(balance="0",allowances={}))
+                    self.assertEqual(request.url.params["asset_type"],"CONDITIONAL-V2")
+                    return httpx.Response(200,json=dict(balance="2000000",allowances={}
+                        if mode=="missing-sale" else {config.exchange_v3:"2000000"}))
             if path=="/data/wallet-open-orders" and mode.startswith("rest-"):
                 offset = int(request.url.params.get("cursor",0))
                 total = int(mode[5:])
@@ -1949,6 +2064,15 @@ class InstalledOwner(TestCase):
             with connect() as db:
                 row = account_access.selected(self.peer,db,account_access.Subject(**self.subject(result.json()["account"])))
             grant = self.peer._grant(row)
+            for mode in ("zero","missing-sale","two-keys"):
+                offsets.clear()
+                observed,positions,_ = public_sdk.protected_read(account_access.execution_balance(
+                    grant,row,lambda:None,[dict(asset="12",condition=market,neg_risk=False)],reductions=True))
+                self.assertEqual((Decimal(observed["balance"]),positions[0].shares),(0,"2"))
+                self.assertTrue(offsets)
+                self.assertFalse(observed["allowances"].covers)
+                self.assertEqual(observed["_covered"],mode!="two-keys")
+                self.assertEqual(observed["sell_approved"],["12"] if mode=="zero" else [])
             def sample():
                 return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
                     [dict(asset="12",condition=market)]))

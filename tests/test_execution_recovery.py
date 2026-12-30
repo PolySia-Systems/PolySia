@@ -170,6 +170,24 @@ def receipt_variants(ledger, reply):
 
 
 class StoppedSource(TestCase):
+    def test_exit_headroom_includes_the_entry_and_each_remaining_lot(self):
+        from types import SimpleNamespace
+        buy = dict(order=dict(id="new",side="BUY",signed={"amount":"2"},minimum="1",
+                              book={"ask":"0.5","bid":"0.49"},fee_rate="0.02"),
+                   venue=dict(cash_min="1"),origin="manual",instruction={},reserve="2.04",max_fee="0.04")
+        def verify(*,count=2,fees="0.06",turnover="6.04",single="4"):
+            grant = SimpleNamespace(actions=["increase","reduce"],per_order=single,turnover=turnover)
+            room = SimpleNamespace(remaining=count,fee=Decimal(fees))
+            execution.exit_capacity(grant,[],{},room,buy)
+        verify()
+        for field,value,reason in (("count",1,"instruction"),("single","3.99","per-order"),
+                ("fees","0.059999","fee"),("turnover","6.039999","turnover")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError,reason):
+                verify(**{field:value})
+        buy["order"]["book"]["ask"] = "0.40"
+        with self.assertRaisesRegex(ValueError,"per-order"):
+            verify()
+
     def test_expiry_needs_the_original_grant_and_source_clock(self):
         value = dict(Peer().accounts[0].model_dump(), revision=2, status="readable",
                      paused=False, operation=str(uuid4()), expires="2026-01-01T01:00:00+01:00")

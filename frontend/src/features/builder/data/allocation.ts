@@ -105,6 +105,19 @@ function checked(body: AllocationRequest, data: AllocationReview) {
       data.permission.asset,
       ...(data.permission.additional ?? []).map((item) => item.asset),
     ]
+    for (const [opening, lot] of Object.entries(data.replaces?.lots ?? {})) {
+      if (
+        !opening ||
+        !body.reductions ||
+        !assets.includes(lot.asset) ||
+        !lot.mandate ||
+        !lot.run ||
+        lot.mandate === data.permission.mandate ||
+        lot.run === data.permission.run ||
+        exact(lot.shares) <= 0n
+      )
+        throw invalid()
+    }
     if (new Set(assets).size !== assets.length || assets.length > 8) throw invalid()
     if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
   }

@@ -14,7 +14,7 @@ from polysia import account_access as access, execution, execution_orders as ord
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
 from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile
-from polysia.value_types import Address, Identifier, Strict
+from polysia.value_types import Address, Asset, Identifier, Strict
 
 
 WRITER = ORDER_RUNTIME
@@ -122,6 +122,7 @@ class Observation(Strict):
     permitted: bool
     closed_only: bool
     allowances: access.Allowances
+    sell_approved: list[Asset] = Field(default_factory=list)
     cash: access.Money
     usable: access.Money
     reserved: access.Money
@@ -156,6 +157,20 @@ class Host:
         return db.execute("""SELECT 1 FROM execution_accounts WHERE wallet=%s AND owner_ref=%s
                AND policy->>'session'=%s AND policy->>'environment'='provider'""",
                (row.wallet,self.actor,row.session)).fetchone() is not None
+
+    def receipts(self,db,row):
+        if row.delegation:
+            return False
+        if self.bound(db,row):
+            return True
+        return bool(db.execute("""SELECT 1 FROM execution_accounts x
+            JOIN execution_events p ON p.wallet=x.wallet AND p.reference=x.policy->>'reference'
+            JOIN account_access a ON a.operation::text=p.evidence->>'grant_revision'
+                AND a.actor=x.owner_ref AND a.wallet=x.wallet AND a.lifetime=x.lifetime
+            WHERE x.wallet=%s AND x.owner_ref=%s AND x.paused AND x.policy->>'environment'='provider'
+                AND x.policy->>'signer'=%s AND a.archived AND a.evidence->>'status'='revoked'
+                AND a.evidence->>'session'=x.policy->>'session' AND p.evidence->>'kind'='provision'""",
+            (row.wallet,self.actor,row.signer)).fetchone())
 
     def offer(self,row,plan):
         try:
@@ -262,7 +277,7 @@ class Receiver:
         r = Observation.model_validate(read(self.row.session,"wallet"))
         require((r.wallet,r.operation,r.mandate,r.route)==
                 (self.row.wallet,self.row.operation,self.grant.reference,self.grant.route)
-                and r.permitted and not r.closed_only and r.allowances.covers and r.complete and access.fresh(r.observed)
+                and r.permitted and not r.closed_only and r.complete and access.fresh(r.observed)
                 and D(r.usable)==D(r.cash)-D(r.reserved), "Unverified usable collateral")
         if self.snapshot is not None:
             require(self.snapshot==r, "Host account version changed")
@@ -271,7 +286,8 @@ class Receiver:
 
     def account_snapshot(self,subject):
         r = self.observe()
-        return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited)
+        return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited,
+                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved)
 
     def balance(self,row,check):
         check()

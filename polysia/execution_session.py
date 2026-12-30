@@ -222,7 +222,8 @@ class Session:
         async with sdk.borrowed(sdk.public_client) as client:
             markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional))
         require([m["asset"] for m in markets]==limit.assets(),"Instrument scope changed")
-        data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,markets)
+        data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,markets,
+                                                              reductions=bool(limit.reductions))
         start = now()
         restriction = await public_http.restriction(None)
         require(not restriction["blocked"],"Restricted execution route")
@@ -231,7 +232,8 @@ class Session:
         quotes = [self.quote(market,start,new_signal,pending) for market in markets]
         funds = data["source"]
         state = host.Observation(mandate=limit.mandate,route=limit.route,wallet=self.owner.wallet,
-            operation=self.owner.operation,revision=1,observed=data["observed"],complete=True,
+            operation=self.owner.operation,revision=1,observed=data["observed"],complete=bool(data.get("_covered")),
+            sell_approved=data["sell_approved"],
             permitted=True,closed_only=False,allowances=data["allowances"],cash=funds.cash,reserved=funds.reserved,
             usable=stamp(D(funds.cash)-D(funds.reserved)),orders=data["orders"],signals={},
             quote=quotes[0],additional=quotes[1:],
