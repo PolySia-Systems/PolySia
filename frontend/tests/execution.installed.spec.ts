@@ -641,6 +641,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     const statement = page.getByRole("region", { name: "Account statement" })
     await expect(statement.getByText(/Copy · See receipt/)).toHaveCount(6, { timeout: 15000 })
     await expect(statement.getByText(/Manual · See receipt/)).toHaveCount(2)
+    // History and cash arrive independently. A change to either cancels an in-flight export.
+    await expect(page.getByRole("group", { name: "Cash after commitments in pUSD" })).toHaveText(
+      "21.872960 pUSD"
+    )
     const download = page.waitForEvent("download", { timeout: 15000 })
     await button("Download statement page").click()
     const file = Buffer.concat(
@@ -649,6 +653,8 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     const report = JSON.parse(file)
     expect(report).toMatchObject({ wallet: account, view: "trades", reachedEnd: true })
     expect(report.funds.balance).toBe("21.872960")
+    expect(report.funds.cashAfterCommitments).toBe("21.872960")
+    expect(report.funds.reserved).toBe("0.000000")
     expect(report.rows).toHaveLength(8)
     for (const key of read("attempts")) {
       const receipt = read(key, ".receipt")
