@@ -1,10 +1,10 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Page } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
 }) => {
-  test.setTimeout(240000)
+  test.setTimeout(480000)
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const desk = page.getByRole("region", { name: "Account orders" })
   const requests: string[] = []
@@ -399,4 +399,236 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(desk).toHaveCount(0)
   await expect(page.getByText(/Settled fee 0.13515/)).toHaveCount(0)
   expect(requests).toHaveLength(1)
+  await ownerLifecycle(page, fixture, image, project)
 })
+
+async function ownerLifecycle(initial: Page, fixture: string, image: string, project: string) {
+  const docker = (...args: string[]) =>
+    execFileSync("docker", args, { encoding: "utf8", timeout: 30000 }).trim()
+  const root = "/run/polysia-orders/writer"
+  const mounts = JSON.parse(docker("inspect", "-f", "{{json .Mounts}}", fixture)) as {
+    Destination: string
+    Name: string
+    RW: boolean
+  }[]
+  const runtime = mounts.find((m) => m.Destination === root)
+  expect(runtime?.Name).toBe(project + "_order-runtime")
+  expect(runtime?.RW).toBe(false)
+  const control = (name: string, mode: string) =>
+    docker(
+      "exec",
+      fixture,
+      "python",
+      "-c",
+      "import sys; from pathlib import Path; Path('/tmp/'+sys.argv[1]).write_text(sys.argv[2])",
+      name,
+      mode
+    )
+  function read(name: string) {
+    const raw = docker(
+      "exec",
+      fixture,
+      "python",
+      "-c",
+      "import sys; from pathlib import Path; r=Path(sys.argv[1]); p=r/(sys.argv[2]+'.json'); assert not (r/'failure.json').exists(); print(p.read_text() if p.exists() else 'null')",
+      root,
+      name
+    )
+    return JSON.parse(raw)
+  }
+  const context = initial.context()
+  await initial.close()
+  control("reopen", "lifecycle")
+  docker("restart", fixture)
+  const worker = docker(
+    "run",
+    "--rm",
+    "--detach",
+    "--pull",
+    "never",
+    "--network",
+    "none",
+    "--volumes-from",
+    fixture + ":ro",
+    "--volume",
+    runtime!.Name + ":/venue:rw",
+    "-e",
+    "PGHOST=/var/run/postgresql",
+    "-e",
+    "PGDATABASE=polysia",
+    "-e",
+    "PGUSER=nobody",
+    "-e",
+    "POLYSIA_ENVIRONMENT_NAME=" + project,
+    "-e",
+    "POLYSIA_TEST_PROJECT",
+    "-e",
+    "POLYSIA_TEST_REVISION",
+    "-e",
+    "POLYSIA_TEST_DATABASE=1",
+    "-e",
+    "POLYSIA_EXECUTION_MODE=shadow",
+    "-e",
+    "POLYSIA_LIVE_ENABLED=false",
+    image,
+    "python",
+    "-m",
+    "tests.owner_lifecycle"
+  )
+  try {
+    expect(docker("inspect", "-f", "{{.HostConfig.NetworkMode}} {{.Image}}", worker)).toBe(
+      "none " + image
+    )
+    await expect.poll(() => read("members"), { timeout: 30000 }).toHaveLength(3)
+    const members: string[] = read("members")
+    let page = initial
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    const desk = () => page.getByRole("region", { name: "Account orders" })
+    const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
+    const account = read("custody").wallet as string
+    async function open() {
+      page = await context.newPage()
+      await page.goto("/")
+      const code = page.getByLabel("One-time owner code")
+      await code.waitFor()
+      const [, token] = docker("exec", fixture, "python", "-m", "polysia.api.owner", "issue").split(
+        " "
+      )
+      await code.fill(token)
+      await button("Sign in").click()
+      await link("Accounts")
+      await button("Check account access").click()
+    }
+    async function review(version: number) {
+      await expect.poll(() => read("generation")).toBe(version)
+      await link("Builder")
+      if (version === 1) await button("Review manual orders without a leader").click()
+      else {
+        await page
+          .getByRole("group", { name: new RegExp(members[version - 2]) })
+          .getByText("Review for Live")
+          .click()
+        await button("Check funding accounts").click()
+      }
+      await page.getByRole("combobox", { name: "Funding account" }).click()
+      await page.getByRole("option", { name: new RegExp(account) }).click()
+      await page.getByLabel("Joint cap including fees · pUSD").fill("80.00")
+      await page.getByLabel("Total fee limit · pUSD").fill("2.00")
+      if (version === 3) {
+        await page.getByRole("combobox", { name: "Add saved leader" }).click()
+        await page.getByRole("option", { name: /Bay monitor/ }).click()
+        await page.getByLabel("Leader 1 weight · %").fill("60")
+        await page.getByLabel("Leader 2 weight · %").fill("40")
+      }
+      await page
+        .getByRole("checkbox", {
+          name:
+            version === 1
+              ? /Allow separately reviewed sales/
+              : /Copy new signals automatically.*Isolated/,
+        })
+        .check()
+      await button(version === 1 ? "Review manual limit" : "Review combined allocation").click()
+      const proposal = page.getByRole("region", { name: "Order mandate" })
+      await expect(proposal).toContainText("Isolated execution · No real funds")
+      await expect(proposal).toContainText(account)
+      await expect(proposal).toContainText("12 entries")
+      if (version === 3) {
+        await expect(page.getByText(/Ridge monitor · r1 · 60% · 48/)).toBeVisible()
+        await expect(page.getByText(/Bay monitor · r1 · 40% · 32/)).toBeVisible()
+      }
+      await button(version === 1 ? "Confirm order mandate" : "Confirm automatic copy").click()
+      await expect(page.getByRole("region", { name: "Accepted mandate" })).toContainText(
+        "Version " + version + " ·"
+      )
+    }
+    const settled = async (version: number, count: number) => {
+      await expect
+        .poll(() => read("observed"), { timeout: 100000, intervals: [300, 750, 1500] })
+        .toEqual({ version, receipts: count })
+      expect(new Set(read("attempts")).size).toBe(count)
+    }
+    await open()
+    await expect(page.getByText(/Isolated profile/)).toBeVisible()
+    await button("Add Polymarket account").click()
+    await page.getByLabel("Polymarket account private key").fill("2".repeat(64))
+    const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"))
+    await button("Connect account").click()
+    const receipt = await (await connected).json()
+    expect(receipt.account.wallet).toBe(account)
+    expect(Number(receipt.cash)).toBe(24)
+    const balance = page.getByRole("group", { name: "Available cash in pUSD" })
+    await expect(balance).toHaveText(/24(\.0+)? pUSD/)
+    for (const [mode, amount] of [
+      ["zero", "0"],
+      ["unavailable", null],
+      ["current", "26.25"],
+    ] as const) {
+      control("owner-reading", mode)
+      const result = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/account-section") && r.request().postDataJSON().section === "funds"
+      )
+      await button("Check funds").click()
+      const evidence = await (await result).json()
+      expect(evidence.wallet).toBe(account)
+      if (amount === null) expect(evidence.available).toBeNull()
+      else expect(Number(evidence.available)).toBe(Number(amount))
+      if (amount === null) {
+        await expect(balance).toHaveCount(0)
+        await expect(button("Check funds")).toHaveAccessibleDescription(/Available cash unknown/)
+      } else await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.25 pUSD$/)
+    }
+    expect(read("custody").cash).toBe("26.25")
+    await review(1)
+    await expect.poll(() => read("observed")).toEqual({ version: 1, receipts: 0 })
+    await button("Inspect orders").click()
+    await expect(desk()).toContainText(account)
+    await page.getByLabel("Nominal shares").fill("10")
+    await page.getByLabel("Limit per share").fill("0.50")
+    await page.getByLabel("Maximum debit in pUSD").fill("5.00")
+    await button("Review manual buy").click()
+    await expect(desk()).toContainText("Review refused")
+    expect(read("attempts")).toBeNull()
+    await page.getByLabel("Maximum debit in pUSD").fill("5.05")
+    await button("Review manual buy").click()
+    await button("Approve order").click()
+    await settled(1, 1)
+    await expect(desk()).toContainText("Cost 5.025000 pUSD", { timeout: 12000 })
+    expect(read("custody").holdings).toEqual([{ asset: "8090", shares: "10" }])
+    await page.getByRole("combobox", { name: "Manual instruction" }).click()
+    await page.getByRole("option", { name: /Sell from purchase/ }).click()
+    await page.getByLabel("Nominal shares").fill("10")
+    await page.getByLabel("Limit per share").fill("0.40")
+    await page.getByLabel("Maximum sale fee in pUSD").fill("0.18")
+    await button("Review manual sale").click()
+    await button("Approve order").click()
+    await settled(1, 2)
+    await expect(desk()).toContainText("Net proceeds 3.930740", { timeout: 12000 })
+    expect(read("custody").holdings).toEqual([])
+    for (const version of [2, 3]) {
+      await button("Pause account increases").click()
+      await expect(desk()).toContainText("Account increases paused")
+      await review(version)
+      await page.close()
+      const total = version === 2 ? 4 : 8
+      await settled(version, total)
+      await open()
+      await expect(desk().getByRole("article")).toHaveCount(total)
+      await expect(desk()).toContainText("stop loss")
+      await expect(desk()).not.toContainText("Order status unknown")
+      expect(read("custody").holdings).toEqual([])
+    }
+    await button("Stop account").click()
+    await expect(desk()).toContainText("Account stopped")
+    await button("Disconnect").click()
+    await expect(desk()).toHaveCount(0)
+    expect(
+      docker("exec", fixture, "python", "-c", "from tests.owner_lifecycle import verify; verify()")
+    ).toContain(
+      "Eight unique native orders, four closed lots, 0.777040 fees, 21.872960 pUSD, zero reserve"
+    )
+  } finally {
+    docker("stop", worker)
+  }
+}

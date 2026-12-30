@@ -346,6 +346,9 @@ def execution_session():
         import json
         from tests.installed_orders import ReceiptReader
         case = reopen.read_text()
+        if case=="lifecycle":
+            from tests.owner_lifecycle import install
+            return install(app)
         assert case in ("manual","S5","copy")
         reader = ReceiptReader(json.loads(Path("/tmp/"+case+".json").read_text()))
         app.state.order_host, app.state.account_peer = reader.peer, reader

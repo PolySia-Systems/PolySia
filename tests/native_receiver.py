@@ -234,6 +234,9 @@ class Venue(BaseHTTPRequestHandler):
 
 def run(identity, response, path, barrier=None):
     isolated()
+    lifecycle = response in ("owner-buy","owner-sale")
+    if lifecycle:
+        response = "S3" if response=="owner-sale" else "stream"
     from polysia import execution
     from tests import order_fixture
     from polysia.foundation import connect
@@ -266,11 +269,16 @@ def run(identity, response, path, barrier=None):
         account = wallet_peer(actor,proof,mandate)
         account.venue = execution.ImmediateQuote.model_validate(
             {k:v for k,v in approval["venue"].items() if k != "signal"})
-        if account.grant.monitor:
+        if account.grant.monitor and not lifecycle:
             signal = execution.SourceTrade.model_validate(approval["venue"]["signal"])
             account.opportunity = lambda owner, draft: signal if (owner,draft)==(subject,approval["draft"]) else None
         if peer.sale:
             account.owned = "10"
+        if lifecycle:
+            from contextlib import ExitStack
+            from tests.owner_lifecycle import native_account
+            stack = ExitStack()
+            account = native_account(stack,subject)
         if response in ("accept","cut"):
             from tests.installed_orders import Connected, Controlled
             venue = Connected() if actor==Connected.actor else Controlled()
@@ -355,7 +363,11 @@ def run(identity, response, path, barrier=None):
             finally:
                 peer.closed.set()
                 peer.shutdown()
-        unresolved = deliver(account,identity,send)
+        try:
+            unresolved = deliver(account,identity,send)
+        finally:
+            if lifecycle:
+                stack.close()
         # Publish one complete receipt to readers polling the isolated venue.
         completed = Path(path)
         pending = completed.with_suffix(".writing")
