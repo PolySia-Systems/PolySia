@@ -1992,6 +1992,16 @@ class Execution(TestCase):
     def test_native_long_trade_survives_duplicate_delivery(self):
         self.native_settlement("long")
 
+    def test_native_identity_across_acknowledgment_and_order_lookup(self):
+        for arrival in ("before", "during"):
+            for response in ("stream", "long"):
+                for association in ("present", "missing", "empty"):
+                    with self.subTest(arrival=arrival, response=response, association=association):
+                        self.native_settlement(response, arrival=arrival, association=association)
+
+    def test_native_callback_supersedes_stale_ack_only_read(self):
+        self.native_settlement("long", arrival="stale", association="missing")
+
     def test_native_cancellation_contradicts_settlement_for_both_trade_id_forms(self):
         for variant in ("stream", "long"):
             with self.subTest(variant=variant):
@@ -2040,7 +2050,8 @@ class Execution(TestCase):
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
-    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False):
+    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False,
+                          arrival="before",association=None):
         from datetime import datetime
         import json
         import httpx
@@ -2071,24 +2082,47 @@ class Execution(TestCase):
             instruction = peer.manual()
         approved, proof = run.review_immediate(peer,subject,instruction,intent)
         run.review_immediate(peer,subject,instruction,intent,review=proof)
-        with TemporaryDirectory() as folder:
-            output = Path(folder)/"receipt"
-            interrupted = response=="interrupted"
-            child = subprocess.run([sys.executable,"-m","tests.native_receiver",intent,response,str(output)],
-                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22)
+        output = Path(self.enterContext(TemporaryDirectory()))/"receipt"
+        interrupted = response=="interrupted"
+        during = arrival in ("during","stale")
+        command = [sys.executable,"-m","tests.native_receiver",intent,response,str(output)]
+        if during:
+            command.append("after-ack")
+        child = self.enterContext(subprocess.Popen(command, stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.addCleanup(child.kill)
+        def finish():
+            child.communicate(input=b"1" if during else None,timeout=22)
             self.assertEqual(child.returncode,79 if interrupted else 0)
             data = json.loads(output.read_text())
-        self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
-                         (1,1 if response=="recovered" else 0,interrupted))
+            self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
+                             (1,1 if response=="recovered" else 0,interrupted))
+            if not interrupted:
+                self.assert_native_requests(data)
+            return data
+        if during:
+            from time import monotonic, sleep
+            ready = output.with_suffix(".ready")
+            end = monotonic()+22
+            while not ready.exists():
+                self.assertIsNone(child.poll())
+                self.assertLess(monotonic(),end)
+                sleep(.01)
+            data = json.loads(ready.read_text())
+        else:
+            data = finish()
+        expected_id = data["trade"][:27]+"-"+data["venue"][-8:] if response=="long" else data["trade"]
+        def check_receipt(native):
+            self.assertEqual(run.native_fills(approved,native),{expected_id:(D(10),D(".50"),D(".025"))})
         with connect() as db:
             native = run.latest_link(db,subject,intent)
-            if interrupted:
+            if interrupted or during:
                 self.assertIsNone(native)
                 native = run.acknowledgment(db,subject,intent)
             self.assertIsNotNone(native)
             self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
             timing = desk.receipt_timing(approved,desk.receipt_times(db,wallet)[intent])
-            if interrupted or native.get("result",{}).get("recovered"):
+            if interrupted or during or native.get("result",{}).get("recovered"):
                 self.assertIsNone(timing.native)
             else:
                 self.assertGreater(timing.native.checks_us,0)
@@ -2133,10 +2167,8 @@ class Execution(TestCase):
                     self.assertIsNone(desk.copy_sample(samples,peer.grant,ref()))
                     self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),
                                                        approved["grant_revision"]))
-            if not interrupted:
-                self.assert_native_requests(data)
-                expected_id = data["trade"][:27]+"-"+data["venue"][-8:] if response=="long" else data["trade"]
-                self.assertEqual(run.native_fills(approved,native),{expected_id:(D(10),D(".50"),D(".025"))})
+            if not interrupted and not during:
+                check_receipt(native)
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
         # A native fee and fill are not proof of settlement. No second send on restart.
         with self.assertRaisesRegex(run.Withheld,"Unresolved"):
@@ -2152,8 +2184,10 @@ class Execution(TestCase):
         order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
             asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
             order_type="FAK",created_at=moment,expiration="0",status="MATCHED",outcome="Yes")
-        if response == "long":
+        if association=="present" or association is None and response=="long":
             order["associate_trades"] = [data["trade"]]
+        elif association=="empty":
+            order["associate_trades"] = []
         position = dict(proxy_wallet=wallet,token_id="8090",condition_id=approved["condition"],
             title="Synthetic",outcome="Yes",current_size="10",avg_price="0.5",
             entry_cost_usdc="5",entry_fees_usdc="0.025",total_cost_usdc="5.025",current_price="0.5",
@@ -2162,8 +2196,18 @@ class Execution(TestCase):
             negative_risk=False,archived=False,verified=True)
         samples = []
         def wire(request):
+            nonlocal native
             self.assertEqual(request.method,"GET")
             path = request.url.path
+            if during and path=="/data/order/"+venue and "result" not in native:
+                with connect() as db:
+                    self.assertIsNone(run.latest_link(db,subject,intent))
+                completed = finish()
+                self.assertEqual((completed["venue"],completed["trade"]),(venue,data["trade"]))
+                with connect() as db:
+                    native = run.latest_link(db,subject,intent)
+                    self.assertIsNotNone(native)
+                    check_receipt(native)
             outside = "0x"+"c"*64
             if path=="/data/order/"+outside:
                 return httpx.Response(200,json=order|dict(id=outside,order_type="GTC",original_size="1",
@@ -2199,6 +2243,15 @@ class Execution(TestCase):
                         if unavailable=="moving" and len(samples)%2==0:
                             balance = str(int(balance)-1000000)
             receipt = order|dict(status="CANCELED",size_matched="0",associate_trades=[]) if empty else order
+            if mode=="mismatch":
+                receipt = order|dict(associate_trades=["another-trade"])
+            if mode=="incomplete" and path=="/data/trades":
+                return httpx.Response(200,json=dict(data=[],next_cursor="LTE=",limit=100,count=0))
+            if mode=="collision" and path=="/data/trades":
+                halves = [matched_buy(wallet,venue,key,"5","0.50") for key in (data["trade"],data["trade"][:-1]+"a")]
+                for part in halves:
+                    part.update(match_time=str(moment),last_update=str(moment+1))
+                return httpx.Response(200,json=dict(data=halves,next_cursor="LTE=",limit=100,count=2))
             if mode=="transaction":
                 balance = "5575000"
                 if path=="/data/trades":
@@ -2244,6 +2297,52 @@ class Execution(TestCase):
                 return worker.reconcile(execution_host.Host().receiver(worker.subject),intent)
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
                          action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
+        if association:
+            from tests.installed_orders import restored_order
+            if not during and response=="long" and association=="missing":
+                mode = "collision"
+                with self.assertRaisesRegex(run.Withheld,"Ambiguous venue trade"):
+                    reload()
+                for mode in ("mismatch","incomplete","wrong","old","outcome"):
+                    with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                        reload()
+                    with connect() as db:
+                        self.assertFalse(run.postings(db,wallet,intent))
+                        self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
+            if arrival=="stale":
+                inspect = provider.inspect_order
+                reads = []
+                def changing(*args, **kwargs):
+                    nonlocal mode
+                    mode = "complete" if reads else "empty"
+                    reads.append(mode)
+                    return inspect(*args, **kwargs)
+                with patch.object(provider,"inspect_order",changing):
+                    reload()
+                self.assertEqual(reads,["empty","complete"])
+            for mode in ("complete","repeat"):
+                reload()
+                with connect() as db:
+                    self.assertEqual(run.latest_link(db,subject,intent),native)
+                    self.assertFalse(native["result"].get("recovered"))
+                    self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                        (intent,)).fetchone(),("closed",D(0)))
+                    self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
+                        WHERE intent=%s AND evidence->>'kind' IN ('dispatch','acknowledged','native','settled','conflict')
+                        GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
+                        [("acknowledged",1),("dispatch",1),("native",1),("settled",1)])
+            peer.cash,peer.owned,peer.serial = "6.975","10",2
+            peer.debits = [dict(venue_order=venue,trade=data["trade"],amount="5.025")]
+            next_order, _ = run.review_immediate(peer,subject,peer.manual("2"),ref())
+            self.assertEqual(D(next_order["available"]),D("3.975"))
+            fill, = restored_order(peer,subject,intent)
+            self.assertEqual((fill["kind"],fill["venue_order"],fill["trade"]),("settled",venue,data["trade"]))
+            self.assertEqual(tuple(D(fill[k]) for k in ("quantity","price","fee","cost")),
+                             (D(10),D(".50"),D(".025"),D("5.025")))
+            # The restore check revoked the synthetic grant. A stale reader has no authority.
+            with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                reload()
+            return
         if initially_empty is not None:
             from polysia import execution_recovery
             initial = "empty" if initially_empty else "complete"

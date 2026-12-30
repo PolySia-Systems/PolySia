@@ -232,7 +232,7 @@ class Venue(BaseHTTPRequestHandler):
             self.send_error(int(server.response))
 
 
-def run(identity, response, path):
+def run(identity, response, path, barrier=None):
     isolated()
     from polysia import execution
     from tests import order_fixture
@@ -321,6 +321,14 @@ def run(identity, response, path):
 
             def on_order_accepted(self,event):
                 super().on_order_accepted(event)
+                if barrier == "after-ack":
+                    # Let the independent reader start its lookup before the real fill callback.
+                    ready = Path(path).with_suffix(".ready")
+                    pending = ready.with_suffix(".writing")
+                    pending.write_text(json.dumps(dict(venue=peer.accepted,trade=peer.trade)))
+                    pending.replace(ready)
+                    if sys.stdin.buffer.read(1) != b"1":
+                        raise RuntimeError("Order reader ended before capture")
                 if interrupted:
                     import os
                     Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
