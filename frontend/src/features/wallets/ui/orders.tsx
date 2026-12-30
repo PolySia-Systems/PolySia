@@ -9,7 +9,6 @@ import { useOrders, type Subject, type OrderTerms } from "../state/use-orders"
 import { decimal, exact, scaled, unit } from "@/domain/amounts"
 import { observationTime } from "@/platform/format/time"
 import { download } from "@/platform/format/download"
-import { ReadError } from "@/platform/transport/client"
 
 const time = (ms: number) => observationTime(ms, "UTC", true)
 const id = () => crypto.randomUUID()
@@ -257,6 +256,7 @@ export function Orders({ subject }: { subject: Subject }) {
     unknown,
     retired,
     denied,
+    hold,
     book,
     review,
     commit,
@@ -690,9 +690,8 @@ export function Orders({ subject }: { subject: Subject }) {
       {review.error && (
         <Alert>
           Review refused.{" "}
-          {review.error instanceof ReadError && review.error.orderHold
-            ? review.error.orderHold
-            : "Check the current signal, price and minimum size. The full debit including fees must fit both available funds and remaining limits."}{" "}
+          {hold ??
+            "Check the current signal, price and minimum size. The full debit including fees must fit both available funds and remaining limits."}{" "}
           No order sent.
         </Alert>
       )}

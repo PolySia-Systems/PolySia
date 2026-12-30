@@ -20,6 +20,10 @@ function verify(ok: unknown): asserts ok {
   if (!ok) throw new ReadError("Unverified order evidence. Check this account before continuing.")
 }
 
+export function orderHold(error: unknown) {
+  return error instanceof ReadError ? error.orderHold : undefined
+}
+
 function terms(book: OrderBook, order: OrderTerms) {
   const retired = "run" in order && order.run !== book.run
   const sale = order.unit === "shares"

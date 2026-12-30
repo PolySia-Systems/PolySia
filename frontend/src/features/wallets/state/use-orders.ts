@@ -161,6 +161,7 @@ export function useOrders(subject: api.Subject) {
     unknown,
     retired,
     denied: !unknown && refused(commit.error),
+    hold: api.orderHold(review.error),
     book,
     review,
     commit,
