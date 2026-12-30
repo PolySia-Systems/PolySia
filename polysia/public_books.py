@@ -65,14 +65,19 @@ def market_event(market, row):
     return key if valid_event_id(key) else None
 
 
-async def immediate_scope(client, selections):
-    """Bound each wave to two legs. Never leave a sibling reading after a failed sample."""
+async def immediate_scope(client, selections, *, partial=False):
+    """Keep initial qualification strict. A later missing book cannot supply a quote."""
     sources, markets = {}, []
     for offset in range(0, len(selections), 2):
         wave = [asyncio.create_task(immediate_market(client, item.slug, item.outcome, item.asset, sources))
                 for item in selections[offset:offset+2]]
         try:
-            markets.extend(await asyncio.gather(*wave))
+            for result in await asyncio.gather(*wave,return_exceptions=partial):
+                if isinstance(result,(PolymarketError,TimeoutError,ConnectionError,ValueError)):
+                    continue
+                if isinstance(result,BaseException):
+                    raise result
+                markets.append(result)
         finally:
             for task in wave:
                 task.cancel()

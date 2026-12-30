@@ -660,12 +660,24 @@ class SkippedCopy(Strict):
     reason: str
 
 
+class WaitingCopy(Strict):
+    member: Identifier
+    action: str
+    asset: Asset
+    source_ms: int
+    side: Literal["BUY","SELL","TICK"]
+    reason: Literal["wallet","price","settlement","reprice"]
+
+
 class Monitoring(Strict):
     status: Literal["pending","current","interrupted","gap"]
     since_ms: int
     through_ms: int | None
     last_signal_ms: int | None
     attempted_ms: int | None
+    held_members: dict[Identifier,Literal["interrupted","gap"]] = Field(default_factory=dict)
+    missing_assets: list[Asset] = Field(default_factory=list)
+    waiting: list[WaitingCopy] = Field(default_factory=list)
 
 
 class OrderBook(Strict):
@@ -1458,7 +1470,7 @@ def follow(peer, draft, signal):
             require(peer.writer_session()==grant.monitor and draft in grant.strategies and
                     signal.leader==proof["terms"][draft]["address"] and
                     grant.activation_ms<signal.source_ms<=signal.received_ms<grant.expires_ms and
-                    peer.opportunity(subject,draft)==signal, "Unverified observation")
+                    orders.observed_occurrence(peer,subject,draft,signal), "Unverified observation")
             skipped = SkippedCopy(member=draft,action=signal.id,source_ms=signal.source_ms,reason=str(error))
             orders.record(db,subject.wallet,"skip:"+identity,
                 dict(kind="copy_skip",mandate=grant.reference,skip=skipped.model_dump()))

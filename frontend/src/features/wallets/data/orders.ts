@@ -84,6 +84,17 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
     if (scan)
       verify(
         data.automatic &&
+          Object.keys(scan.held_members ?? {}).every((key) =>
+            data.members.some((m) => m.draft === key)
+          ) &&
+          (scan.missing_assets ?? []).every((asset) => data.assets.includes(asset)) &&
+          (scan.waiting ?? []).every(
+            (item) =>
+              data.members.some((m) => m.draft === item.member) &&
+              data.assets.includes(item.asset) &&
+              scan.since_ms < item.source_ms &&
+              item.source_ms < data.expires_ms
+          ) &&
           ["pending", "current", "interrupted", "gap"].includes(scan.status) &&
           scan.since_ms > 0 &&
           scan.since_ms < data.expires_ms &&

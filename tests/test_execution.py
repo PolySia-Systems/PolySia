@@ -353,6 +353,12 @@ class SignedOrder(TestCase):
         sampled = public_sdk.protected_read(public_books.immediate_scope(client,pair))
         self.assertEqual([m["asset"] for m in sampled],["8090","8091"])
         self.assertEqual((client.get_market.await_count,client.get_order_book.await_count),(2,4))
+        for selected in (pair,pair[::-1]):
+            prior = books["8091"].bids
+            books["8091"].bids = []
+            healthy = public_sdk.protected_read(public_books.immediate_scope(client,selected,partial=True))
+            self.assertEqual([m["asset"] for m in healthy],["8090"])
+            books["8091"].bids = prior
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
@@ -470,24 +476,25 @@ class SignedOrder(TestCase):
         grant = SimpleNamespace(activation_ms=START)
         for extra in (0, 1):
             runner = session.Session.__new__(session.Session)
-            runner.continuity, runner.coverage = {}, None
+            runner.coverage = None
+            terms = {ref():{}}
             now = START+5000
             with (patch.object(session, "now", side_effect=lambda: now),
                   patch.object(session, "signals", side_effect=[{}, TimeoutError(), {}]) as feed,
                   patch.object(session.orders, "follow", side_effect=AssertionError("No send"))):
-                runner.scan(grant, {}, [], set(), False)
+                runner.scan(grant, terms, [], set(), False)
                 cutoff = runner.cutoff
                 now += 5000
                 with self.assertRaises(TimeoutError):
-                    runner.scan(grant, {}, [], set(), False)
+                    runner.scan(grant, terms, [], set(), False)
                 self.assertEqual((runner.cutoff, runner.coverage.through_ms), (cutoff, cutoff))
                 now = cutoff+run.pricing.MAX_DELAY_MS+extra
                 if extra:
                     with self.assertRaises(run.Withheld):
-                        runner.scan(grant, {}, [], set(), False)
+                        runner.scan(grant, terms, [], set(), False)
                     self.assertEqual((runner.coverage.status, runner.cutoff, feed.await_count), ("gap", cutoff, 2))
                 else:
-                    self.assertEqual(runner.scan(grant, {}, [], set(), False), {})
+                    self.assertEqual(runner.scan(grant, terms, [], set(), False), {})
                     self.assertEqual((runner.coverage.status, runner.cutoff), ("current", now))
 
     def test_leader_coverage_advances_without_orders_and_fences_a_gap(self):
@@ -497,9 +504,10 @@ class SignedOrder(TestCase):
         grant = SimpleNamespace(activation_ms=START)
         now = START+5_000
         runner = session.Session.__new__(session.Session)
-        runner.continuity,runner.coverage = {},None
+        runner.coverage = None
+        member = ref()
         def scan():
-            return runner.scan(grant,{},[],set(),False)
+            return runner.scan(grant,{member:{}},[],set(),False)
         with patch.object(session,"now",side_effect=lambda:now),patch.object(session,"signals") as signals, \
                 patch.object(session,"connect",side_effect=AssertionError("idle scan must not write")):
             signals.return_value = {}
@@ -516,7 +524,7 @@ class SignedOrder(TestCase):
                 self.assertEqual((runner.coverage.status,runner.coverage.through_ms),("interrupted",START+10_000))
                 now += 5_000
             signals.side_effect = None
-            signals.return_value = {"member":SimpleNamespace(source_ms=START+12_000)}
+            signals.return_value = {member:SimpleNamespace(source_ms=START+12_000)}
             scan()
             self.assertEqual(runner.coverage.last_signal_ms,START+12_000)
             now += run.pricing.MAX_DELAY_MS
@@ -530,9 +538,70 @@ class SignedOrder(TestCase):
                 self.assertEqual(runner.coverage.status,"gap")
             self.assertEqual(signals.await_count,6)
 
+    def test_member_gaps_are_sticky_without_fencing_an_independent_feed(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from polysia import execution_session as session
+        a,b = ref(),ref()
+        grant = SimpleNamespace(activation_ms=START)
+        runner = session.Session.__new__(session.Session)
+        runner.coverage = None
+        seen = []
+        async def sample(grant,terms,lots,prior,floors,*,paused,failed,held):
+            seen.append(set(floors))
+            if a in floors:
+                failed.add(a)
+            return {b:[SimpleNamespace(source_ms=clock-1)]}
+        with patch.object(session,"signals",sample),patch.object(session,"now",side_effect=lambda:clock):
+            for elapsed in (5000,20000,31000,40000):
+                clock = START+elapsed
+                self.assertEqual(list(runner.scan(grant,{a:{},b:{}},{},set(),False)),[b])
+                self.assertEqual(runner.windows[b],clock)
+                self.assertEqual(runner.coverage.held_members,{a:"gap" if elapsed>30000 else "interrupted"})
+            self.assertEqual(seen,[{a,b},{a,b},{b},{b}])
+
+    def test_same_member_protections_and_leader_action_are_priced_once_in_either_order(self):
+        from types import SimpleNamespace as Record
+        from unittest.mock import AsyncMock, patch
+        from polysia import execution_session as session
+        key,leader = ref(),"0x"+"7"*40
+        grant = Record(run=ref(),reference=ref(),actions=["reduce"],monitor=ref(),strategies={key:ref()},
+                       activation_ms=START,assets=["8090","8091","8092"])
+        subject = Record(lifetime=ref(),wallet="0x"+"4"*40)
+        peer = Record(subject=subject,grant=grant,writer_session=lambda:grant.monitor)
+        lots,quotes = {},[]
+        for asset in grant.assets[:2]:
+            lots[ref()] = Record(pending=False,asset=asset,purchased=D(4),remaining=D(3),cost=D(2),
+                last_source=START,approval=dict(mandate=grant.reference,draft=key,venue=dict(signal=dict(leader=leader)),
+                    terms=dict(rules=dict(stop_loss="10",sell_floor="0.40"))))
+            quotes.append(Record(asset=asset,condition="0x"+"2"*64,outcome_index=0,
+                                 book=Record(bid="0.45",source_ms=START+40,received_ms=START+50)))
+        buy = Record(id=ref(),side="BUY",asset="8092",leader=leader,complete=True,source_ms=START+10,
+                     received_ms=START+50)
+        runner = session.Session.__new__(session.Session)
+        runner.owner,runner.coverage = subject,None
+        with (patch.object(run,"usage",return_value=([],{})),patch.object(run,"copy_lots",return_value=lots),
+              patch.object(run,"immediate_terms",return_value=({key:{}},{})),
+              patch.object(session,"now",return_value=START+55),
+              patch.object(session,"signals",return_value={key:[buy]}),
+              patch.object(session.orders,"follow") as follow):
+            for ordered in (quotes,quotes[::-1]):
+                for refused in (False,True):
+                    other = Record(asset="8092",book=Record(bid="0.49"))
+                    runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*ordered,other],signals={}))
+                    follow.reset_mock()
+                    follow.side_effect = [None,"accepted"] if refused else ["accepted"]
+                    runner.observe(peer,False)
+                    self.assertEqual([call.args[2].asset for call in follow.call_args_list],
+                                     ["8090","8091"] if refused else ["8090"])
+                    self.assertEqual({s.asset for s in runner.snapshot.signals[key]},set(grant.assets))
+                    self.assertEqual([h.asset for h in runner.coverage.waiting],
+                                     ["8092"] if refused else ["8091","8092"])
+                    self.assertTrue(all(h.reason=="reprice" for h in runner.coverage.waiting))
+
     def test_batch_selects_authorized_sale_before_a_paused_or_superseded_buy(self):
         from types import SimpleNamespace
-        from polysia.execution_session import next_trade
+        from polysia.execution_session import trades
         from polysia.strategy_policy import EXIT_ON_LATER_SALE
         grant = SimpleNamespace(wallet="0x"+"1"*40,assets=["77"],actions=["increase","reduce"])
         terms = dict(address="0x"+"7"*40,policy=EXIT_ON_LATER_SALE)
@@ -541,7 +610,9 @@ class SignedOrder(TestCase):
         buy = action(START+10,transaction="0x"+"2"*64,leader=terms["address"],outcome_index=0,book=book)
         sale = dict(buy,side="SELL",transaction="0x"+"3"*64,source_ms=START+1010,received_ms=START+1010)
         def choose(rows,paused=False,prior=(),inventory=("77",)):
-            return next_trade(grant,terms,inventory,prior,START,rows,paused)
+            selected = list(trades(grant,terms,inventory,prior,START,rows,paused))
+            self.assertLessEqual(len(selected),1)
+            return selected[0] if selected else None
         self.assertEqual(choose([buy]).side,"BUY")
         self.assertIsNone(choose([buy],paused=True))
         for paused in (False,True):
@@ -572,7 +643,7 @@ class SignedOrder(TestCase):
         lots = {ref():lot}
         self.assertFalse(protections(grant,lots,quote,set()))
         book.bid = "0.45"
-        tick = protections(grant,lots,quote,set())[key]
+        tick, = protections(grant,lots,quote,set())[key]
         self.assertEqual((tick.side,tick.leader,tick.received_ms),("TICK",leader,START+50))
         self.assertFalse(protections(grant,lots,quote,{tick.id}))
         lot.pending = True
@@ -1598,6 +1669,53 @@ class Execution(TestCase):
             runner.stop.set.assert_called_once()
             expire.assert_called_once()
             history.assert_not_called()
+
+    def test_slow_readback_keeps_observing_without_a_second_reader_or_send(self):
+        from contextlib import nullcontext
+        from threading import Event
+        from types import SimpleNamespace as Record
+        from unittest.mock import Mock, patch
+        from polysia import execution_session as session
+        key,writer,mandate = ref(),ref(),ref()
+        grant = Record(reference=mandate,strategies={key:ref()},actions=["increase"],monitor=writer,
+                       activation_ms=START)
+        runner = session.Session.__new__(session.Session)
+        runner.check,runner.owner,runner.subject = Mock(),Record(wallet="0x"+"7"*40),Mock()
+        runner.limit = Record(writer=writer,mandate=mandate)
+        runner.coverage = runner.last_recheck = None
+        runner.last_poll = START
+        runner.stop = Event()
+        release,entered = Event(),Event()
+        def delayed(*_):
+            entered.set()
+            release.wait(5)
+        runner.reconcile = Mock(side_effect=delayed)
+        async def observe(*args,**kwargs):
+            return {key:[Record(id=ref(),asset="8090",side="BUY",source_ms=clock-1)]}
+        with (connect() as db,patch.object(session,"connect",return_value=nullcontext(db)),
+              patch.object(session.host,"Host") as host,patch.object(run,"usage",return_value=([],{})),
+              patch.object(run,"immediate_terms",return_value=({key:{}},{})),
+              patch.object(session,"now",side_effect=lambda:clock),patch.object(session,"signals",observe),
+              patch.object(session,"decide",side_effect=AssertionError("No admission while settling"))):
+            db.execute("CREATE TEMP TABLE execution_accounts(wallet text,paused bool,stopped bool)")
+            db.execute("INSERT INTO execution_accounts VALUES(%s,false,false)", (runner.owner.wallet,))
+            db.execute("CREATE TEMP TABLE execution_intents(id uuid,wallet text,status text,approved jsonb)")
+            db.execute("INSERT INTO execution_intents VALUES(%s,%s,'settling','{}')",(ref(),runner.owner.wallet))
+            host.return_value.receiver.return_value.grant = grant
+            try:
+                for elapsed in (5000,11000,17000,23000,28000,34000,40000):
+                    clock = START+elapsed
+                    self.assertTrue(runner.refresh())
+                    self.assertTrue(entered.wait(1))
+                    self.assertEqual((runner.coverage.status,runner.cutoff),("current",clock))
+                    self.assertEqual([w.reason for w in runner.coverage.waiting],["settlement"])
+                    self.assertIsNone(runner.work)
+                    self.assertIsNone(runner.snapshot)
+                runner.reconcile.assert_called_once()
+            finally:
+                release.set()
+                if runner.readback:
+                    runner.readback.result(timeout=2)
 
     def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
         from contextlib import ExitStack, nullcontext

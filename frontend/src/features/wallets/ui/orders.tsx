@@ -482,13 +482,13 @@ export function Orders({ subject }: { subject: Subject }) {
               {book.monitoring?.status === "gap" ? (
                 <p role="alert">
                   Monitoring gap since{" "}
-                  {time(book.monitoring.through_ms ?? book.monitoring.since_ms)}. No automatic
-                  catch-up. Check open orders, pause entries and review a new permission.
+                  {time(book.monitoring.through_ms ?? book.monitoring.since_ms)}. Affected leaders
+                  require a new review. Check outstanding orders before replacing the permission.
                 </p>
               ) : book.monitoring?.status === "interrupted" ? (
                 <p role="status">
-                  Leader check incomplete. Waiting for all feeds to catch up. Check the worker
-                  before relying on coverage.
+                  Leader check incomplete. Affected leaders are held pending a continuous reading.
+                  Other leaders still share the same wallet limits.
                 </p>
               ) : (
                 !book.monitoring?.through_ms && (
@@ -498,6 +498,30 @@ export function Orders({ subject }: { subject: Subject }) {
                   </p>
                 )
               )}
+              {Object.entries(book.monitoring?.held_members ?? {}).map(([key, status]) => (
+                <p key={key}>
+                  {book.members.find((m) => m.draft === key)?.name} · {status}
+                </p>
+              ))}
+              {book.monitoring?.missing_assets?.map((asset) => (
+                <p key={asset}>Asset {asset} · No current executable quote</p>
+              ))}
+              {book.monitoring?.waiting?.map((item) => (
+                <p key={item.member + item.action} className="wrap-anywhere">
+                  {book.members.find((m) => m.draft === item.member)?.name} ·{" "}
+                  {item.side === "TICK" ? "Protective exit" : item.side} · Asset {item.asset} ·{" "}
+                  {time(item.source_ms)} · Held for{" "}
+                  {
+                    {
+                      wallet: "a verified wallet",
+                      price: "a current quote",
+                      settlement: "settlement",
+                      reprice: "a fresh wallet and quote",
+                    }[item.reason]
+                  }{" "}
+                  · Action {item.action}
+                </p>
+              ))}
             </div>
           )}
           {book.skipped && (

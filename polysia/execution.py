@@ -1215,6 +1215,13 @@ def copy_identity(subject, grant, draft, signal):
     return occurrence_id(subject,grant,draft,signal.leader,signal.id)
 
 
+def observed_occurrence(peer,subject,draft,signal):
+    observed = peer.opportunity(subject,draft)
+    if not isinstance(observed,list):
+        return observed==signal
+    return [s for s in observed if s.id==signal.id]==[signal]
+
+
 def occurrence_id(subject,grant,draft,leader,action):
     digest = instance_stamp(subject.lifetime,"automatic-copy-v1",subject.wallet,
                             [grant.reference,grant.run,draft,leader,action])
@@ -1345,7 +1352,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         key = instruction.draft
         if grant.monitor:
             require((prior or authorization) and identity==copy_identity(subject,grant,key,instruction.signal)
-                    and peer.opportunity(subject,key)==instruction.signal,
+                    and observed_occurrence(peer,subject,key,instruction.signal),
                     "Unverified monitored action")
         require_copy_open(db,subject,grant,key)
         if grant.groups:

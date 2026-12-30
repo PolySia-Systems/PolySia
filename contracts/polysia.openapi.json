@@ -8042,6 +8042,20 @@
             ],
             "title": "Attempted Ms"
           },
+          "held_members": {
+            "additionalProperties": {
+              "enum": [
+                "interrupted",
+                "gap"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Held Members",
+            "type": "object"
+          },
           "last_signal_ms": {
             "anyOf": [
               {
@@ -8052,6 +8066,14 @@
               }
             ],
             "title": "Last Signal Ms"
+          },
+          "missing_assets": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "title": "Missing Assets",
+            "type": "array"
           },
           "since_ms": {
             "title": "Since Ms",
@@ -8077,6 +8099,13 @@
               }
             ],
             "title": "Through Ms"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingCopy"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
@@ -18101,6 +18130,58 @@
           "side"
         ],
         "title": "UnsupportedActivity",
+        "type": "object"
+      },
+      "WaitingCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "wallet",
+              "price",
+              "settlement",
+              "reprice"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "member",
+          "action",
+          "asset",
+          "source_ms",
+          "side",
+          "reason"
+        ],
+        "title": "WaitingCopy",
         "type": "object"
       },
       "WalletInventory": {

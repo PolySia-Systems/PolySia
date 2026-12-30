@@ -131,7 +131,8 @@ class Observation(Strict):
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
     additional: Annotated[list[execution.ImmediateQuote],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
-    signals: dict[Identifier,execution.SourceTrade | execution.SourceClock]
+    signals: dict[Identifier,execution.SourceTrade | execution.SourceClock |
+                  list[execution.SourceTrade | execution.SourceClock]]
 
     def quotes(self):
         return ([self.quote] if self.quote else []) + self.additional
@@ -267,6 +268,10 @@ class Receiver:
                 and grant.activation_ms==proof.since_ms<=start<=now<grant.expires_ms
                 and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
                 and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
+                and set(proof.held_members)<=grant.strategies.keys()
+                and set(proof.missing_assets)<=set(grant.assets)
+                and all(o.member in grant.strategies and o.asset in grant.assets
+                        and proof.since_ms<o.source_ms<=now for o in proof.waiting)
                 and (proof.status!="current" or proof.through_ms is not None),
                 "Leader coverage unavailable")
         if now-start>execution.pricing.MAX_DELAY_MS:
