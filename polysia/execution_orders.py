@@ -286,7 +286,7 @@ def allocation_review(peer, body, venue=None):
                 previous = orders.replaceable_permission(db,peer,body.subject,owner,body.maximum,
                     offer.mandate,offer.run,offer.generation,body.fees,offer.entries,
                     assets=offer.assets(),per_order=offer.per_order,manual=offer.manual,
-                    reductions=bool(body.reductions),strategies=strategies,
+                    automatic=bool(body.automatic),reductions=bool(body.reductions),strategies=strategies,
                     weights={m.draft:m.weight for m in body.members},groups=body.groups)
                 if previous:
                     replaces = Retiring(**previous)
@@ -300,7 +300,7 @@ def allocation_review(peer, body, venue=None):
 
 
 def verified_funds(provider, subject, active, *, reduction=False):
-    funds = provider.read(subject, "funds", active)
+    funds = provider.read(subject, "funds", active, reduction=reduction)
     require(access.collateral_verified(funds,reduction=reduction),
             "Current wallet commitments, collateral approvals and unrestricted access are required")
     return funds

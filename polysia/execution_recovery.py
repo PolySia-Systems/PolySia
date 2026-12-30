@@ -339,6 +339,7 @@ def verify_admissions(events, intents, grant):
 
 def provider_claim(a, intent, key, grant, subject, owner, receipts, control, generation, entry, held):
     """Validate the immutable instruction and its units. Restoration cannot re-arm a receiver."""
+    orders.verify_ownership(a,key,subject,owner,grant)
     draft, order, venue = intent["draft"], a["order"], a["venue"]
     quote = orders.ImmediateQuote.model_validate({k:v for k,v in venue.items() if k != "signal"})
     recorded = Subject.model_validate(a["subject"])
@@ -448,8 +449,9 @@ def verify_provider_limits(events,intents,grant,chain=None):
             require(not any(reserves.values()) and (not reserves and successor.session==grant.session or
                     (len(reserves)<successor.entries<=grant.entries and D(successor.fees)<=D(grant.fees)
                     and D(successor.per_order)<=D(grant.per_order) and set(successor.assets)<=set(grant.assets)
-                    and (successor.manual,successor.actions,successor.strategies,successor.weights,successor.groups)
-                        ==(grant.manual,grant.actions,grant.strategies,grant.weights,grant.groups)
+                    and orders.successor_scope(grant,successor.session,portfolio(),fills,
+                        manual=successor.manual,automatic=bool(successor.monitor),reductions="reduce" in successor.actions,
+                        strategies=successor.strategies,weights=successor.weights,groups=successor.groups)
                     and sum(D(intents[i]["approved"]["max_fee"]) for i in reserves)<=D(successor.fees)
                     and orders.turnover(portfolio(),fills)<D(successor.maximum))),
                     "Unsettled order or wider successor limit")

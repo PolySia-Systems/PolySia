@@ -886,7 +886,7 @@ class Provider:
                      if result["signer_covered"] else None)
         return report,basis
 
-    def read(self, subject, section, active, *, page=None, more=None):
+    def read(self, subject, section, active, *, page=None, more=None, reduction=False):
         def check():
             return self._current(subject,active)
 
@@ -943,7 +943,8 @@ class Provider:
                         public_sdk.protected_read(public_sdk.revalidate(grant,check))
                 batch = None
             else:
-                batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
+                batch = public_sdk.protected_read(verified_statement(
+                    grant, section, row, check, result, previous, reduction=reduction))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -1015,10 +1016,10 @@ class Provider:
         return report
 
 
-async def verified_statement(grant, section, row, check, result, previous):
+async def verified_statement(grant, section, row, check, result, previous, *, reduction=False):
     if grant.owner:
         await public_sdk.revalidate(grant, check, authenticated=True)
-    checkpoint = await statement(grant, section, row, check, result, previous)
+    checkpoint = await statement(grant, section, row, check, result, previous, reduction=reduction)
     # Funds and the initial signer page end with authenticated reads. A page
     # served from a saved statement or a buffered remainder has no such proof.
     await public_sdk.revalidate(grant, check, authenticated=section in ("funds", "history"))
@@ -1337,7 +1338,7 @@ async def current_obligations(grant, service, check, balance, pages, *, row, con
     return True
 
 
-async def statement(grant, section, row, check, result, previous, *, confirmed=None):
+async def statement(grant, section, row, check, result, previous, *, confirmed=None, reduction=False):
     wallet = grant.wallet
     if section == "funds":
         async with public_sdk.account_reader(check, grant) as service:
@@ -1346,7 +1347,7 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             result["allowances"] = reported_allowances(balance)
             pages = await optional_fact(public_sdk.wallet_orders, service, check)
             closed = await optional_fact(public_sdk.closed_only, service, check)
-            observe = confirmed is not None or not balance.balance or result["allowances"].covers
+            observe = reduction or confirmed is not None or not balance.balance or result["allowances"].covers
             if not grant.owner and closed is False and pages and observe and fresh(result["observed"]):
                 try:
                     covered = await optional_fact(

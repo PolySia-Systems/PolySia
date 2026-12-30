@@ -124,7 +124,7 @@ def protections(grant,lots,quote,prior):
     observations = {}
     for opening,lot in lots.items():
         approval = lot.approval
-        if (lot.pending or not lot.remaining or lot.asset!=quote.asset or approval["mandate"]!=grant.reference
+        if (lot.pending or not lot.remaining or lot.asset!=quote.asset or not execution.eligible_lot(grant,opening,lot)
                 or quote.book.source_ms<=lot.last_source or not strategy_policy.trigger(
                     approval["terms"].get("rules",{}),lot.cost,lot.purchased,D(quote.book.bid))):
             continue
@@ -176,8 +176,8 @@ async def signals(grant,terms,lots,prior,floors,*,paused,failed,held):
         async def read_member(key,draft):
             inventory = {lot.asset:dict(condition=lot.approval["condition"],
                 outcome_index=lot.approval["venue"]["outcome_index"],size=stamp(lot.remaining),resolved=False)
-                for lot in lots.values() if lot.remaining and lot.approval["draft"]==key
-                and lot.approval["mandate"]==grant.reference}
+                for opening,lot in lots.items() if lot.remaining and lot.approval["draft"]==key
+                and execution.eligible_lot(grant,opening,lot)}
             config = dict(leader=draft["address"],policy=draft["policy"])
             def needs_book(event):
                 return (event["asset"] in grant.assets and (not paused or event["side"]!="BUY")
@@ -466,9 +466,9 @@ class Session:
             self.coverage.waiting = hold("settlement")
             return
         self.coverage.waiting = hold("wallet")
-        protected = any(lot.remaining and lot.approval["mandate"]==grant.reference and
+        protected = any(lot.remaining and execution.eligible_lot(grant,opening,lot) and
                         {"stop_loss","take_profit"}.intersection(lot.approval["terms"].get("rules",{}))
-                        for lot in lots.values())
+                        for opening,lot in lots.items())
         if (batch or protected or not self.snapshot or not access.fresh(self.snapshot.observed)
                 or not self.snapshot.quote or any(now()+5000>=q.expires_ms for q in self.snapshot.quotes())):
             # The book must be observed after the leader action. Carrying a previous
