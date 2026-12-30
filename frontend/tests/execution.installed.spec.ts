@@ -424,15 +424,15 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       name,
       mode
     )
-  function read(name: string) {
+  function read(name: string, suffix = ".json") {
     const raw = docker(
       "exec",
       fixture,
       "python",
       "-c",
-      "import sys; from pathlib import Path; r=Path(sys.argv[1]); p=r/(sys.argv[2]+'.json'); assert not (r/'failure.json').exists(); print(p.read_text() if p.exists() else 'null')",
+      "import sys; from pathlib import Path; r=Path(sys.argv[1]); p=r/sys.argv[2]; assert not (r/'failure.json').exists(); print(p.read_text() if p.exists() else 'null')",
       root,
-      name
+      name + suffix
     )
     return JSON.parse(raw)
   }
@@ -440,6 +440,11 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
   await initial.close()
   control("reopen", "lifecycle")
   docker("restart", fixture)
+  await expect
+    .poll(async () => (await context.request.get("/health").catch(() => undefined))?.ok(), {
+      timeout: 25000,
+    })
+    .toBe(true)
   const worker = docker(
     "run",
     "--rm",
@@ -582,7 +587,8 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       if (amount === null) {
         await expect(balance).toHaveCount(0)
         await expect(button("Check funds")).toHaveAccessibleDescription(/Available cash unknown/)
-      } else await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.25 pUSD$/)
+      } else
+        await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.250000 pUSD$/)
     }
     expect(read("custody").cash).toBe("26.25")
     await review(1)
@@ -616,13 +622,47 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       await expect(desk()).toContainText("Account increases paused")
       await review(version)
       await page.close()
+      expect(context.pages()).toHaveLength(0)
       const total = version === 2 ? 4 : 8
       await settled(version, total)
       await open()
+      await page
+        .getByRole("button", { name: new RegExp("Deposit Wallet.*" + account.slice(-6)) })
+        .click()
+      await expect(desk()).toContainText(account)
       await expect(desk().getByRole("article")).toHaveCount(total)
       await expect(desk()).toContainText("stop loss")
       await expect(desk()).not.toContainText("Order status unknown")
       expect(read("custody").holdings).toEqual([])
+    }
+    await button("Activity").click()
+    await page.getByRole("combobox", { name: "Statement section" }).click()
+    await page.getByRole("option", { name: "Signer trades" }).click()
+    const statement = page.getByRole("region", { name: "Account statement" })
+    await expect(statement.getByText(/Copy · See receipt/)).toHaveCount(6, { timeout: 15000 })
+    await expect(statement.getByText(/Manual · See receipt/)).toHaveCount(2)
+    const download = page.waitForEvent("download", { timeout: 15000 })
+    await button("Download statement page").click()
+    const file = Buffer.concat(
+      await (await (await download).createReadStream()).toArray()
+    ).toString()
+    const report = JSON.parse(file)
+    expect(report).toMatchObject({ wallet: account, view: "trades", reachedEnd: true })
+    expect(report.funds.balance).toBe("21.872960")
+    expect(report.rows).toHaveLength(8)
+    for (const key of read("attempts")) {
+      const receipt = read(key, ".receipt")
+      const row = report.rows.find(
+        (entry: { receipt?: { intent: string } }) => entry.receipt?.intent === key
+      )
+      expect(row).toMatchObject({
+        trade: receipt.trade,
+        order: receipt.venue,
+        side: receipt.attempt.side,
+        state: "CONFIRMED",
+      })
+      expect(Number(row.shares)).toBe(10)
+      expect(Number(row.receipt.fee)).toBe(row.side === "BUY" ? 0.025 : 0.16926)
     }
     await button("Stop account").click()
     await expect(desk()).toContainText("Account stopped")
@@ -632,6 +672,11 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       docker("exec", fixture, "python", "-c", "from tests.owner_lifecycle import verify; verify()")
     ).toContain(
       "Eight unique native orders, four closed lots, 0.777040 fees, 21.872960 pUSD, zero reserve"
+    )
+    await link("Operations")
+    await button("Halt Live").click()
+    await expect(page.getByRole("region", { name: "Installation controls" })).toContainText(
+      "Live halted"
     )
   } finally {
     docker("stop", worker)

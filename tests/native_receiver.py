@@ -216,6 +216,13 @@ class Venue(BaseHTTPRequestHandler):
             else:
                 making, taking = ("1", "2") if server.partial else ("5", "10")
                 server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,taking+".00","0.50")
+            if server.lifecycle:
+                # The account SDK later sees the same confirmed taker leg as the native stream.
+                server.fill["transaction_hash"] = "0x"+hashlib.sha256(server.trade.encode()).hexdigest()
+                if not server.sale:
+                    server.fill["maker_orders"] = [dict(order_id="0x"+"9"*64,maker_address="0x"+"9"*40,
+                        owner=str(uuid4()),asset_id="8090",outcome="Yes",side="SELL",price="0.50",
+                        matched_amount="10",fee_rate_bps="0")]
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
                 makingAmount=making,takingAmount=taking,transactionsHashes=[],tradeIDs=[server.trade])).encode()
             self.send_response(200)
@@ -246,6 +253,7 @@ def run(identity, response, path, barrier=None):
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.sale = response.split("-")[0] if response.startswith("S") else None
+        peer.lifecycle = lifecycle
         peer.partial = response == "partial-lost"
         interrupted = response == "interrupted" or response.endswith("-lost")
         peer.requests = []
@@ -289,7 +297,7 @@ def run(identity, response, path, barrier=None):
         from polysia.errors import MatchConflict
         peer.additional = [SimpleNamespace(asset=a, condition=f"0x{i:064x}", protocol="v2")
                            for i, a in enumerate(account.grant.assets[1:], 2)]
-        node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional)
+        node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional,lifecycle=lifecycle)
         peer.refusal = None
         class OneInstruction(ImmediateOrders):
             def handoff(self,order):
@@ -376,7 +384,8 @@ def run(identity, response, path, barrier=None):
                                           unresolved=unresolved, refusal=peer.refusal,
                                           intent=peer.identity, order_responses=peer.order_responses,
                                           loaded=peer.loaded, lookups=peer.lookups, outside_reads=peer.outside_reads,
-                                          fee_rates=sorted(peer.fee_rates))))
+                                          fee_rates=sorted(peer.fee_rates),
+                                          **({"fill":peer.fill} if lifecycle else {}))))
         pending.replace(completed)
 
 
