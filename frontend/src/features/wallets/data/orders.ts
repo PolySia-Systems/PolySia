@@ -249,10 +249,20 @@ export async function prepare(book: OrderBook, body: OrderRequest) {
   return { body, result }
 }
 
-export function postingsChanged(before: OrderBook | undefined, after: OrderBook, intent: string) {
-  const prior = before?.records.find((r) => r.intent === intent)
-  const current = after.records.find((r) => r.intent === intent)
-  return !!current && !identical(prior?.fills ?? [], current.fills)
+function settledOrders(book: OrderBook) {
+  return Object.fromEntries(
+    book.records
+      .filter((r) => r.status === "closed" && r.fills.some((f) => f.kind === "settled"))
+      .map((r) => [r.intent, r.fills])
+  )
+}
+
+export function postingsChanged(before: OrderBook, after: OrderBook) {
+  return (
+    before.records !== after.records &&
+    identical(before.subject, after.subject) &&
+    !identical(settledOrders(before), settledOrders(after))
+  )
 }
 
 export async function commit(input: Awaited<ReturnType<typeof prepare>> | Control) {

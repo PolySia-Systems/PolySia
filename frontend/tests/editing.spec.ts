@@ -895,7 +895,8 @@ test("a verified changed preview preserves typed inputs and requires review agai
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
   await test.step("Reject contradictory comparison pairs", () => contradictoryPairs(page))
-  await test.step("Compare examples for the selected wallet", () => compareExamples(page, saved.address))
+  await test.step("Compare examples for the selected wallet", () =>
+    compareExamples(page, saved.address))
   await button(page, "Reopen").click()
   const entry = page.getByLabel("Per entry · USD", { exact: true })
   await entry.fill("7.5")
@@ -1788,10 +1789,14 @@ test("statement continues position and signer pages independently", async ({ pag
         await expect(statement).toContainText(
           "Manual 2.00 shares · Copy 3.00 shares · Outside this writer 0.00 shares · Settled PolySia fees 0.03 pUSD · Verified sales 1.00 shares"
         )
-        await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
+        await expect(statement).toContainText(
+          "Partial signer history. Remaining shares unresolved."
+        )
         const file = page.waitForEvent("download")
         await button(page, "Download statement page").click()
-        const raw = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+        const raw = Buffer.concat(
+          await (await (await file).createReadStream()).toArray()
+        ).toString()
         const report = JSON.parse(raw)
         expect(report).toMatchObject({
           wallet: account.wallet,
@@ -1909,9 +1914,7 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(files).toBe(count)
 })
 
-test("manual order review is invalid after edits on either side of the response", async ({
-  page,
-}) => {
+async function manualOrders(page: Page) {
   await setup(page)
   const { scope, account, state } = await accountFixture(page)
   state.restored = true
@@ -1964,6 +1967,162 @@ test("manual order review is invalid after edits on either side of the response"
     quote_ms: 1797206500000,
     expires_ms: 1797206505000,
   })
+  const closed = (intent: string, action: string) => ({
+    ...quote(intent, action),
+    run: book.run,
+    mandate: book.mandate,
+    per_order: book.per_order,
+    status: "closed",
+    reserve: "0",
+    fills: [
+      {
+        trade: "improved",
+        venue_order: "0x" + "a".repeat(64),
+        side: "BUY",
+        kind: "settled",
+        price: "0.40",
+        quantity: "12.50",
+        fee: "0.05",
+        cost: "5.05",
+      },
+    ],
+  })
+  return { scope, account, subject, book, quote, closed }
+}
+
+test("unchanged fills lose and regain statement attribution on dispute and recheck", async ({
+  page,
+}) => {
+  await page.clock.install()
+  const { scope, subject, book, closed } = await manualOrders(page)
+  scope.mode = "provider"
+  const record = closed(crypto.randomUUID(), crypto.randomUUID())
+  const fill = record.fills[0]
+  book.committed = fill.cost
+  const dispute = {
+    reference: crypto.randomUUID(),
+    venue_order: fill.venue_order,
+    terminal: true,
+    authoritative: true,
+    complete: true,
+    fills: [],
+  }
+  let disputed = false
+  const orders = () => ({
+    ...book,
+    records: [disputed ? { ...record, status: "disputed", disputed_report: dispute } : record],
+  })
+  await page.route("**/api/orders", (r) => r.fulfill({ json: orders() }))
+  await page.route("**/api/order-control", (r) => {
+    const body = r.request().postDataJSON()
+    expect(body).toMatchObject({ action: "reconcile", subject, intent: record.intent })
+    expect(body.resolves).toBe(disputed ? dispute.reference : undefined)
+    disputed = !disputed
+    return r.fulfill({ json: orders() })
+  })
+  const link = { token: crypto.randomUUID(), feed: "trades", index: 1 }
+  const history: number[] = []
+  await page.route("**/api/account-section", (r) => {
+    const { more, ...query } = r.request().postDataJSON()
+    if (query.section !== "history") return r.fallback()
+    expect(query).toEqual({ ...subject, section: "history" })
+    if (more) expect(more).toEqual(link)
+    history.push(more ? 2 : 1)
+    const observed = scope.verified_at
+    return r.fulfill({
+      json: {
+        ...query,
+        observed,
+        verified_at: observed,
+        coverage: "partial",
+        source: null,
+        balance: null,
+        available: null,
+        orders: null,
+        sell_commitments: null,
+        holdings: [],
+        history_count: null,
+        movements: [],
+        signer_covered: false,
+        ...(more ? { resumed: more, reached_end: true } : { next_pages: [link] }),
+        trades: [
+          {
+            trade: more ? fill.trade : "recent",
+            order: more ? fill.venue_order : "other",
+            transaction: more ? "settlement" : "another",
+            role: "TAKER",
+            state: "CONFIRMED",
+            asset: record.asset,
+            side: fill.side,
+            price: fill.price,
+            shares: fill.quantity,
+            matched: observed,
+            updated: observed,
+            fee_rate_bps: null,
+            receipt:
+              more && !disputed
+                ? {
+                    origin: "manual",
+                    execution: "isolated",
+                    intent: record.intent,
+                    instruction: record.action,
+                    fee: fill.fee,
+                  }
+                : null,
+          },
+        ],
+      },
+    })
+  })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  await button(page, "Harbor").click()
+  const statement = page.getByRole("region", { name: "Account statement" })
+  const desk = page.getByRole("region", { name: "Account orders" })
+  await expect(desk).toContainText("settled · 12.50 shares")
+  await button(page, "Activity").click()
+  await statement.getByRole("combobox", { name: "Statement section" }).click()
+  await page.getByRole("option", { name: "Signer trades" }).click()
+  await expect(statement).toContainText("recent")
+  await statement.getByRole("button", { name: "Next page" }).click()
+  async function checkOrigin() {
+    await expect(statement).toContainText(fill.trade)
+    await expect(statement).toContainText(disputed ? "Origin unknown" : "Manual · See receipt")
+    await expect(statement).not.toContainText(disputed ? "Manual · See receipt" : "Origin unknown")
+  }
+  await checkOrigin()
+  async function poll() {
+    const read = page.waitForResponse("**/api/orders")
+    await page.clock.fastForward(3100)
+    await (await read).finished()
+  }
+  for (const manual of [false, true]) {
+    for (const next of [true, false]) {
+      history.length = 0
+      if (manual) {
+        await button(
+          page,
+          next ? "Check order status" : "Recheck dispute and apply verified correction"
+        ).click()
+      } else {
+        disputed = next
+        await poll()
+      }
+      await expect(desk).toContainText(next ? "Unresolved report" : "closed · Reserved 0")
+      await checkOrigin()
+      expect(history.toSorted()).toEqual([1, 2])
+      history.length = 0
+      await poll()
+      await checkOrigin()
+      expect(history).toEqual([])
+    }
+  }
+})
+
+test("manual order review is invalid after edits on either side of the response", async ({
+  page,
+}) => {
+  const { scope, account, subject, book, quote, closed } = await manualOrders(page)
   const entered = Promise.withResolvers<void>(),
     finish = Promise.withResolvers<void>()
   const approvals: string[] = []
@@ -2015,28 +2174,7 @@ test("manual order review is invalid after edits on either side of the response"
     }
     approvals.push(instruction.maximum)
     book.committed = "5.05"
-    book.records = [
-      {
-        ...quote(intent, instruction.id),
-        run: book.run,
-        mandate: book.mandate,
-        per_order: book.per_order,
-        status: "closed",
-        reserve: "0",
-        fills: [
-          {
-            trade: "improved",
-            venue_order: "0x" + "a".repeat(64),
-            side: "BUY",
-            kind: "settled",
-            price: "0.40",
-            quantity: "12.50",
-            fee: "0.05",
-            cost: "5.05",
-          },
-        ],
-      },
-    ]
+    book.records = [closed(intent, instruction.id)]
     await r.fulfill({ json: book })
   })
   await page.goto("/?tool=wallets")
@@ -2485,7 +2623,9 @@ test("local removal preserves the original unresolved order while a second walle
   await page.getByText("Bay", { exact: true }).click()
   await expect(page.getByRole("heading", { name: "Bay", exact: true })).toBeVisible()
   // Finish the second wallet's independent reads before removing its grant.
-  await expect(page.getByRole("group", { name: "Available cash in pUSD" })).toHaveText("150.00 pUSD")
+  await expect(page.getByRole("group", { name: "Available cash in pUSD" })).toHaveText(
+    "150.00 pUSD"
+  )
   await expect(page.getByText("12 history records")).toBeVisible()
   await expect(warning).toBeVisible()
   const risk = page.getByRole("listitem").filter({ hasText: intent })

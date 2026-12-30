@@ -1,4 +1,12 @@
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { refused, useAction } from "@/platform/workspace/action"
 import { ApprovalReference } from "@/platform/workspace/use-directory"
@@ -32,6 +40,22 @@ export function useOrders(subject: api.Subject) {
     show(undefined)
   }
   const book = read.data?.book
+  const previous = useRef<api.OrderBook | undefined>(undefined)
+  // Both control responses and worker updates can change which receipts verify origin.
+  const observe = useCallback(
+    (current: api.OrderBook) => {
+      const prior = previous.current
+      previous.current = current
+      if (prior && api.postingsChanged(prior, current))
+        return client.resetQueries({
+          queryKey: ["account-section", { ...current.subject, section: "history" }],
+        })
+    },
+    [client]
+  )
+  useEffect(() => {
+    if (book) void observe(book)
+  }, [book, observe])
   const key = read.data?.key
   const unknown = useSyncExternalStore(reference.subscribe, () =>
     key ? reference.current(key) : null
@@ -99,15 +123,7 @@ export function useOrders(subject: api.Subject) {
       throw new Error("Cannot preserve approval reference. Nothing sent.")
     try {
       const result = await api.commit(command)
-      // New or corrected postings can change attribution for an already visible trade.
-      if (
-        "action" in command &&
-        command.action === "reconcile" &&
-        api.postingsChanged(book, result, command.intent)
-      )
-        await client.resetQueries({
-          queryKey: ["account-section", { ...subject, section: "history" }],
-        })
+      if ("action" in command && command.action === "reconcile") await observe(result)
       if (
         key &&
         "action" in command &&
