@@ -469,13 +469,13 @@ class OperatorOwnership(unittest.TestCase):
         with patch.object(ops, "ROOT", release), patch.object(os, "geteuid", create=True, return_value=0), \
                 patch.object(Path, "resolve", return_value=release), patch.object(Path, "is_dir", return_value=True), \
                 patch("ops.shutil.which", return_value="/usr/bin/gh"), patch("ops.install_entry") as install, \
-                patch("ops.connection_command", return_value="verified command") as handoff, redirect_stdout(StringIO()):
+                patch("ops.launcher_details", return_value="verified launcher") as handoff, redirect_stdout(StringIO()):
             install.return_value = 1
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 1)
             self.launch.assert_not_called()
             install.return_value = 0
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
-            handoff.assert_called_once_with(PROJECT, "18765", release, stable=True)
+            handoff.assert_called_once_with(PROJECT, "18765", release)
             parser = argparse.ArgumentParser(allow_abbrev=False)
             parser.add_argument("script", type=Path)
             parser.add_argument("--project", required=True)
@@ -1437,6 +1437,14 @@ class UpdaterOwnership(unittest.TestCase):
         with patch.object(Path, "symlink_to"), patch.object(os, "replace"):
             self.install.replace_services(job)
             self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
+            owner = dict(revision=REVISION,image=IMAGE)
+            self.selected = self.new
+            verified = self.publish.call_args.args[0]
+            self.install.check_owner_return(verified,owner,self.target,self.candidate)
+            for change in (dict(phase="failed"),dict(storage="wrong"),dict(before=self.candidate)):
+                with self.assertRaises(self.agent.UpdateError):
+                    self.install.check_owner_return(dict(verified,**change),owner,self.target,self.candidate)
+            self.selected = self.old
             del self.services["app"]
             self.install.replace_services(dict(job, phase="failed"), rollback=True)
             self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")

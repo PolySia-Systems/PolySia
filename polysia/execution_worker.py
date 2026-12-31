@@ -15,7 +15,7 @@ from polysia.foundation import connect, installed_release, live_profile, order_c
 def require_transport():
     if live_profile():
         with connect() as db:
-            execution.require(order_capability(db),"Live binding changed. Return to Shadow.")
+            execution.require(order_capability(db),"Live binding changed. Verify the installation and current release.")
     else:
         execution.require({name for _,name in socket.if_nameindex()}=={"lo"},
                           "Only an isolated rehearsal can run in Shadow")
@@ -70,7 +70,7 @@ def supervise(root, stopping):
 
 
 def sessions(clock, writer, revision, stopping):
-    """Only a host operator inside the worker can initiate an ephemeral signing scope."""
+    """Accept only the local protected operation from the verified launcher channel."""
     children = set()
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(host.control_address(writer))

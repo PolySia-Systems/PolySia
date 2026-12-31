@@ -99,7 +99,7 @@ class OperatorContract(unittest.TestCase):
             docker.assert_called_with(["docker", "rm", "--volumes", "probe"], text=True,
                                       timeout=15, stderr=subprocess.DEVNULL)
 
-    def test_ready_command_uses_the_workspace_port_independently_of_monitoring(self):
+    def test_ready_details_use_the_workspace_port_independently_of_monitoring(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         (root/"tools").mkdir()
         (root/"tools/connect.ps1").write_bytes(b"fixture launcher")
@@ -121,9 +121,8 @@ class OperatorContract(unittest.TestCase):
                 self.assertEqual(up.call_args.kwargs["env"]["POLYSIA_MONITOR_PORT"], str(expected))
                 http.assert_called_once_with("127.0.0.1", expected, timeout=6)
                 self.assertIn("Ready", out.getvalue())
-                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
-                self.assertIn(f'${{s}}:{root}/tools/connect.ps1', command)
-                self.assertIn(f" -Port {port} -Installation {'9'*32} -ReleaseDirectory {root} -CreateShortcut }} finally", command)
+                self.assertIn(f"Workspace 99999999 / port {port}", out.getvalue())
+                self.assertIn("tools/connect.ps1 SHA-256", out.getvalue())
 
     def test_laptop_handoff_requires_exact_running_release_and_full_identity(self):
         directory = Path(self.enterContext(TemporaryDirectory()))
@@ -140,7 +139,8 @@ class OperatorContract(unittest.TestCase):
             response.getheader.return_value = "9"*32
             with redirect_stdout(StringIO()) as out:
                 self.assertEqual(ops.install_ready("example", "18765", directory=directory), 0)
-            self.assertIn("-Installation " + "9"*32, out.getvalue())
+            self.assertIn("Workspace 99999999", out.getvalue())
+            self.assertNotIn("9"*32, out.getvalue())
             response.getheader.assert_called_with("X-PolySia-Installation")
             for changes, header in (({}, None), ({}, "9"*64), ({"release": {"source_revision": "b"*40}}, "9"*32),
                                     ({"core_ready": False}, "9"*32), ({"environment": "other"}, "9"*32)):
@@ -152,20 +152,14 @@ class OperatorContract(unittest.TestCase):
                 self.assertIn("Partial", err.getvalue())
                 self.assertNotIn("scp.exe", err.getvalue())
 
-    def test_regenerate_laptop_command_without_issuing_code_or_starting_services(self):
-        for verify in (False, True):
-            with (self.subTest(verify=verify),
-                  patch.object(sys, "argv", ["ops", "connect"] + (["--verify-only"] if verify else [])),
-                  patch.dict(os.environ, {"POLYSIA_PROJECT": "example", "POLYSIA_PORT": "19000"}, clear=True),
-                  patch("workspace.claim"), patch("workspace.preflight") as preflight,
-                  patch("ops.launcher_identity", return_value="9"*32), patch("ops.compose") as compose,
-                  patch("ops.start") as start, redirect_stdout(StringIO()) as out):
-                self.assertEqual(ops.main(), 0)
-                preflight.assert_called_once_with("example", "owner", "19000")
-                compose.assert_not_called()
-                start.assert_not_called()
-                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
-                self.assertIn(" -VerifyOnly } finally" if verify else " -CreateShortcut } finally", command)
+    def test_ready_details_do_not_issue_a_code_or_start_services(self):
+        with (patch("ops.launcher_identity", return_value="9"*32), patch("ops.compose") as compose,
+              patch("ops.start") as start, redirect_stdout(StringIO()) as out):
+            self.assertEqual(ops.install_ready("example", "19000", directory=ops.ROOT), 0)
+            compose.assert_not_called()
+            start.assert_not_called()
+            self.assertIn("Choose Open", out.getvalue())
+            self.assertNotIn("scp.exe", out.getvalue())
 
     def test_missing_or_invalid_monitor_port_blocks_install_only_before_any_selection(self):
         with (patch.dict(os.environ, {"POLYSIA_PORT": "65535"}, clear=True), patch("workspace.claim") as claim,

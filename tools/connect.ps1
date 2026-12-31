@@ -25,6 +25,7 @@ $common = @('-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchM
     '-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3')
 $firstOpen = !$Server
 if ($firstOpen) {
+    # Explorer starts the verified file directly. All subsequent input is graphical.
     Add-Type -AssemblyName Microsoft.VisualBasic
     $Server = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the verified SSH host or alias.', 'PolySia private connection').Trim()
     if (!$Server) { return }
@@ -131,7 +132,7 @@ function Save-WorkspaceShortcut {
     $fileName = [IO.Path]::GetFileName($PSCommandPath)
     $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     if ($fileName -match '\Aconnect-([a-f0-9]{64})\.ps1\z' -and $digest -ine $Matches[1]) {
-        $script:Remedy = "The saved launcher changed. Move $PSCommandPath aside and rerun the verified connection command."
+        $script:Remedy = "The saved launcher changed. Check the original trusted package and open its verified launcher."
         throw $script:Remedy
     }
     # Keep the directory out of the command line; Windows stores it separately.
@@ -156,7 +157,7 @@ function Save-WorkspaceShortcut {
             [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)
     }
     $remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
-        'that name off the desktop, then rerun the verified connection command from the server.'
+        'that name off the desktop, then open the original verified launcher.'
     try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         $path = Join-Path $desktop $name
@@ -174,7 +175,7 @@ function Save-WorkspaceShortcut {
             $link.Arguments = $arguments
             $link.Save()
             if (!(Test-Shortcut ($shell.CreateShortcut($temporary)))) {
-                $remedy = 'Windows did not preserve the shortcut. Use a shorter workspace path and retry the verified connection command.'
+                $remedy = 'Windows did not preserve the shortcut. Use a shorter workspace path and open the verified launcher again.'
                 throw 'Saved shortcut differs.'
             }
             [IO.File]::Move($temporary, $path)
@@ -248,7 +249,9 @@ function Start-PrivateTunnel($Options) {
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     if ($start.PSObject.Properties['StandardInputEncoding']) { $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
-    return [Diagnostics.Process]::Start($start)
+    $process = [Diagnostics.Process]::Start($start)
+    $process.StandardInput.AutoFlush = $true
+    return $process
 }
 
 function Read-ConnectionReply {
@@ -330,9 +333,10 @@ try {
     }
     if ($firstOpen) {
         $choice = Show-ConnectionDialog "Private workspace on $Server" ([ordered]@{
-            OK = '&Open'; Yes = '&Install and open'; Cancel = '&Cancel'
+            OK = '&Open'; Yes = '&Install and open'; No = '&Verify private return'; Cancel = '&Cancel'
         })
         if ($choice -eq 'Cancel') { return }
+        if ($choice -eq 'No') { $VerifyOnly = $true }
         if ($choice -eq 'Yes') { Install-VerifiedWorkspace }
     }
     $forward = "127.0.0.1:" + $Port + ":127.0.0.1:" + $Port
@@ -378,7 +382,9 @@ try {
             & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 -B $operator observe $target *> $null
             if ($LASTEXITCODE -ne 0) { throw 'Private host observation failed.' }
         }
-        Write-Output "Verified private workspace $($target.Substring(24)). No owner code issued."
+        $confirmation = "Verified private workspace $($target.Substring(24)). No owner code issued."
+        if ($firstOpen) { [void][Windows.Forms.MessageBox]::Show($confirmation, 'PolySia connection verified') }
+        else { Write-Output $confirmation }
         return
     }
     if ($CreateShortcut) { Save-WorkspaceShortcut }
@@ -416,7 +422,7 @@ try {
         } while ($answer -eq 'Yes')
     } while ($answer -eq 'Retry')
 } catch {
-    if ($VerifyOnly) { throw $script:Remedy }
+    if ($VerifyOnly -and !$firstOpen) { throw $script:Remedy }
     [void][Windows.Forms.MessageBox]::Show($script:Remedy, 'PolySia connection unavailable')
     exit 1
 } finally {

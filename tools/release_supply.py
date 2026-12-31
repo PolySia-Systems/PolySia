@@ -296,6 +296,20 @@ def existing_owner(project, port, destination, volumes, candidate):
     if not os.path.lexists(state / contract.OWNER_FILE):
         raise workspace.InstallError("Unknown installation. Check the original owner setup before continuing.")
     record = contract.installation_record(state)
+    if record.get("role")=="owner" and record.get("revision")!=candidate["revision"]:
+        from release_update import Installation, UpdateError
+        contract.owner_binding(record,record["revision"],os.environ)
+        try:
+            site = Installation(project,int(port))
+            workspace.require(site.prepare("process") and site.state==state
+                              and site.release(candidate["revision"])==destination,
+                              "Verify the selected installation before returning.")
+            job = json.loads(site.manifest.read_bytes(),object_pairs_hook=fields)
+            site.check_owner_return(job,record,candidate["revision"],candidate["image"])
+        except (UpdateError,KeyError,TypeError,ValueError) as error:
+            raise workspace.InstallError("Check the original owner installation and completed update.") from error
+        candidate["previous"] = record
+        return False
     workspace.require(record.get("role") in ("preparing","owner")
                       and all(record.get(key) == candidate[key] for key in ("image","receipt","revision")),
                       "Reopen the original verified candidate.")
@@ -350,7 +364,23 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
             try:
                 with phase(view, "Verify and select candidate", quiet=True):
                     assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
-                    select_source(source, destination, operator=True)
+                    if destination == workspace.INSTALLATIONS/project/"current":
+                        # Use the existing selected-release layout and keep the shortcut stable.
+                        location = destination.parent/"releases"
+                        selected = location/receipt["revision"]
+                        if destination.is_symlink():
+                            require(destination.lstat().st_uid==0 and destination.resolve(strict=True)==selected)
+                            operator_parent(location)
+                            destination = selected
+                        elif not destination.exists():
+                            location.mkdir(mode=0o755,exist_ok=True)
+                            operator_parent(location)
+                            select_source(source, selected, operator=True)
+                            destination.symlink_to(selected,target_is_directory=True)
+                            destination = selected
+                            source = None
+                    if source is not None:
+                        select_source(source, destination, operator=True)
             except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
                 raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
             image, revision = receipt["image"], receipt["revision"]

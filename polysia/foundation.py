@@ -34,7 +34,7 @@ def live_profile():
     if ((mode,enabled)==("live","true") and binding
             and binding == installation_binding(WORKSPACE_STATE, installed_release()["source_revision"], os.environ)):
         return True
-    raise ValueError("Unverified execution settings. Return to Shadow and inspect the installation.")
+    raise ValueError("Unverified execution settings. Check the original installation and worker.")
 
 
 def writer_session(root):

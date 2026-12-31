@@ -379,6 +379,17 @@ WantedBy=multi-user.target
             check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
             self.offer(previous, revision, before, image, storage, stable=stable)
 
+    def check_owner_return(self, job, record, revision, image):
+        """Recheck a finished switch under the installer claim. Never enable orders here."""
+        old, selected = self.release(record["revision"]), self.release(revision)
+        check(job["phase"] == "verified" and (job["base"],job["before"]) == (old.name,record["image"])
+              and (job["target"],job["image"]) == (revision,image)
+              and (self.root/"current").resolve() == selected and workspace.same_storage(old,selected)
+              and not (self.state/"workspace-hold.json").exists(),
+              "Verify the completed installation switch and previous owner record.")
+        check(self.snapshot({selected:image}) == (image,job["storage"]),
+              "Verify the selected application image and original storage.")
+
     def offer(self, previous, revision, before, image, storage, *, stable=None):
         # Keep both exact images reachable during a partially completed rollout.
         command("docker","image","tag",before,self.project+"-qualified:"+previous)

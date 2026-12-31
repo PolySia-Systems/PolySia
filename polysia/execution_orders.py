@@ -364,7 +364,8 @@ def with_order_limits(provider, venue, subject, funds, active):
                 restriction=restriction,
                 execution="live" if grant.live else "isolated",
                 available=stamp(room.available), unposted=stamp(room.unposted),
-                debit_limit=stamp(room.debit if restriction=="open" and not (coverage and coverage.holds) else D(0)),
+                debit_limit=stamp(room.debit if "increase" in grant.actions and not paused and restriction=="open"
+                                  and not (coverage and coverage.holds) else D(0)),
                 fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
     except (ValueError,TimeoutError,ConnectionError):
