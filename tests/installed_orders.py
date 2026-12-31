@@ -326,7 +326,10 @@ def present_receipts(app,offer):
         app.state.account_peer = reader
         if isinstance(previous, access.Provider):
             previous.close()
-        marker.with_suffix(".ready").touch()
+        # A browser returning from Builder must not race the previous reader.
+        completed = marker.with_suffix(".publishing")
+        completed.write_text(receipt["intent"])
+        completed.rename(marker.with_suffix(".ready"))
 
 
 def restored_order(peer, subject, key):

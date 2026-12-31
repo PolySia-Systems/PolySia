@@ -92,10 +92,24 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         fixture,
         "python",
         "-c",
-        'import sys; from pathlib import Path; p=Path("/tmp/"+sys.argv[1]); p.write_text(sys.stdin.read()); p.rename(p.with_suffix(".json"))',
+        `import json, sys, time
+from pathlib import Path
+p = Path("/tmp/" + sys.argv[1])
+ready = p.with_suffix(".ready")
+assert not ready.exists() and not p.with_suffix(".json").exists()
+body = sys.stdin.read()
+intent = json.loads(body)["intent"]
+p.write_text(body)
+p.rename(p.with_suffix(".json"))
+deadline = time.monotonic() + 10
+while not ready.is_file():
+    if time.monotonic() >= deadline:
+        raise TimeoutError("The installed receipt reader did not acknowledge the fixture")
+    time.sleep(.05)
+assert ready.read_text() == intent`,
         variant,
       ],
-      { input: receipt }
+      { input: receipt, timeout: 15000 }
     )
     return result as { intent: string; wallet: string }
   }
@@ -310,9 +324,22 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     "Automatic copy · Copy only"
   )
   const copied = deliver("copy", member)
+  const firstCopyBook = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/orders") &&
+      response.request().postDataJSON().wallet === copied.wallet,
+    { timeout: 18000 }
+  )
   await page.getByRole("link", { name: "Accounts", exact: true }).click()
   await expect(button("Hide account details")).toHaveAttribute("aria-expanded", "true")
   await button("Harbor 1").click()
+  const response = await firstCopyBook
+  expect(response.status()).toBe(200)
+  const snapshot = await response.json()
+  expect(snapshot.subject.wallet).toBe(copied.wallet)
+  expect(
+    snapshot.records.filter((row: { intent: string }) => row.intent === copied.intent)
+  ).toHaveLength(1)
   const copy = desk.getByRole("article").filter({ hasText: copied.intent })
   await expect(copy).toContainText("Copy · Buy outcome 1 · Asset 8090")
   await expect(copy).toContainText(copied.wallet)
