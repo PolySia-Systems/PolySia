@@ -137,7 +137,7 @@ class RecoveryTarget(unittest.TestCase):
         self.inventory = replace("workspace.inventory", return_value=(self.volumes, self.ids, self.network))
         self.services = {key: dict(State=dict(Running=key == DB), Image=IMAGE,
                                    Config=dict(Labels={drill.ws.PREFIX + "service": "db" if key == DB else key},
-                                               Env=[])) for key in self.ids}
+                                               Env=[] if key == DB else ["POLYSIA_FIXTURE=true"])) for key in self.ids}
         replace("workspace.inspect", side_effect=lambda kind, key: (
             {"Config": {"Env": []}} if kind == "image" else self.services[key]))
         self.services["restored"] = deepcopy(self.services[DB])
@@ -183,13 +183,16 @@ class RecoveryTarget(unittest.TestCase):
             refused()
         with patch.dict(self.network, {"Containers": {"other": {}}}):
             refused()
-        with patch.dict(self.services["shadow-worker"]["Config"], {"Env": ["SIGNER=fixture"]}):
+        with patch.dict(self.services["shadow-worker"]["Config"], {"Env": ["POLYSIA_FIXTURE=true", "SIGNER=fixture"]}):
             refused()
         for service in ("app", "shadow-worker"):
-            with patch.dict(self.services[service]["Config"], {"Env": ["POLYSIA_LIVE_BINDING="]}):
+            fixture = ["POLYSIA_FIXTURE=true", "POLYSIA_LIVE_BINDING="]
+            with patch.dict(self.services[service]["Config"], {"Env": fixture}):
                 self.assertEqual(drill.source()[0], self.ids)
-            with patch.dict(self.services[service]["Config"], {"Env": ["POLYSIA_LIVE_BINDING=unexpected"]}):
-                refused()
+            for unsafe in (["POLYSIA_LIVE_BINDING="], ["POLYSIA_FIXTURE=false"],
+                           ["POLYSIA_FIXTURE=true", "POLYSIA_LIVE_BINDING=unexpected"]):
+                with patch.dict(self.services[service]["Config"], {"Env": unsafe}):
+                    refused()
         with patch.dict(os.environ, {"POLYSIA_TEST_DB_ID": "f" * 64}):
             refused()
         self.docker.return_value = "1"

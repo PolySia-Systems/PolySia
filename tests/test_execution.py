@@ -258,7 +258,68 @@ def stopped_provider(mixed, settled=False, inspect_receipt=None):
 
 
 class SignedOrder(TestCase):
-    def test_both_operator_paths_require_complete_scope_before_key(self):
+    def test_owner_readiness_requires_installer_state_database_and_exclusive_writer(self):
+        import fcntl
+        import json
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from polysia import foundation, lifetime
+
+        revision, instance, writer = "a"*40, ref(), ref()
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / lifetime.OWNER_FILE
+        record = dict(role="owner", instance=instance, revision=revision, installation=uuid4().hex,
+                      image="sha256:"+"b"*64, receipt="sha256:"+"c"*64)
+        path.write_text(json.dumps(record))
+        # Model the host UID in an unprivileged, network-disabled test container.
+        lstat = Path.lstat
+        def metadata(p):
+            info = lstat(p)
+            return os.stat_result((*info[:4], 0, *info[5:])) if p in (root, path) else info
+        self.enterContext(patch.object(Path, "lstat", metadata))
+        self.enterContext(patch.object(foundation, "WORKSPACE_STATE", root))
+        self.enterContext(patch.object(foundation, "ORDER_RUNTIME", root))
+        self.enterContext(patch.object(foundation, "installed_release", return_value=dict(
+            source_revision=revision, packages={"polymarket-client":"sdk", "nautilus-trader":"engine"})))
+        db = self.enterContext(patch.object(foundation, "database")).return_value.__enter__.return_value
+        self.enterContext(patch.object(foundation, "storage_status", return_value=dict(ready=True)))
+        db.execute.return_value.fetchone.return_value = (False,)
+        identity = self.enterContext(patch.object(foundation, "database_instance", return_value=instance))
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.assertFalse(foundation.live_profile())
+        os.environ.update(POLYSIA_EXECUTION_MODE="live", POLYSIA_LIVE_ENABLED="true",
+                          POLYSIA_LIVE_BINDING=lifetime.owner_binding(record,revision,{}))
+        with (root/"heartbeat").open("w") as clock:
+            clock.write(writer+"\n"+revision)
+            clock.flush()
+            self.assertFalse(foundation.status()["live_enabled"])
+            fcntl.flock(clock, fcntl.LOCK_EX)
+            for name in ("polysia-dev", "private", "polysia-r-"+"1"*30):
+                os.environ["POLYSIA_ENVIRONMENT_NAME"] = name
+                self.assertTrue(foundation.status()["live_enabled"])
+                with self.assertRaises(ValueError):
+                    foundation.require_nontrading()
+                identity.return_value = ref()
+                self.assertFalse(foundation.status()["live_enabled"])
+                identity.return_value = instance
+                for flags in ({"CI":"1"}, {"POLYSIA_TEST_DATABASE":"1"}):
+                    with patch.dict(os.environ, flags), self.assertRaises(ValueError):
+                        foundation.live_profile()
+                for changes in (dict(role="restore"),dict(role="fixture"),dict(role="maintenance"),
+                                dict(installation=uuid4().hex),dict(revision="d"*40),dict(role="ci")):
+                    path.write_text(json.dumps(dict(record,**changes)))
+                    with self.assertRaises(ValueError):
+                        foundation.live_profile()
+                path.write_text(json.dumps(record))
+            (root/"workspace-hold.json").touch()
+            self.assertFalse(foundation.status()["live_enabled"])
+            path.unlink()
+            with self.assertRaises(ValueError):
+                foundation.live_profile()
+
+    def test_protected_connection_requires_complete_scope_before_key(self):
         from datetime import UTC, datetime
         from types import SimpleNamespace as Record
         from unittest.mock import AsyncMock, MagicMock, patch
@@ -302,47 +363,50 @@ class SignedOrder(TestCase):
         route = replace(public_http, "restriction", return_value={"blocked": False})
         replace(operator, "connect")
         replace(operator, "database_instance", return_value=target)
-        replace(operator, "live_profile", return_value=False)
-        replace(operator, "order_capability", return_value=False)
-        replace(operator, "socket")
-        replace(operator.sys.stdin, "isatty", return_value=True)
+        capable = replace(operator, "order_capability", return_value=True)
         replace(foundation, "installed_release", return_value=dict(source_revision=revision))
         replace(host, "writer_session", return_value=writer)
-        replace(session, "prepared", return_value=(Record(signer="owner", expires="soon"),
-                                                   Record(limit=Record(writer=writer))))
-        prompt = self.enterContext(patch("getpass.getpass", side_effect=EOFError))
+        prompt = replace(session,"stage_signing",side_effect=EOFError)
         self.enterContext(patch("builtins.print"))
-        def run_path(guided):
-            answers = [wallet, "yes", "no", "no", "first", "1", "yes", "second", "2", "no",
-                       "10", "5", "1", "2", "5"] if guided else []
-            with patch("builtins.input", side_effect=[*answers, wallet[-8:]]):
-                if guided:
-                    operator.guided(target.replace("-", ""), revision, "shadow")
-                else:
-                    operator.prepare(settings)
-        for guided in (True, False):
-            for rebate in (0, "0.15", D(".20")):
-                for market in sources.values():
-                    market.trading.fee_schedule.rebate_rate = rebate
-                prompt.reset_mock()
-                client.get_market.reset_mock()
-                rates.clear()
-                with self.assertRaises(EOFError):
-                    run_path(guided)
-                prompt.assert_called_once()
-                self.assertEqual(client.get_market.await_count, 2)
-                self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
-                                 [D(".084000"), D(".084000")])
+        def run_path():
+            from io import BytesIO
+            selected = host.FixedScope.model_validate(settings)
+            self.assertEqual(selected.additional[0].asset,"8093")
+            ticket = host.SigningRequest(action="connect",lifetime=target,session=ref(),operation=ref(),
+                scope=selected,request=ref(),signer=None,release=revision,writer=writer,panel="e"*64,expires_ms=START)
+            with patch.object(operator.sys,"stdin") as source:
+                source.buffer = BytesIO(ticket.model_dump_json().encode()+b"\n")
+                with self.assertRaises((EOFError,SystemExit)) as caught:
+                    operator.connect_owner()
+                self.assertEqual(source.buffer.read(),b"")
+                raise caught.exception
+        capable.return_value = False
+        with self.assertRaisesRegex(ValueError,"installation"):
+            run_path()
+        prompt.assert_not_called()
+        capable.return_value = True
+        for rebate in (0, "0.15", D(".20")):
+            for market in sources.values():
+                market.trading.fee_schedule.rebate_rate = rebate
             prompt.reset_mock()
-            sources["second"].trading.fee_schedule.rate = None
-            with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
-                run_path(guided)
-            prompt.assert_not_called()
-            self.assertEqual(sources["first"].trading.fee_schedule.rate, D(".07"))
-            sources["second"].trading.fee_schedule.rate = D(".07")
+            client.get_market.reset_mock()
+            rates.clear()
             with self.assertRaises(EOFError):
-                run_path(guided)
+                run_path()
             prompt.assert_called_once()
+            self.assertEqual(client.get_market.await_count, 2)
+            self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
+                             [D(".084000"), D(".084000")])
+        prompt.reset_mock()
+        sources["second"].trading.fee_schedule.rate = None
+        with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
+            run_path()
+        prompt.assert_not_called()
+        self.assertEqual(sources["first"].trading.fee_schedule.rate, D(".07"))
+        sources["second"].trading.fee_schedule.rate = D(".07")
+        with self.assertRaises(EOFError):
+            run_path()
+        prompt.assert_called_once()
         self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
         # Opposite outcomes share terms only inside one selection. Each leg
         # needs its own book and each subsequent sample must re-read the terms.
@@ -378,7 +442,7 @@ class SignedOrder(TestCase):
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
-            run_path(False)
+            run_path()
         prompt.assert_not_called()
         market, book = sources["first"], books["8090"]
         for owner, field, invalid in ((market, "version", "v1"), (market.state, "closed", True),
@@ -581,7 +645,7 @@ class SignedOrder(TestCase):
         from unittest.mock import AsyncMock, patch
         from polysia import execution_session as session
         key,leader = ref(),"0x"+"7"*40
-        grant = Record(run=ref(),reference=ref(),actions=["reduce"],monitor=ref(),strategies={key:ref()},
+        grant = Record(run=ref(),reference=ref(),actions=["increase","reduce"],monitor=ref(),strategies={key:ref()},
                        activation_ms=START,assets=["8090","8091","8092"])
         subject = Record(lifetime=ref(),wallet="0x"+"4"*40)
         peer = Record(subject=subject,grant=grant,writer_session=lambda:grant.monitor)
@@ -604,7 +668,7 @@ class SignedOrder(TestCase):
             for ordered in (quotes,quotes[::-1]):
                 for refused in (False,True):
                     other = Record(asset="8092",book=Record(bid="0.49"))
-                    runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*ordered,other],signals={}))
+                    runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*ordered,other],signals={},sale_unknown=[]))
                     follow.reset_mock()
                     follow.side_effect = [None,"accepted"] if refused else ["accepted"]
                     runner.observe(peer,False)
@@ -614,6 +678,14 @@ class SignedOrder(TestCase):
                     self.assertEqual([h.asset for h in runner.coverage.waiting],
                                      ["8092"] if refused else ["8091","8092"])
                     self.assertTrue(all(h.reason=="reprice" for h in runner.coverage.waiting))
+            # The first protection lacks its token proof. The other may act once.
+            for missing,expected in ((["8090"],"8091"),([],"8090")):
+                runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*quotes,other],signals={},sale_unknown=missing))
+                follow.reset_mock()
+                follow.side_effect = ["accepted"]
+                runner.observe(peer,False)
+                self.assertEqual([call.args[2].asset for call in follow.call_args_list],[expected])
+                self.assertEqual([h.asset for h in runner.coverage.waiting if h.reason=="sale"],missing)
 
     def test_batch_selects_authorized_sale_before_a_paused_or_superseded_buy(self):
         from types import SimpleNamespace
@@ -718,6 +790,14 @@ class SignedOrder(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class InstalledWriter(TestCase):
+    def test_owner_signer_and_later_market_share_one_native_session(self):
+        import subprocess
+        import sys
+        from tests.native_receiver import isolated
+        isolated()
+        subprocess.run([sys.executable,"-m","tests.native_receiver","future"],check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=40)
+
     def test_supervisor_revokes_before_one_shared_shutdown_deadline(self):
         from contextlib import ExitStack
         from pathlib import Path

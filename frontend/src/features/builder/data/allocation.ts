@@ -83,6 +83,8 @@ function checked(body: AllocationRequest, data: AllocationReview) {
     data.decision !== (data.permission ? "review_required" : "disabled") ||
     (body.automatic && !body.members.length) ||
     (data.permission && data.permission.live !== body.live) ||
+    (data.permission && data.permission.future !== body.future) ||
+    (body.future && (!body.automatic || data.permission?.manual)) ||
     (data.permission && data.permission.automatic !== body.automatic) ||
     (body.reductions && body.members.length > 0 && !body.automatic) ||
     (data.permission && data.permission.reductions !== body.reductions) ||
@@ -100,16 +102,23 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   }
   if (used + exact(data.residue) !== cap) throw invalid()
   if (data.permission) {
+    if (
+      body.exit_turnover !== undefined &&
+      (!body.reductions || !Object.keys(data.replaces?.lots ?? {}).length)
+    )
+      throw invalid()
     const perOrder = exact(data.permission.per_order)
     const assets = [
-      data.permission.asset,
+      ...(data.permission.asset ? [data.permission.asset] : []),
       ...(data.permission.additional ?? []).map((item) => item.asset),
     ]
+    if (body.future ? assets.length || data.permission.market : !data.permission.asset)
+      throw invalid()
     for (const [opening, lot] of Object.entries(data.replaces?.lots ?? {})) {
       if (
         !opening ||
         !body.reductions ||
-        !assets.includes(lot.asset) ||
+        (!body.future && !assets.includes(lot.asset)) ||
         !lot.mandate ||
         !lot.run ||
         lot.mandate === data.permission.mandate ||
@@ -119,7 +128,12 @@ function checked(body: AllocationRequest, data: AllocationReview) {
         throw invalid()
     }
     if (new Set(assets).size !== assets.length || assets.length > 16) throw invalid()
-    if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
+    if (
+      perOrder <= 0n ||
+      perOrder > exact(body.exit_turnover ?? body.maximum) ||
+      data.permission.expires_ms <= 0
+    )
+      throw invalid()
   }
   return data
 }

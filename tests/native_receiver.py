@@ -239,6 +239,22 @@ class Venue(BaseHTTPRequestHandler):
             self.send_error(int(server.response))
 
 
+def start_venue(peer, identity, response, lifecycle=False):
+    peer.sale = response.split("-")[0] if response.startswith("S") else None
+    peer.lifecycle = lifecycle
+    peer.partial = response == "partial-lost"
+    interrupted = response == "interrupted" or response.endswith("-lost")
+    peer.requests = []
+    peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
+    peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("capacity","long") else response
+    peer.published = Event()
+    peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
+    peer.order_responses, peer.fee_rates = [], set()
+    Thread(target=peer.serve_forever,daemon=True).start()
+    peer.lookups, peer.loaded, peer.outside_reads = [], [], 0
+    peer.additional = []
+
+
 def run(identity, response, path, barrier=None):
     isolated()
     lifecycle = response in ("owner-buy","owner-sale")
@@ -252,18 +268,8 @@ def run(identity, response, path, barrier=None):
     with connect() as db:
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
-        peer.sale = response.split("-")[0] if response.startswith("S") else None
-        peer.lifecycle = lifecycle
-        peer.partial = response == "partial-lost"
+        start_venue(peer, identity, response, lifecycle)
         interrupted = response == "interrupted" or response.endswith("-lost")
-        peer.requests = []
-        peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
-        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("capacity","long") else response
-        peer.published = Event()
-        peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
-        peer.order_responses, peer.fee_rates = [], set()
-        Thread(target=peer.serve_forever,daemon=True).start()
-        peer.lookups, peer.loaded, peer.outside_reads = [], [], 0
         peer.wallet = approval["wallet"]
 
         # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
@@ -390,4 +396,8 @@ def run(identity, response, path, barrier=None):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:])
+    if sys.argv[1:]==["future"]:
+        from tests.owner_lifecycle import future_market
+        future_market()
+    else:
+        run(*sys.argv[1:])

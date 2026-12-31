@@ -6,14 +6,23 @@ import {
   sendControl,
   changeConnection,
   connectAccount,
+  requestLiveConnection,
+  cancelLiveConnection,
+  finishLiveConnection,
 } from "@/generated/api/sdk.gen"
-import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
+import type {
+  AccountSectionData,
+  Decision,
+  Access,
+  ConnectionPlan,
+  ConnectionTicket,
+} from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { snapshot } from "@/platform/transport/session"
 import { instant, displayDeadline, validFillClock } from "@/domain/instant"
 import { scaled, sourceUnit, signedScale } from "@/domain/amounts"
 
-export type { Access, Decision }
+export type { Access, Decision, ConnectionPlan, ConnectionTicket }
 export type Query = AccountSectionData["body"]
 
 // The installed owner authenticates the normalized database instance. Echoing a
@@ -250,6 +259,30 @@ export async function outstanding(signal: AbortSignal) {
   return { ...data, validUntil: started + 30000 }
 }
 
+export async function requestSigner(body: ConnectionPlan) {
+  verifyInstallation(body.lifetime)
+  const { data } = await requestLiveConnection({ ...policy(), body })
+  verify(data.operation === body.operation && data.request && data.expires_ms > 0)
+  return data
+}
+
+export async function cancelSigner(body: ConnectionTicket) {
+  const { data } = await cancelLiveConnection({ ...policy(), body })
+  verify(data.operation === body.operation && data.request === body.request)
+}
+
+export async function finishSigner(body: ConnectionTicket) {
+  const { data } = await finishLiveConnection({ ...policy(undefined, 32000), body })
+  verify(
+    data.account.operation === body.operation &&
+      data.account.status === "readable" &&
+      !data.account.delegation &&
+      !data.account.paused &&
+      instant(data.observed) !== undefined
+  )
+  return data.account
+}
+
 export async function connect(
   lifetime: string,
   operation: string,
@@ -341,7 +374,25 @@ export async function offers(signal: AbortSignal) {
       deadline: displayDeadline(started, verified, end),
     }
   })
-  return { ...data, accounts }
+  const signing = (data.signing ?? []).map((proof) => {
+    const row = accounts.find((a) => a.wallet === proof.wallet && a.session === proof.session)
+    verify(
+      data.execution === "live" &&
+        row?.status === "readable" &&
+        !row.delegation &&
+        !row.paused &&
+        proof.expires_ms <= Date.parse(row.expires) &&
+        (!proof.future || (proof.automatic && !proof.manual)) &&
+        scaled(proof.maximum) >= scaled(proof.per_order) &&
+        scaled(proof.maximum) >= scaled(proof.fees)
+    )
+    return {
+      ...proof,
+      deadline: displayDeadline(started, verified, BigInt(proof.expires_ms) * 1000000n),
+    }
+  })
+  verify(new Set(signing.map((s) => s.wallet)).size === signing.length)
+  return { ...data, accounts, signing }
 }
 
 export async function decide(body: Decision) {

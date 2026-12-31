@@ -336,10 +336,10 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             sinks = enable("polysia-app")
             await asyncio.to_thread(initialize_schema)
             app.state.owner = owner.Owner(await asyncio.to_thread(installation))
-            project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
+            from polysia.lifetime import fixture_environment
             from polysia.execution_host import installed as order_host
             from polysia.execution_recovery import maintenance_receipt
-            if not sample and project != "polysia-ci" and "qa" not in project.split("-"):
+            if not sample and not fixture_environment(os.environ):
                 app.state.order_host = order_host()
                 app.state.account_peer = accounts.access.Provider(
                     fence=accounts.execution.restrict_connection, clearance=maintenance_receipt,

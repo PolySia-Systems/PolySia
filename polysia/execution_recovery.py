@@ -360,7 +360,7 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and order["book"]["source_ms"]<=order["book"]["received_ms"]<=quote.earliest_ms
             and quote.latest_ms-order["book"]["source_ms"]<=orders.pricing.MAX_DELAY_MS
             and quote.book.model_dump(exclude_unset=True)==order["book"]
-            and quote.asset==order["asset"] and quote.asset in grant.assets
+            and quote.asset==order["asset"] and (quote.asset in grant.assets or grant.admitted(a))
             and orders.condition_key(quote.condition)==order["condition"]==a["condition"]
             and order["protocol"]==quote.protocol and order["neg_risk"] is quote.neg_risk
             and order.get("opposite_asset")==quote.opposite_asset
@@ -441,19 +441,24 @@ def verify_provider_limits(events,intents,grant,chain=None):
         elif entry["kind"]=="provision":
             successor = chain[row["reference"]]
             lots = orders.settled_lots(portfolio(),fills) if "reduce" in successor.actions else {}
-            require(successor.lots==(lots or None) and all(lot.asset in successor.assets for lot in lots.values()),
+            corrective = "increase" not in successor.actions
+            require(successor.lots==(lots or None) and (not corrective or lots and "reduce" in grant.actions)
+                    and (corrective or "increase" in grant.actions)
+                    and (len({lot.asset for lot in lots.values()})<=orders.access.SCOPE_LIMIT if successor.future else
+                         all(lot.asset in successor.assets for lot in lots.values())),
                     "Unverified transfer of existing shares")
             if lots:
                 orders.handover_capacity(portfolio(),fills,lots,successor.entries,successor.per_order,
-                                         successor.maximum,successor.fees)
+                                         successor.turnover,successor.fees)
             require(not any(reserves.values()) and (not reserves and successor.session==grant.session or
-                    (len(reserves)<successor.entries<=grant.entries and D(successor.fees)<=D(grant.fees)
-                    and D(successor.per_order)<=D(grant.per_order) and set(successor.assets)<=set(grant.assets)
+                    (len(reserves)<successor.entries and (corrective or successor.entries<=grant.entries
+                    and D(successor.fees)<=D(grant.fees) and D(successor.per_order)<=D(grant.per_order))
+                    and successor.future is grant.future and set(successor.assets)<=set(grant.assets)
                     and orders.successor_scope(grant,successor.session,portfolio(),fills,
                         manual=successor.manual,automatic=bool(successor.monitor),reductions="reduce" in successor.actions,
                         strategies=successor.strategies,weights=successor.weights,groups=successor.groups)
                     and sum(D(intents[i]["approved"]["max_fee"]) for i in reserves)<=D(successor.fees)
-                    and orders.turnover(portfolio(),fills)<D(successor.maximum))),
+                    and orders.turnover(portfolio(),fills)<D(successor.turnover))),
                     "Unsettled order or wider successor limit")
             grant = successor
         elif entry["kind"] in ("hold_copy","control"):

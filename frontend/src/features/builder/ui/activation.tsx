@@ -33,7 +33,7 @@ export function ActivationReview({
 }) {
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
-  const { saved, existingWallet } = step.intent
+  const { saved, existingWallet, preview } = step.intent
   const mode = step.kind === "live" ? "Live" : "Shadow"
   const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
@@ -41,6 +41,7 @@ export function ActivationReview({
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
   const stale =
     editor.readError ||
+    (step.kind === "live" && editor.input.id === saved.id && editor.dirty) ||
     !current ||
     !sameDraftInput(current, saved) ||
     current.terms_id !== saved.terms_id
@@ -115,6 +116,21 @@ export function ActivationReview({
             0 USD authorized by opening this review
           </p>
           <p>No trading authorization from a draft. Check current permissions in Accounts.</p>
+          {preview?.blocker && (
+            <p role="status">
+              {
+                {
+                  installation: "Live held. Check the installation and worker in Operations.",
+                  account: "Use Connect for Live in Accounts to prepare a Deposit Wallet.",
+                  signer: "Connect for Live in Accounts to prepare a copy session.",
+                  selection: "Choose the funding wallet below. No account is preselected.",
+                  halted:
+                    "All sends are halted. Review the installation-wide hold separately in Operations.",
+                  entries_paused: "New entries are paused. Approved exits can still run.",
+                }[preview.blocker]
+              }
+            </p>
+          )}
           {existingWallet && (
             <>
               <p>Review this member with the other allocations and the shared limit.</p>
@@ -138,6 +154,8 @@ export function ActivationReview({
         </div>
         <FundingReview
           key={saved.id + saved.terms_id}
+          suggested={action.funding ?? preview?.account ?? undefined}
+          selectFunding={action.selectFunding}
           saved={saved}
           drafts={editor.drafts}
           reviewAccount={reviewAccount}

@@ -677,7 +677,9 @@ class LiveProposal(Strict):
     revision: SavedRevision
     terms_id: ObservationId
     mode: Literal["live"]
-    decision: Literal["disabled","review_existing"]
+    decision: Literal["disabled","review_existing","review_required"]
+    blocker: Literal["installation","account","signer","selection","halted","entries_paused"] = Field(
+        default=None, exclude_if=is_none)
     authorized_debit: Literal["0"]
     account: Address | None
 

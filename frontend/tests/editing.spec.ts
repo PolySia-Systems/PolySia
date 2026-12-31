@@ -1914,6 +1914,277 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(files).toBe(count)
 })
 
+test("Live launcher request stays scoped through cancellation and a lost reply", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account, commands, state } = await accountFixture(page)
+  state.restored = true
+  state.book = "empty"
+  scope.accounts = []
+  Object.assign(scope, {
+    mode: "provider",
+    execution: "live",
+    restriction: "halted",
+    signing: [],
+    order_reviews: [],
+  })
+  const requests: string[] = []
+  const tickets = new Map<string, { request: string; operation: string; expires_ms: number }>()
+  await page.route("**/api/live-connection", (route) => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({
+      lifetime: scope.lifetime,
+      operation: expect.any(String),
+      hours: 1,
+      scope: {
+        future: true,
+        wallet: null,
+        automatic: true,
+        manual: false,
+        reductions: true,
+        maximum: "12",
+        per_order: "6",
+        fees: "1",
+        minutes: 30,
+        entries: 2,
+      },
+    })
+    requests.push(body.operation)
+    const ticket = {
+      request: crypto.randomUUID(),
+      operation: body.operation,
+      expires_ms: Date.now() + 90000,
+    }
+    tickets.set(body.operation, ticket)
+    return route.fulfill({ json: ticket })
+  })
+  await page.route("**/api/cancel-live-connection", (r) => {
+    const ticket = r.request().postDataJSON()
+    expect(ticket).toEqual(tickets.get(requests[0]))
+    tickets.delete(ticket.operation)
+    return r.fulfill({ json: ticket })
+  })
+  await page.route("**/api/finish-live-connection", (r) => {
+    const ticket = r.request().postDataJSON()
+    expect(ticket).toEqual(tickets.get(requests[1]))
+    tickets.delete(ticket.operation)
+    account.operation = ticket.operation
+    scope.accounts = [account]
+    Object.assign(scope, {
+      signing: [
+        {
+          wallet: account.wallet,
+          session: account.session,
+          writer: crypto.randomUUID(),
+          expires_ms: Date.parse(scope.verified_at) + 1800000,
+          future: true,
+          manual: false,
+          automatic: true,
+          reductions: true,
+          maximum: "12",
+          fees: "1",
+          per_order: "6",
+          entries: 2,
+        },
+      ],
+    })
+    return r.abort("connectionreset")
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").press("Enter")
+  const panel = page.getByRole("region", { name: "Live connection" })
+  await button(page, "Connect for Live").press("Enter")
+  for (const size of [360, 1280]) {
+    await page.setViewportSize({ width: size, height: 780 })
+    await expect(panel).toBeVisible()
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+  if (process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS)
+    await panel.screenshot({ path: test.info().outputPath("live-connection.png") })
+  async function request() {
+    for (const [name, value] of [
+      ["session-cap", "12"],
+      ["session-fees", "1"],
+      ["per-order", "6"],
+      ["minutes", "30"],
+      ["entries", "2"],
+    ])
+      await panel.locator('input[name="' + name + '"]').fill(value)
+    await panel.getByRole("checkbox").check()
+    await expect(panel.locator('input[type="password"]')).toHaveCount(0)
+    await button(page, "Request launcher connection").press("Enter")
+    await expect(panel).toContainText("Connect wallet")
+  }
+  await request()
+  await button(page, "Cancel request").click()
+  await expect(panel).toContainText("Request cancelled")
+  await request()
+  await button(page, "Finish connection").click()
+  await expect(panel).toContainText("Signer prepared")
+  await expect(panel).toContainText(account.wallet)
+  await expect(panel).toContainText(account.signer)
+  await expect(panel).toContainText("Review spending separately")
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(
+    requests[1]
+  )
+  expect(new Set(requests).size).toBe(2)
+  expect(tickets.size).toBe(0)
+  expect(commands).toHaveLength(0)
+})
+
+test("trader copy carries the saved revision and wallet through a held Live confirmation", async ({
+  page,
+}) => {
+  const { a, saved, writes } = await setup(page)
+  const { scope, account, state, commands } = await accountFixture(page)
+  state.book = "empty"
+  const permission = {
+    mandate: crypto.randomUUID(),
+    run: crypto.randomUUID(),
+    writer: crypto.randomUUID(),
+    route: crypto.randomUUID(),
+    generation: 1,
+    live: true,
+    future: true,
+    manual: false,
+    automatic: true,
+    host_intervention: true,
+    expires_ms: Date.parse(scope.verified_at) + 1800000,
+    per_order: "6",
+    entries: 2,
+  }
+  Object.assign(scope, {
+    mode: "provider",
+    execution: "live",
+    restriction: "halted",
+    order_reviews: [],
+    signing: [
+      {
+        wallet: account.wallet,
+        session: account.session,
+        writer: permission.writer,
+        expires_ms: permission.expires_ms,
+        future: true,
+        manual: false,
+        automatic: true,
+        reductions: false,
+        maximum: "50",
+        fees: "1",
+        per_order: "6",
+        entries: 2,
+      },
+    ],
+  })
+  const subject = {
+    wallet: account.wallet,
+    session: account.session,
+    revision: account.revision,
+    lifetime: scope.lifetime,
+  }
+  const receipts: unknown[] = []
+  let latest: unknown
+  await page.route("**/api/preview", (r) => {
+    const base = r.request().postDataJSON()
+    if (!base.revision) return r.fallback()
+    expect(base.address).toBe(a.address)
+    return r.fulfill({
+      json: {
+        base,
+        preview: saved.preview,
+        terms_id: saved.terms_id,
+        rules: rules.reviews[initialPlan.policy],
+        review: "c".repeat(64),
+        save_reference: "d".repeat(64),
+        activation_review: "e".repeat(64),
+        live: {
+          draft: base.id,
+          revision: 1,
+          terms_id: saved.terms_id,
+          account: account.wallet,
+          decision: "review_required",
+          mode: "live",
+          blocker: "halted",
+          authorized_debit: "0",
+        },
+      },
+    })
+  })
+  await page.route("**/api/allocation-result", (r) =>
+    r.fulfill({
+      json: {
+        subject,
+        accepted: receipts[0] ?? null,
+        control: receipts.length ? "check_orders" : "unverified",
+      },
+    })
+  )
+  await page.route("**/api/allocation-review", (r) => {
+    const plan = r.request().postDataJSON()
+    expect(plan).toMatchObject({
+      subject,
+      live: true,
+      future: true,
+      automatic: true,
+      members: [{ draft: writes[0].id, leader: a.address, revision: 1, terms: saved.terms_id }],
+    })
+    latest = {
+      plan,
+      permission,
+      decision: "review_required",
+      budgets: { [writes[0].id]: "50" },
+      residue: "0",
+      reference: "9".repeat(64),
+    }
+    return r.fulfill({ json: latest })
+  })
+  await page.route("**/api/allocation-confirm", (r) => {
+    const body = r.request().postDataJSON()
+    expect(body.mandate).toBe(permission.mandate)
+    expect(latest).toMatchObject({ plan: body.plan, reference: body.reference })
+    receipts.push({ request: body.request, review: latest })
+    Object.assign(scope, { order_reviews: [account.wallet] })
+    return r.abort("connectionreset")
+  })
+  await page.goto("/")
+  await page
+    .getByRole("button", { name: "Inspect " + a.name, exact: false })
+    .first()
+    .click()
+  await button(page, "Copy in Builder").press("Enter")
+  await button(page, "Use for draft").click()
+  await page.getByLabel("Draft name").fill("Bounded copy")
+  await button(page, "Preview draft").click()
+  await button(page, "Save inactive draft").click()
+  await button(page, "Review Live copy").press("Enter")
+  const panel = page.getByRole("region", { name: "Live review", exact: true })
+  await expect(panel).toContainText("0 USD authorized")
+  await expect(panel).toContainText(account.wallet)
+  await expect(panel).toContainText("All sends are halted")
+  await panel.getByRole("checkbox", { name: /Review Live permission/ }).check()
+  await panel.getByRole("checkbox", { name: /Copy new signals automatically/ }).check()
+  const fees = panel.locator('[name="fee-limit"]')
+  await fees.fill("1")
+  await button(page, "Review combined allocation").press("Enter")
+  const confirm = button(page, "Confirm Live copy")
+  await expect(confirm).toBeEnabled()
+  await fees.fill("0.90")
+  await expect(confirm).toHaveCount(0)
+  await button(page, "Review combined allocation").press("Enter")
+  await expect(confirm).toBeEnabled()
+  expect(receipts).toHaveLength(0)
+  if (captureDiagnostics)
+    await panel
+      .getByRole("region", { name: "Order mandate" })
+      .screenshot({ path: test.info().outputPath("copy-review.png") })
+  await confirm.press("Enter")
+  await expect(panel).toContainText("Order mandate accepted")
+  expect(receipts).toHaveLength(1)
+  expect(writes).toHaveLength(1)
+  expect(commands).toHaveLength(0)
+})
+
 async function manualOrders(page: Page) {
   await setup(page)
   const { scope, account, state } = await accountFixture(page)
@@ -2189,8 +2460,13 @@ test("manual order review is invalid after edits on either side of the response"
   await cap.fill("6")
   await review.click()
   await entered.promise
+  const checking = page.getByText("Checking current funds, fees and order limits. No order sent.")
+  await expect(checking).toBeVisible()
+  await expect(review).toBeDisabled()
+  await expect(approve).toHaveCount(0)
   await cap.fill("2")
   finish.resolve()
+  await expect(checking).toHaveCount(0)
   await expect(review).toBeEnabled()
   await expect(approve).toHaveCount(0)
   await cap.fill("6")
@@ -4632,7 +4908,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
         await expect(options).toBeFocused()
         await expect(retry).toBeEnabled()
         await expect(alert).toBeVisible()
-        await expect(inspector.getByRole("button", { name: "Try in Builder" })).toBeEnabled()
+        await expect(inspector.getByRole("button", { name: "Copy in Builder" })).toBeEnabled()
         await page
           .getByRole("button", { name: "Inspect " + b.name })
           .first()

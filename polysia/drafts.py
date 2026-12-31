@@ -61,7 +61,7 @@ def preview(body: DraftCreate | DraftEdit):
                                  (body.id, body.revision)).fetchone()
             if receipt and receipt[0] == rendered["terms_id"]:
                 proposal["live"] = dict(draft=body.id, revision=body.revision, terms_id=receipt[0],
-                                        mode="live", decision="disabled", authorized_debit="0", account=None)
+                                        mode="live", authorized_debit="0")
         return dict(proposal, base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
                     review=review, save_reference=save_reference(review),
                     activation_review=review_stamp(instance, "activate", draft, rendered["terms_id"]) if body.revision else None)

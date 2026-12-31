@@ -1,4 +1,4 @@
-# Disconnected Windows desktop, tunnel and Shadow server for connect.ps1.
+# Disconnected Windows desktop, tunnel and synthetic installation for connect.ps1.
 param([string] $Launcher)
 $ErrorActionPreference = 'Stop'
 $installationId = 'a' * 32
@@ -8,7 +8,7 @@ function Show-ConnectionDialog {
     param([string] $Message, $Actions)
     $choice = Read-Choice
     if (!$Actions.Contains($choice)) { throw 'Unexpected action' }
-    if ($Actions.Contains('OK') -and $Actions.Contains('Yes')) { throw 'Signing during sign-in' }
+    if ($Actions.Contains('OK') -and $Actions['Yes'] -eq '&Connect wallet') { throw 'Signing during sign-in' }
     if ($Actions.Contains('Yes') -and $Actions.Keys[0] -eq 'Yes') { throw 'Default signing action' }
     return $choice
 }
@@ -16,6 +16,10 @@ class Desktop {
     static [string] GetFolderPath([string] $name) { return $global:fixtureDesktop }
 }
 class Prompt {
+    static [string] InputBox([string] $message, [string] $title) {
+        if ($title -eq 'Verify release') { return $global:fixtureDigest }
+        return 'fixture'
+    }
     static [string] Show([string] $a, [string] $b, [string] $c, [string] $d, [string] $e) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b, [string] $c) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b) {
@@ -51,23 +55,45 @@ function Read-Health {
     $response | Add-Member ScriptMethod GetResponseStream {
         $json = @{application='polysia'; environment=$projectName; ready=(!$global:limited); core_ready=$true
             error="matching_unavailable"; matching="unavailable"
-            live_enabled=$false; mode='shadow'; release=@{source_revision='b' * 40}} | ConvertTo-Json
+            live_enabled=$true; mode='live'; release=@{source_revision='b' * 40}} | ConvertTo-Json
         return [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($json))
     }
     return $response
 }
 function Add-Type {}
 function Get-Command { return @{Source='Receive-Remote'} }
+function Select-InstallArchive { return $global:fixtureArchive }
 function Get-NetTCPConnection {
     param($State, $LocalAddress, $LocalPort, $ErrorAction)
     if ($global:busy) { return @{OwningProcess=111} }
     if ($LocalAddress) { return @{OwningProcess=731} }
 }
+function Start-PrivateTunnel($Options) {
+    $result = Start-Process -FilePath 'Receive-Remote' -ArgumentList $Options
+    $writer = [pscustomobject]@{}
+    $writer | Add-Member ScriptMethod WriteLine {
+        param($request)
+        if ($request -cnotmatch '^connect [a-f0-9]{32} [a-f0-9]{40}$') { throw 'Unexpected request' }
+        $global:launchEvents.Add($request)
+        $global:reply = 'ready'
+    }
+    $result | Add-Member NoteProperty StandardInput $writer
+    return $result
+}
+function Read-ConnectionReply { return $global:reply }
+function Write-WalletInput {
+    if ($global:reply -cne 'ready') { throw 'Unexpected input' }
+    $accepted = (Read-Choice) -eq 'Yes'
+    if ($accepted) { $global:launchEvents.Add('one protected input'); $global:reply = 'review' }
+    else { $global:launchEvents.Add('input cancelled'); $global:reply = 'held' }
+    return $accepted
+}
 function Start-Process {
     param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, [switch]$Wait)
     if ($FilePath -eq 'Receive-Remote' -and !$Wait) {
         $global:launchEvents.Add('tunnel ' + ($ArgumentList -join ' '))
-        $tunnel = [pscustomobject]@{Id=731; HasExited=$false}
+        if ('StrictHostKeyChecking=yes' -notin $ArgumentList) { throw 'Missing verified host key' }
+        $tunnel = [pscustomobject]@{Id=731; HasExited=($Mode -eq 'changed-key')}
         $tunnel | Add-Member ScriptMethod Kill { $global:launchEvents.Add('closed') }
         return $tunnel
     }
@@ -80,6 +106,12 @@ function Start-Process {
 function Receive-Remote {
     $global:launchEvents.Add('Receive-Remote ' + ($args -join ' '))
     $global:LASTEXITCODE = 0
+    if ($args[-1] -like '*mktemp -d*') { return '/tmp/polysia-install.012345abcdef' }
+    if ($args[-1] -like '* install --candidate *') {
+        $global:LASTEXITCODE = $global:installStatus
+        $global:installed = $true
+        return 'Untrusted SSH text'
+    }
     if ($args[-1] -eq 'issue') { return "$installationId 0123456789abcdef" }
 }
 function New-Object {
@@ -122,14 +154,14 @@ function Check-Launch {
         'saved'   { 'Cancel' }
         'retry'   { 'Retry','OK','Retry','Cancel' }
         'changed' { 'Retry' }
-        'limited' { 'OK','Yes','Yes','OK','Cancel' }
-        'cancel'  { 'OK','Yes','No','Cancel' }
+        'limited' { 'OK','Yes','OK','Cancel' }
+        'cancel'  { 'OK','Yes','No','OK','Cancel' }
         'close'   { 'Cancel' }
     }
     foreach ($answer in $choices) { $global:answers.Enqueue($answer) }
     $params = @{Server='fixture'; Project=$projectName; Port=19821; Installation=$installationId}
     if ($Directory) { $params.ReleaseDirectory = $Directory }
-    if ($Mode -in 'verify','busy') { $params.VerifyOnly = $true }
+    if ($Mode -in 'verify','busy','changed-key') { $params.VerifyOnly = $true }
     if ($Mode -eq 'edited') {
         $params.CreateShortcut = $true
         $global:editLauncher = $Launcher
@@ -161,14 +193,37 @@ function Check-Launch {
         } else {
             & $Launcher @params | Out-Null
         }
-        if ($Mode -in 'invalid','wrong','busy') { throw 'Accepted rejected input' }
+        if ($Mode -in 'invalid','wrong','busy','changed-key') { throw 'Accepted rejected input' }
     } catch {
-        if ($Mode -notin 'invalid','wrong','busy' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
+        if ($Mode -notin 'invalid','wrong','busy','changed-key' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
     }
     if ($global:answers.Count) { throw "Unused choices for $Mode" }
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
 $standalone = $Launcher
+$global:fixtureArchive = $Launcher
+$global:fixtureDigest = (Get-FileHash -LiteralPath $Launcher -Algorithm SHA256).Hash
+$global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
+[void][IO.Directory]::CreateDirectory($global:fixtureDesktop)
+$global:fixturePort = 19821
+foreach ($global:installStatus in 1,130,255,0) {
+    $global:installed = $false
+    $global:launchEvents = [Collections.Generic.List[string]]::new()
+    $global:answers = [Collections.Queue]::new()
+    $global:answers.Enqueue('Yes')
+    if (!$global:installStatus) { $global:answers.Enqueue('Cancel') }
+    & $Launcher -Project $projectName -Port 19821 | Out-Null
+    $last = $global:launchEvents[-1]
+    if (!$global:installed -or $global:answers.Count -or $last -like '*Untrusted SSH*') {
+        throw "Invalid install response for status $global:installStatus after $($global:launchEvents.Count) steps"
+    }
+    if ($global:installStatus -eq 0) {
+        if ($last -ne 'closed') { throw 'Verified install did not open' }
+    } elseif ($global:installStatus -eq 130) {
+        if ($last -notlike '*Only if*same archives*') { throw 'Missing interrupted setup guidance' }
+    } elseif ($last -notlike '*Keep all data*SSH target*verified tools*original installation*' -or
+              $last -like '*same archives*') { throw 'Unsafe installation retry guidance' }
+}
 $results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8) + 'Release')) {
     $Launcher = $standalone
     $global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
@@ -203,7 +258,7 @@ $results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8)
         if ([IO.File]::ReadAllText($path) -cne $before) { throw 'Replaced existing shortcut' }
     }
     if ([IO.Directory]::GetFiles($global:fixtureDesktop).Length -ne 1) { throw 'Unexpected desktop file' }
-    foreach ($mode in 'verify','recover','wrong','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
+    foreach ($mode in 'verify','recover','wrong','changed-key','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
 }
 foreach ($mode in 'default','last-pair','last','overflow') { $results += Check-Launch '' $mode }
 $results += Check-Launch '/tmp/../other' 'invalid'

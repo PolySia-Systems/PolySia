@@ -124,7 +124,24 @@ def outstanding(wallet, intent, status, reserve, sale):
                        **({"sale_shares":sale} if sale is not None else {}))
 
 
+class SigningStatus(Strict):
+    wallet: Address
+    session: Identifier
+    writer: Identifier
+    expires_ms: int
+    future: bool
+    automatic: bool
+    manual: bool
+    reductions: bool
+    maximum: Money
+    per_order: Money
+    fees: Money
+    entries: int
+
+
 class Directory(Strict):
+    signing: Annotated[list[SigningStatus], Field(max_length=16)] = Field(default_factory=list)
+    restriction: SendState = Field(default=None, exclude_if=is_none)
     receipt_only: Annotated[list[Address], Field(max_length=16)] = Field(default_factory=list)
     execution: Literal["disabled","isolated","live","unavailable"] | None = Field(default=None,exclude_if=is_none)
     verified_at: Time
@@ -702,13 +719,14 @@ class Provider:
             raise
         except Exception:
             raise private_failure() from None
+        return self.accept(body,grant,balance,active,check,authorize=authorize,verifier=verifier)
+
+    def accept(self,body,grant,balance,active,check,*,authorize,verifier=None,session=None):
+        """Publish a verified read grant under the same directory and admission locks."""
+        check()
         now = datetime.now(UTC)
         expires = now + timedelta(hours=body.hours)
-        if verifier:
-            expires = min(expires, grant.valid_until, datetime.fromisoformat(owner.expires))
-            if expires <= now or grant.owner is not verifier:
-                conflict()
-        session = str(uuid4())
+        session = session or str(uuid4())
         previous = None
         try:
             with connect() as db:
@@ -719,12 +737,19 @@ class Provider:
                 ).fetchone():
                     conflict()
                 previous = next((row for row in scope.accounts if row.wallet == grant.wallet), None)
+                if verifier:
+                    if not previous or grant.owner is not verifier:
+                        conflict()
+                    expires = min(expires, grant.valid_until, datetime.fromisoformat(previous.expires))
+                    if expires <= now:
+                        conflict()
                 if previous:
                     if not body.replace:
                         raise ExistingConnection(previous.operation)
                     if selected(self, db, body.replace) != previous:
                         conflict()
-                    expired = (previous.status=="expired" and not previous.paused and not previous.delegation
+                    expired = ((previous.status=="expired" or getattr(body,"action",None)=="connect")
+                               and not previous.paused and not previous.delegation
                                and grant.owner is None and grant.address.lower()==previous.signer)
                     self.restrict(db, body.replace, "expire" if expired else "stop", active)
                 elif body.replace or len(scope.accounts) >= 16:
@@ -1422,7 +1447,7 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             return checkpoint
 
 
-async def execution_balance(grant, row, check, markets, *, reductions=False):
+async def execution_balance(grant, row, check, markets, *, reductions=False, awaiting_first=False):
     """The same complete wallet observation as Accounts, including signer coverage."""
     data = dict(observed=datetime.now(UTC).isoformat())
     confirmed = []
@@ -1430,7 +1455,7 @@ async def execution_balance(grant, row, check, markets, *, reductions=False):
     if not data.get("source") or not data.get("_covered") and data.get("coverage_hold")!="multiple_keys":
         raise private_failure()
     assets = {market["asset"]:market["condition"] for market in markets}
-    if not assets or len(assets)!=len(markets):
+    if (not assets and not awaiting_first) or len(assets)!=len(markets):
         raise private_failure()
     for order in data["orders"]:
         if order.side=="SELL" and assets.setdefault(order.asset,order.terms.market)!=order.terms.market:
@@ -1439,13 +1464,23 @@ async def execution_balance(grant, row, check, markets, *, reductions=False):
         positions = await inventory(client,grant.wallet,check,assets)
     inventory_by_asset = {p.asset:Decimal(p.shares) for p in positions}
     data["sell_approved"] = []
+    data["sale_unknown"] = []
     if reductions and data.get("_covered"):
         async with public_sdk.account_reader(check,grant) as service:
             for market in markets:
                 token = market["asset"]
-                if await optional_fact(lambda reader:public_sdk.sale_approved(
-                        reader,market,inventory_by_asset.get(token,Decimal(0))),service,check):
+                # This request identifies exactly one token. Shared inventory and
+                # authentication failures still invalidate the whole observation.
+                try:
+                    approved = await optional_fact(lambda reader:public_sdk.sale_approved(
+                        reader,market,inventory_by_asset.get(token,Decimal(0))),service,check)
+                except UnexpectedResponseError:
+                    check()
+                    approved = None
+                if approved is True:
                     data["sell_approved"].append(token)
+                elif approved is None:
+                    data["sale_unknown"].append(token)
     if any(inventory_by_asset.get(asset,Decimal(0))<Decimal(shares)
            for asset,shares in data["sell_commitments"].items()):
         raise private_failure()

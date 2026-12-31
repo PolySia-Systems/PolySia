@@ -59,9 +59,13 @@ class CandidateHandoff(unittest.TestCase):
             result = manager.start()
             self.addCleanup(manager.stop)
             return result
-        for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
+        for target in ("ops.check_host", "workspace.local_docker"):
             mocked(target)
+        self.lock = mocked("workspace.claim").return_value.__enter__.return_value
+        self.lock.fileno.return_value = 19
         mocked("ops.launcher_identity", return_value="9"*32)
+        self.inventory = mocked("workspace.inventory",return_value=({},set(),None))
+        self.owner = mocked("ops.select_profile")
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
         def selected(*args, **kwargs):
             # Record image load, child launches and status in one ordered command history.
@@ -80,36 +84,120 @@ class CandidateHandoff(unittest.TestCase):
     def install(self):
         return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination, PROJECT, "19200")
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_select_and_repeat_the_exact_candidate_without_loading_twice(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
         with redirect_stdout(StringIO()) as out:
             self.assertEqual(self.install(), 0)
-        command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
-        self.assertIn(f'${{s}}:{self.destination}/tools/connect.ps1', command)
-        self.assertIn(supply.digest(self.destination/"tools/connect.ps1")["sha256"], command)
-        self.assertIn(f" -Project {PROJECT} -Port 19200 -Installation {'9'*32}"
-                      f" -ReleaseDirectory {self.destination} -CreateShortcut }} finally", command)
+        self.assertIn("Workspace 99999999 / port 19200", out.getvalue())
+        self.assertIn(supply.digest(self.destination/"tools/connect.ps1")["sha256"], out.getvalue())
+        self.assertIn("Live available", out.getvalue())
         self.assertNotIn("Updater", out.getvalue())
         self.assertEqual(self.destination.joinpath("polysia/release.txt").read_text(), REVISION)
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
         command = [sys.executable, "-B", str(self.destination/"tools/ops.py"), "install", "--image-id", IMAGE]
         self.assertEqual(self.load.call_args.args[0], command)
+        child = self.load.call_args.kwargs
+        self.assertEqual(child["pass_fds"], (self.lock.fileno(),))
+        self.assertEqual(child["env"]["POLYSIA_INSTALL_LOCK"], str(self.lock.fileno()))
+        setup = dict(installation=child["env"]["POLYSIA_SETUP_ID"],instance=child["env"]["POLYSIA_SETUP_INSTANCE"])
+        self.owner.assert_called_once_with(PROJECT,"19200",["live"],directory=self.destination,
+            candidate=dict(image=IMAGE,revision=REVISION,receipt=self.proof_digest,setup=setup,pending=ANY))
         self.assertEqual(self.install(), 0)
         self.assertEqual([call.args[0] for call in self.load.call_args_list[1:]], [command, command])
         self.verify.assert_called_with(IMAGE, REVISION)
 
+    @patch.dict(os.environ, {}, clear=True)
+    def test_default_shortcut_follows_only_the_verified_selected_release(self):
+        project = "polysia-dev"
+        current = self.root/project/"current"
+        current.parent.mkdir()
+        original = Path.lstat
+        def stat(path):
+            info = original(path)
+            return info if path!=current else os.stat_result((*info[:4],0,*info[5:]))
+        with patch.object(workspace,"INSTALLATIONS",self.root), patch.object(Path,"lstat",stat), redirect_stdout(StringIO()):
+            target = current.parent/"releases"/REVISION
+            def install():
+                return supply.install_candidate(self.bundle,self.proof,self.proof_digest,current,project,"18765")
+            self.assertEqual(install(),0)
+            self.assertEqual(current.resolve(strict=True),target)
+            self.assertEqual(self.owner.call_args.kwargs["directory"],target)
+            self.assertEqual(install(),0)
+            current.unlink()
+            current.symlink_to(self.root)
+            with self.assertRaises(ops.InstallError):
+                install()
+            self.assertEqual(self.owner.call_count,2)
+
+    def test_disposable_candidate_never_selects_an_owner(self):
+        for flag in ("CI","POLYSIA_TEST_REVISION"):
+            with patch.dict(os.environ, {flag:"1"}, clear=True):
+                self.assertEqual(self.install(), 0)
+        self.owner.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
     def test_interrupted_child_can_retry_same_selection_without_reloading(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
-        self.load.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 130, 0)]
+        state = self.root/"state"
+        state.mkdir()
+        volumes,ids,network = self.inventory.return_value
+        container = "c"*64
+        launches = []
+        services = {}
+        self.enterContext(patch.object(workspace,"inspect_many",side_effect=lambda kind,names:
+                                    {name:services[name] for name in names}))
+        def create(command,**options):
+            if command[0]=="docker":
+                return subprocess.CompletedProcess(command,0)
+            env = options["env"]
+            launches.append((env["POLYSIA_SETUP_ID"],env["POLYSIA_SETUP_INSTANCE"],env["POLYSIA_PORT"]))
+            self.assertEqual(launches[0],launches[-1])
+            if len(launches)==1:
+                volumes[PROJECT+"_update-state"] = ("created",str(state))
+                return subprocess.CompletedProcess(command,130)
+            if len(launches)==2:
+                ids.add(container)
+                services[container] = dict(Config=dict(Labels={"io.polysia.setup":launches[0][0]}),Created="first")
+                (state/"data").write_text("held")
+            return subprocess.CompletedProcess(command,0)
+        self.load.side_effect = create
+        self.owner.side_effect = [InterruptedError,0]
         previous = os.umask(0)
         try:
             self.assertEqual(self.install(), 130)
         finally:
             os.umask(previous)
         self.assertFalse(self.destination.stat().st_mode & 0o022)
+        self.inspect.side_effect = None
+        with self.assertRaises(InterruptedError):
+            self.install()
+        pending = self.owner.call_args.kwargs["candidate"]["pending"]
+        self.assertEqual(pending.stat().st_mode & 0o777,0o600)
+        self.assertFalse((state/"owner-installation.json").exists())
+        proof = pending.read_bytes()
+        pending.unlink()
+        with self.assertRaisesRegex(ops.InstallError,"Unknown installation"):
+            self.install()
+        pending.write_bytes(proof)
+        pending.chmod(0o600)
+        with self.assertRaises(ops.InstallError):
+            supply.install_candidate(self.bundle,self.proof,self.proof_digest,self.destination,PROJECT,"19202")
+        volumes[PROJECT+"_update-state"] = ("replaced",str(state))
+        with self.assertRaises(ops.InstallError):
+            self.install()
+        volumes[PROJECT+"_update-state"] = ("created",str(state))
+        services[container]["Config"]["Labels"]["io.polysia.setup"] = "0"*32
+        with self.assertRaises(ops.InstallError):
+            self.install()
+        services[container]["Config"]["Labels"]["io.polysia.setup"] = launches[0][0]
+        self.assertEqual(len(launches),2)
         self.assertEqual(self.install(), 0)
-        self.assertEqual(self.load.call_count, 3)
-        self.assertEqual(self.load.call_args_list[1].args[0], self.load.call_args_list[2].args[0])
+        self.assertEqual(len(launches),3)
+        self.assertEqual(launches[0][2],"19200")
+        self.assertEqual(self.owner.call_args_list[0],self.owner.call_args_list[1])
+        self.assertEqual((state/"data").read_text(),"held")
+        self.assertEqual([call.args[0] for call in self.load.call_args_list[1:]], [self.load.call_args.args[0]]*3)
 
     def test_foreground_interrupt_preserves_each_route_without_completing_setup(self):
         self.published_fixture()
@@ -139,6 +227,7 @@ class CandidateHandoff(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.inspect.assert_not_called()
         self.load.assert_not_called()
+        self.owner.assert_not_called()
 
     def test_wrong_source_revision_and_unsafe_existing_tree_refused(self):
         self.receipt["revision"] = "d"*40
@@ -289,7 +378,9 @@ class CandidateHandoff(unittest.TestCase):
                              for name in ("db", "app", "shadow-worker")})
             return IMAGE
 
-        def retry(args, *, cwd, env):
+        def retry(args, *, cwd, env, pass_fds):
+            self.assertEqual(pass_fds, ())
+            self.assertNotIn("POLYSIA_INSTALL_LOCK", env)
             with patch.dict(os.environ, env, clear=True), patch("ops.check_install", return_value=REVISION), \
                     patch("workspace.preflight", side_effect=selected), patch("ops.compose", return_value="nobody"), \
                     patch("ops.status", return_value=dict(ready=True, release={"source_revision": REVISION})), \
@@ -330,11 +421,9 @@ class CandidateHandoff(unittest.TestCase):
             self.assertEqual(self.published_install(), 0)
             self.assertTrue(json.loads(marker.read_bytes())["complete"])
             self.assertEqual(out.getvalue().count("Ready"), 1)
-            command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
-            self.assertIn(f'${{s}}:{self.host}/{PROJECT}/current/tools/connect.ps1', command)
-            self.assertIn(supply.digest(target/"tools/connect.ps1")["sha256"], command)
-            self.assertIn(f" -Project {PROJECT} -Port 18765 -Installation {'9'*32} -CreateShortcut }} finally", command)
-            self.assertNotIn("-ReleaseDirectory", command)
+            self.assertIn("Workspace 99999999 / port 18765", out.getvalue())
+            self.assertIn(supply.digest(target/"tools/connect.ps1")["sha256"], out.getvalue())
+            self.assertNotIn("Live available", out.getvalue())
         self.load.return_value = subprocess.CompletedProcess([], 1)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(self.published_install(), 1)
@@ -727,105 +816,20 @@ class ExactInstallImage(unittest.TestCase):
 
 
 class PrivateLauncherContract(unittest.TestCase):
-    def test_first_connection_fetches_only_the_pinned_launcher_and_reuses_it(self):
-        # Exercise the exact server-emitted command, not a reconstruction of its steps.
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            source = root/"release"
-            (source/"tools").mkdir(parents=True)
+    def test_first_connection_uses_the_matching_package_without_downloading_code(self):
+        with tempfile.TemporaryDirectory() as scratch, patch("ops.launcher_identity", return_value="a"*32):
+            source = Path(scratch)
+            (source/"tools").mkdir()
             launcher = source/"tools/connect.ps1"
-            launcher.write_text("""
-param($Server,$Project,$Port,$Installation,$ReleaseDirectory,[switch]$CreateShortcut,[switch]$VerifyOnly)
-if ($env:POLICY_MODE -eq 'explicit') { throw 'Simulated policy refusal' }
-[IO.File]::AppendAllText($env:EVENTS, ("run " + (@($Server,$Project,$Port,$Installation,$ReleaseDirectory,
-    [string]$CreateShortcut,[string]$VerifyOnly) -join " ") + [Environment]::NewLine))
-""", encoding="utf-8")
-            target = "9"*32
-            with patch("ops.launcher_identity", return_value=target):
-                command = ops.connection_command(PROJECT, "65535", source)
-                verify = ops.connection_command(PROJECT, "65535", source, verify_only=True)
-            events = root/"events"
-            cache = root/"laptop user"/"PolySia"
-            saved = cache/("connect-"+supply.digest(launcher)["sha256"]+".ps1")
-            receiver = root/"receiver.ps1"
-            fixture = """
-$ErrorActionPreference = 'Stop'
-function Read-Host { return $env:SSH_TARGET }
-function Get-ExecutionPolicy {
-    param([switch]$List)
-    if ($List) {
-        return [pscustomobject]@{ExecutionPolicy=if ($env:POLICY_MODE -eq 'explicit') {'Restricted'} else {'Undefined'}}
-    }
-    if ($env:POLICY_MODE) { return 'Restricted' }
-    return 'Unrestricted'
-}
-function Set-ExecutionPolicy {
-    param($Scope,$ExecutionPolicy,[switch]$Force)
-    [IO.File]::AppendAllText($env:EVENTS, ("policy $Scope $ExecutionPolicy" + [Environment]::NewLine))
-}
-function scp.exe {
-    [IO.File]::AppendAllText($env:EVENTS, ("copy " + ($args -join " ") + [Environment]::NewLine))
-    if ($env:TRANSFER -eq 'corrupt') { [IO.File]::WriteAllText($args[-1], 'untrusted content') }
-    else { [IO.File]::Copy($env:LAUNCHER, $args[-1]) }
-    $global:LASTEXITCODE = if ($env:TRANSFER -eq 'fail') { 1 } else { 0 }
-}
-"""
-            for mode, ssh, statement, success in (
-                    ("corrupt", "fixture", command, False), ("fail", "fixture", command, False),
-                    ("ok", "-oProxyCommand=bad", command, False),
-                    ("ok", "root@192.0.2.10", command, True), ("ok", "root@192.0.2.10", command, True),
-                    ("ok", "root@192.0.2.10", verify, True)):
-                with self.subTest(mode=mode, ssh=ssh, verify=statement==verify):
-                    before = events.read_text().splitlines() if events.exists() else []
-                    receiver.write_text(fixture + statement, encoding="utf-8")
-                    result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
-                                            env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET=ssh,
-                                                     LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER=mode),
-                                            cwd=root, capture_output=True, text=True, timeout=15)
-                    self.assertEqual(result.returncode == 0, success, result.stderr)
-                    observed = (events.read_text().splitlines() if events.exists() else [])[len(before):]
-                    if ssh.startswith("-"):
-                        self.assertEqual(observed, [])
-                    elif success:
-                        copies = [line for line in observed if line.startswith("copy ")]
-                        self.assertEqual(len(copies), int(not any(line.startswith("run ") for line in before)))
-                        if copies:
-                            self.assertIn("StrictHostKeyChecking=yes", copies[0])
-                            self.assertIn(f"{ssh}:{source}/tools/connect.ps1", copies[0])
-                        self.assertEqual(observed[-1], f"run {ssh} {PROJECT} 65535 {target} {source} "
-                                                       + ("False True" if statement == verify else "True False"))
-                        self.assertEqual(saved.read_bytes(), launcher.read_bytes())
-                    else:
-                        self.assertEqual(len(observed), 1)
-                        self.assertTrue(observed[0].startswith("copy "))
-                        self.assertFalse(saved.exists())
-                    self.assertEqual(list(cache.glob("*.ps1")), [saved] if saved.exists() else [])
-            for policy, success in (("default", True), ("explicit", False)):
-                with self.subTest(policy=policy):
-                    before = events.read_text().splitlines()
-                    receiver.write_text(fixture + command, encoding="utf-8")
-                    result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
-                                            env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET="fixture",
-                                                     LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER="ok",
-                                                     POLICY_MODE=policy), cwd=root, capture_output=True, text=True, timeout=15)
-                    self.assertEqual(result.returncode == 0, success, result.stderr)
-                    observed = events.read_text().splitlines()[len(before):]
-                    if success:
-                        self.assertEqual(observed[0], "policy Process RemoteSigned")
-                        self.assertTrue(observed[1].startswith("run "))
-                        self.assertEqual(observed[2:], ["policy Process Undefined"])
-                    else:
-                        self.assertEqual(observed, [])
-            saved.write_bytes(b"unexpected local file")
-            before = events.read_bytes()
-            receiver.write_text(fixture + command, encoding="utf-8")
-            result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
-                                    env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET="fixture",
-                                             LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER="ok"),
-                                    cwd=root, capture_output=True, text=True, timeout=15)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(events.read_bytes(), before)
-            self.assertEqual(saved.read_bytes(), b"unexpected local file")
+            with self.assertRaises(OSError):
+                ops.launcher_details(PROJECT, "65535", source)
+            launcher.write_bytes((ops.ROOT/"tools/connect.ps1").read_bytes())
+            proof = ops.launcher_details(PROJECT, "65535", source)
+            self.assertIn(supply.digest(launcher)["sha256"], proof)
+            self.assertNotIn("scp.exe", proof)
+            self.assertNotIn("a"*32, proof)
+            launcher.write_bytes(b"changed")
+            self.assertNotEqual(proof, ops.launcher_details(PROJECT, "65535", source))
 
     def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
         import re
@@ -833,11 +837,24 @@ function scp.exe {
         # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
         # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
-            copy = (Path(directory) / ("long local path " * 11)
+            # Windows PowerShell checks the full local path before loading a script.
+            length = min(176, 166 - len(directory)) if os.name == "nt" else 176
+            copy = (Path(directory) / ("long local path " * 11)[:length].rstrip()
                     / ("connect-O'B\u2018\u2019\u201a\u201b rien-" + "0" * 50 + ".ps1"))
             copy.parent.mkdir()
+            for name in ("ops.py","workspace.py","release_supply.py","release_update.py"):
+                (copy.parent/name).touch()
+            modules = Path(directory)/"polysia"
+            modules.mkdir()
+            for name in ("__init__.py","lifetime.py"):
+                (modules/name).touch()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
+                            .replace("[Microsoft.VisualBasic.Interaction]", "[Prompt]")
+                            .replace("function Select-InstallArchive(", "function Unused-SelectArchive(")
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
+                            .replace("function Start-PrivateTunnel(", "function Unused-PrivateTunnel(")
+                            .replace("function Write-WalletInput {", "function Unused-WalletInput {")
+                            .replace("function Read-ConnectionReply {", "function Unused-ConnectionReply {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
                             .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
             pinned_name = "connect-" + supply.digest(copy)["sha256"] + ".ps1"
@@ -851,7 +868,7 @@ function scp.exe {
         conflicts = ("alias", "unrelated", "other-directory", "arguments-case", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/" + "long-release-" * 8 + "Release")
-                               for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "busy", "decline",
+                               for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "changed-key", "busy", "decline",
                                          "retry", "changed", "limited", "cancel", "close")]
                               + [("", m) for m in ports] + [("/tmp/../other", "invalid"), ("", "edited")])
         target = "a"*32
@@ -864,6 +881,10 @@ function scp.exe {
                 if mode in ("invalid", "busy"):
                     self.assertEqual(events, [])
                     continue
+                if mode == "changed-key":
+                    self.assertEqual(len(events), 1)
+                    self.assertIn("StrictHostKeyChecking=yes", events[0])
+                    continue
                 if mode == "overflow":
                     self.assertEqual(len(events), 1)
                     self.assertIn("Omit -Monitoring", events[0])
@@ -874,7 +895,8 @@ function scp.exe {
                 if mode in ("default", "last-pair"):
                     forward += f" -L 127.0.0.1:{port+1}:127.0.0.1:{port+1}"
                 alias = "other" if mode == "alias" else "fixture"
-                self.assertTrue(events[0].endswith(forward + " " + alias))
+                operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
+                self.assertTrue(events[0].endswith(forward + f" {alias} env {env} python3 -B {operator} execution channel"))
                 self.assertEqual(events[-1], "closed")
                 if mode == "edited":
                     self.assertEqual(len(events), 3)
@@ -891,7 +913,8 @@ function scp.exe {
                     self.assertEqual(events[1], "inspect")
                     self.assertIn(f"PolySia {project} aaaaaaaa.lnk", events[-2])
                     self.assertIn("off the desktop", events[-2])
-                    self.assertIn("verified connection command", events[-2])
+                    self.assertIn("verified launcher", events[-2])
+                    self.assertIn("matching the installed release", events[-2])
                     continue
                 operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
                 expected = []
@@ -919,8 +942,9 @@ function scp.exe {
                 elif mode not in ("wrong", "decline"):
                     expected.extend([observe, f"docker exec {project}-app-1 python -m polysia.api.owner issue",
                                      "open http://127.0.0.1:19821/"] * (3 if mode == "retry" else 1))
-                if mode in ("open", "recover"):
-                    expected.append(f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow")
+                if mode in ("open", "recover","cancel"):
+                    expected.append(f"connect {target} {'b'*40}")
+                    expected.append("input cancelled" if mode=="cancel" else "one protected input")
                 if mode == "changed":
                     self.assertIn("Stop and verify", events[-2])
                     expected.append(events[-2])

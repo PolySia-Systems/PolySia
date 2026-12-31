@@ -74,6 +74,9 @@ export function useOrders(subject: api.Subject) {
     book?.revision,
     book?.ready,
     book?.paused,
+    book?.restriction,
+    book?.exit_turnover,
+    book?.exit_coverage,
     book?.stopped,
     book?.members,
     book?.manual,
@@ -102,7 +105,8 @@ export function useOrders(subject: api.Subject) {
       ? approved
       : undefined
   const review = useAction(async (instruction: api.OrderRequest["instruction"]) => {
-    if (!book || !key || reference.current(key) !== "") return
+    if (!book || !key || reference.current(key) !== "")
+      throw new Error("Check the original approval before reviewing another order.")
     setRetired("")
     discard()
     const pending = generation.current

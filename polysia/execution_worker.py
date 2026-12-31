@@ -15,13 +15,13 @@ from polysia.foundation import connect, installed_release, live_profile, order_c
 def require_transport():
     if live_profile():
         with connect() as db:
-            execution.require(order_capability(db),"Live binding changed. Return to Shadow.")
+            execution.require(order_capability(db),"Live binding changed. Verify the installation and current release.")
     else:
         execution.require({name for _,name in socket.if_nameindex()}=={"lo"},
                           "Only an isolated rehearsal can run in Shadow")
 
 
-def native_node(grant,secret,quotes):
+def native_node(grant,secret,quotes,*,future=False):
     """Reuse the admitted signer's client across the exact reviewed instruments."""
     require_transport()
     from nautilus_trader.adapters import polymarket as p
@@ -30,7 +30,8 @@ def native_node(grant,secret,quotes):
     from nautilus_trader.model import InstrumentId, TraderId
 
     instruments = {q.asset: InstrumentId.from_str(q.condition+"-"+q.asset+".POLYMARKET") for q in quotes}
-    execution.require(0 < len(instruments) == len(quotes) <= execution.access.SCOPE_LIMIT
+    execution.require((not quotes if future else bool(quotes))
+                      and len(instruments) == len(quotes) <= execution.access.SCOPE_LIMIT
                       and all(q.protocol == "v2" and execution.condition_key(q.condition)
                               and execution.token_id(q.asset) for q in quotes), "Check authorized outcomes")
     scope = p.PolymarketInstrumentProviderConfig(load_ids=list(instruments.values()))
@@ -40,7 +41,7 @@ def native_node(grant,secret,quotes):
         funder=grant.wallet,signature_type=p.PolymarketSignatureType.Poly1271,
         signer_type=p.PolymarketSignerType.Owner,max_retries=0,heartbeat_enabled=False,http_timeout_secs=3)
     data = p.PolymarketDataClientConfig(
-        instrument_config=scope, auto_load_missing_instruments=False,
+        instrument_config=scope, auto_load_missing_instruments=future,
         resolve_poll_enabled=False, subscribe_new_markets=False, update_instruments_interval_mins=None, http_timeout_secs=3)
     builder = LiveNode.builder("PolySia",TraderId("POLYSIA-001"),Environment.LIVE)
     builder = builder.add_data_client("POLYMARKET",p.PolymarketDataClientFactory(),data)
@@ -69,7 +70,7 @@ def supervise(root, stopping):
 
 
 def sessions(clock, writer, revision, stopping):
-    """Only a host operator inside the worker can initiate an ephemeral signing scope."""
+    """Accept only the local protected operation from the verified launcher channel."""
     children = set()
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(host.control_address(writer))

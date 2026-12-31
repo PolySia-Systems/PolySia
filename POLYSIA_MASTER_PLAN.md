@@ -33,7 +33,7 @@ Official sources first; alternatives need measured benefit. Provider search/look
 
 ## 3. Application identity and Account Connections
 
-The private installation must identify itself before sign-in. A short-lived owner session permits workspace use. A separate advanced, protected input may verify an existing owner or delegated signer on a supported Deposit Wallet. Ask for the minimum evidence, disclose the credential's actual power and clear transient values. Recheck the grant and wallet at every boundary. No registration, new grant, implicit funding or financial authority follows from successful authentication.
+The private installation must identify itself before sign-in. A short-lived owner session permits workspace use. For Live, request an existing owner-controlled Deposit Wallet in Accounts and enter its owner credential only in the verified launcher. Keep delegated and independent reads separate. Carry the selected trader into a saved revision and review a bounded mandate for fixed or later eligible outcomes. Automatic copy requires explicit approval and expires independently of panel access. Ask for the minimum evidence, disclose the credential's actual power and clear transient values. Recheck the grant and wallet at every boundary. No registration, new grant, implicit funding or financial authority follows from successful authentication.
 
 Login, public watch, trading wallet, signer, permission and readiness are distinct; Account Connections owns authorization/verification/recovery, not strategies or economics. Require actual intended wallet and grant scope/expiry (cancel permission exceeds read-only); different test account, login or adapter not proof. No default manual key copying, unproven one-click claim or root-key workaround.
 

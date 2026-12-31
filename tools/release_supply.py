@@ -259,11 +259,15 @@ def select_source(source, target, *, operator=False):
         source.rename(target)
 
 
-def install_selected(directory, env, image):
+def install_selected(directory, env, image, *, lock=None):
     """Leave the workspace result to the child and route-specific recovery to its caller."""
     from ops import present
     command = [sys.executable, "-B", str(directory/"tools/ops.py"), "install", "--image-id", image]
-    with subprocess.Popen(command, cwd=directory, env=env) as child:
+    descriptors = ()
+    if lock is not None:
+        descriptors = (lock.fileno(),)
+        env = dict(env, POLYSIA_INSTALL_LOCK=str(descriptors[0]))
+    with subprocess.Popen(command, cwd=directory, env=env, pass_fds=descriptors) as child:
         try:
             result = child.wait()
             if result != -signal.SIGINT:
@@ -279,10 +283,120 @@ def install_selected(directory, env, image):
     return 130
 
 
+def setup_origin(path, project, port, destination, inventory, candidate, *, starting=False):
+    """Keep creation evidence outside the selected tree and all restorable data."""
+    from uuid import uuid4
+    import workspace
+    from ops import monitoring_port
+    from release_update import write_json
+
+    volumes, ids, network = inventory
+    directory = destination.lstat()
+    selection = dict(project=project, port=str(port), monitor=monitoring_port(port),
+                     directory=str(destination), device=directory.st_dev, inode=directory.st_ino,
+                     **{key:candidate[key] for key in ("image","revision","receipt")})
+    reason = "The original setup, storage and ports must match. Check the verified installation."
+    if not os.path.lexists(path):
+        workspace.require(starting and not any(inventory),
+                          "Unknown installation. Check the original owner setup before continuing.")
+        record = dict(selection=selection, installation=uuid4().hex, instance=str(uuid4()), resources={})
+        write_json(path, record, 0o600)
+    else:
+        try:
+            operator_owned(path)
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_size <= 8192)
+            record = json.loads(path.read_bytes(), object_pairs_hook=fields)
+            require(record.keys() == {"selection","instance","installation","resources"}
+                    and record["selection"] == selection and isinstance(record["resources"],dict))
+            require(re.fullmatch(r"[a-f0-9]{32}",record["installation"])
+                    and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",record["instance"]))
+        except (AttributeError, OSError, TypeError, ValueError, RecursionError) as error:
+            raise workspace.InstallError(reason) from error
+    setup = {key:record[key] for key in ("instance","installation")}
+    workspace.require(candidate.get("setup",setup) == setup, reason)
+    resources = {}
+    for name,(created,mount) in volumes.items():
+        info = Path(mount).lstat()
+        workspace.require(stat.S_ISDIR(info.st_mode), reason)
+        resources[name] = [created,mount,info.st_dev,info.st_ino]
+    if network:
+        resources["network"] = network["Id"]
+    for cid,service in workspace.inspect_many("container",ids).items():
+        labels = service["Config"].get("Labels") or {}
+        workspace.require(labels.get("io.polysia.setup") == setup["installation"], reason)
+        resources["container:"+cid] = service["Created"]
+    workspace.require(all(key in resources and resources[key]==value
+                          for key,value in record["resources"].items()), reason)
+    if resources != record["resources"]:
+        write_json(path, dict(record,resources=resources), 0o600)
+    candidate["setup"] = setup
+
+
+def existing_owner(project, port, destination, inventory, candidate, pending):
+    """Reopening the same verified release must not recreate services or change controls."""
+    import workspace
+    from ops import owner_contract, status
+
+    volume = inventory[0].get(project + "_update-state")
+    state = Path(volume[1]) if volume else None
+    contract = owner_contract()
+    workspace.require(not state or not os.path.lexists(state/"workspace-hold.json"),
+                      "Check the protected workspace hold before continuing.")
+    if not state or not os.path.lexists(state / contract.OWNER_FILE):
+        setup_origin(pending,project,port,destination,inventory,candidate,starting=True)
+        return False
+    record = contract.installation_record(state)
+    if os.path.lexists(pending):
+        setup_origin(pending,project,port,destination,inventory,candidate)
+        workspace.require(all(record.get(k)==v for k,v in candidate["setup"].items()),
+                          "The installation identity changed during setup.")
+    if record.get("role")=="owner" and record.get("revision")!=candidate["revision"]:
+        from release_update import Installation, UpdateError
+        contract.owner_binding(record,record["revision"],os.environ)
+        try:
+            site = Installation(project,int(port))
+            workspace.require(site.prepare("process") and site.state==state
+                              and site.release(candidate["revision"])==destination,
+                              "Verify the selected installation before returning.")
+            job = json.loads(site.manifest.read_bytes(),object_pairs_hook=fields)
+            site.check_owner_return(job,record,candidate["revision"],candidate["image"])
+        except (UpdateError,KeyError,TypeError,ValueError) as error:
+            raise workspace.InstallError("Check the original owner installation and completed update.") from error
+        candidate["previous"] = record
+        return False
+    workspace.require(record.get("role") in ("preparing","owner")
+                      and all(record.get(key) == candidate[key] for key in ("image","receipt","revision")),
+                      "Reopen the original verified candidate.")
+    if record["role"] == "preparing":
+        return False
+    binding = contract.installation_binding(state,candidate["revision"],os.environ)
+    services = {}
+    image = workspace.preflight(project,"reset",port,observed=services,directory=destination)
+    workspace.require(image == candidate["image"] and {"app","shadow-worker"} <= services.keys(),
+                      "The original application and worker must be present.")
+    pair = [services[name] for name in ("app","shadow-worker")]
+    if all("POLYSIA_LIVE_ENABLED=false" in service["Config"]["Env"] for service in pair):
+        return False
+    workspace.require(all("POLYSIA_LIVE_BINDING="+binding in service["Config"]["Env"]
+                          and "POLYSIA_LIVE_ENABLED=true" in service["Config"]["Env"] for service in pair),
+                      "Check the selected worker and installation.")
+    if not all(service["State"]["Running"] for service in pair):
+        from ops import compose
+        compose(project,"up","-d","--wait","--no-recreate","--no-build","--pull","never",
+                "app","shadow-worker",directory=destination)
+    observed = status(project,port,operational=True,handoff=True)
+    workspace.require(observed.get("ready") and observed.get("live_enabled")
+                      and observed.get("installation")==record["instance"].replace("-","")
+                      and observed.get("release",{}).get("source_revision")==candidate["revision"],
+                      "Check the original installation and worker in Operations.")
+    return True
+
+
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, fact, install_ready, line, phase, present, terminal
+    from ops import InstallError, check_host, fact, install_ready, line, owner_contract, phase, present, select_profile, terminal
 
     check_host()
     workspace.local_docker()
@@ -299,13 +413,29 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
         raise InstallError("Choose a protected operator-owned directory for the release.") from exc
     view = terminal(None, install=True)
     line(sys.stderr, "PolySia / Release", strong=True)
-    # Serialize selection of this release path; the child owns the separate project lock.
+    # Serialize release selection and retain the project lock through verified setup.
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             try:
                 with phase(view, "Verify and select candidate", quiet=True):
                     assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
-                    select_source(source, destination, operator=True)
+                    if destination == workspace.INSTALLATIONS/project/"current":
+                        # Use the existing selected-release layout and keep the shortcut stable.
+                        location = destination.parent/"releases"
+                        selected = location/receipt["revision"]
+                        if destination.is_symlink():
+                            require(destination.lstat().st_uid==0 and destination.resolve(strict=True)==selected)
+                            operator_parent(location)
+                            destination = selected
+                        elif not destination.exists():
+                            location.mkdir(mode=0o755,exist_ok=True)
+                            operator_parent(location)
+                            select_source(source, selected, operator=True)
+                            destination.symlink_to(selected,target_is_directory=True)
+                            destination = selected
+                            source = None
+                    if source is not None:
+                        select_source(source, destination, operator=True)
             except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
                 raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
             image, revision = receipt["image"], receipt["revision"]
@@ -321,15 +451,32 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
                 workspace.verify_image(image, revision)
         fact(sys.stderr, "Directory", destination, exact=True)
         print(file=sys.stderr, flush=True)
-        # The selected release owns the normal project lock, ownership checks and install.
-        # Do not publish or retag anything in the acquisition path.
         env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
-        result = install_selected(destination, env, image)
-        if result:
-            present("Retry", "Check status in the selected directory. After repair, reuse the same "
-                    "approved archives, digest, directory, project and ports.", stream=sys.stderr)
-            return result
-        return install_ready(project, port, directory=destination)
+        with workspace.claim(project) as lock:
+            inventory = workspace.inventory(project)
+            owner = not owner_contract().fixture_environment(env)
+            candidate = dict(image=image, revision=revision, receipt=evidence_digest)
+            pending = destination.parent/(".polysia-"+project+"-setup.json")
+            if owner and existing_owner(project,port,destination,inventory,candidate,pending):
+                return install_ready(project,port,directory=destination,owner=True)
+            env.pop("POLYSIA_SETUP_ID",None)
+            env.pop("POLYSIA_SETUP_INSTANCE",None)
+            if setup := candidate.get("setup"):
+                env.update(POLYSIA_SETUP_ID=setup["installation"], POLYSIA_SETUP_INSTANCE=setup["instance"])
+            try:
+                result = install_selected(destination, env, image, lock=lock)
+            finally:
+                if setup:
+                    setup_origin(pending,project,port,destination,workspace.inventory(project),candidate)
+            if result:
+                present("Retry", "Check status in the selected directory. After repair, reuse the same "
+                        "approved archives, digest, directory, project and ports.", stream=sys.stderr)
+                return result
+            if owner:
+                if setup:
+                    candidate["pending"] = pending
+                select_profile(project, port, ["live"], directory=destination,candidate=candidate)
+        return install_ready(project, port, directory=destination,owner=owner)
 
 
 def prepare(bundle, evidence, evidence_digest, old, destination):

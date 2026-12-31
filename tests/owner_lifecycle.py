@@ -184,7 +184,7 @@ class Market:
         if not previous or previous[1]:
             retirement = previous[0]["reference"] if previous else "first"
             if self.offered!=retirement:
-                scope = host.Scope(wallet=WALLET,slug="synthetic",outcome=0,asset="8090",maximum="80.00",fees="2.00",
+                scope = host.FixedScope(wallet=WALLET,slug="synthetic",outcome=0,asset="8090",maximum="80.00",fees="2.00",
                     per_order="12.00",entries=12,minutes=15,manual=not previous,automatic=bool(previous),reductions=True)
                 _,proof = session.prepared(scope,writer)
                 publish(owner.session+".permission",proof.model_dump(exclude_unset=True))
@@ -316,6 +316,294 @@ def verify():
         execution_recovery.verify(db,ledger,account["lifetime"],0,read_recovery.grants_at(db,account["lifetime"]))
         assert json.loads((root/"custody.json").read_text())==dict(snapshot(D("21.872960"),0),settlements=ids)
         print("Eight unique native orders, four closed lots, 0.777040 fees, 21.872960 pUSD, zero reserve")
+
+
+def connect_fixture(root):
+    """Run the actual worker stdin protocol with synthetic installation and route evidence."""
+    from polysia import execution_operator
+    isolated()
+    host.WRITER = Path(root)
+    def restriction(request):
+        assert request.url.path=="/api/geoblock"
+        return httpx.Response(200,json=dict(country="FI",blocked=False,ip="203.0.113.1"))
+    with sdk_wire(restriction), patch.object(execution_operator,"order_capability",return_value=True):
+        execution_operator.connect_owner()
+
+
+def future_market():
+    """Run the protected handoff and a single actor against the independent loopback venue."""
+    import fcntl
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from datetime import UTC
+    from http.server import ThreadingHTTPServer
+    from tempfile import TemporaryDirectory
+    from polysia import foundation, public_books, shadow_public, web
+    from polysia.api import accounts, owner as panel
+    from starlette.testclient import TestClient
+    from tests.native_receiver import CONDITION, Venue, start_venue
+
+    isolated()
+    sys.path.insert(0,str(Path.cwd()/"tools"))
+    import ops
+    import workspace
+    release = foundation.installed_release()
+    assert release["packages"]=={"nautilus-trader":"2.0.0rc12","polymarket-client":"0.25.0.dev2"}
+    with ExitStack() as stack:
+        root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.object(host,"WRITER",root))
+        writer = ref()
+        clock = stack.enter_context((root/"heartbeat").open("w"))
+        fcntl.flock(clock,fcntl.LOCK_EX)
+        clock.write(writer+"\n"+release["source_revision"])
+        clock.flush()
+        exchange = stack.enter_context(ThreadingHTTPServer(("127.0.0.1",0),Venue))
+        start_venue(exchange,None,"stream")
+        stack.callback(exchange.shutdown)
+        stack.callback(exchange.closed.set)
+        wallet = access.Provider(fence=execution.restrict_connection)
+        stack.callback(wallet.close)
+        with connect() as db:
+            lifetime = foundation.database_instance(db)
+            assert not db.execute("SELECT FROM account_access WHERE wallet=%s",(WALLET,)).fetchone()
+        target = lifetime.replace("-","")
+        login = panel.Owner(target,root/"panel")
+        app = web.application()
+        app.state.installed,app.state.owner = True,login
+        app.state.account_peer,app.state.order_host = wallet,host.Host()
+        operations = [ref(),ref()]
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(WALLET,))
+                db.execute("DELETE FROM account_access WHERE wallet=%s AND operation IN (%s,%s)",(WALLET,*operations))
+        stack.callback(cleanup)
+        leader = "0x77888888"+ref().replace("-","")
+        save_selection(dict(address=leader,name="Protected leader"))
+        draft = save_draft(dict(id=ref(),revision=0,name="Future market",address=leader,
+            budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution",
+            rules=dict(version=1,scope="all",clock="recorded",price_max="0.55")))
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=leader)
+        scope = host.FutureScope(wallet=WALLET,future=True,manual=False,automatic=True,reductions=False,
+            maximum="12.00",fees="0.50",per_order="5.05",entries=2,minutes=5)
+        revision = release["source_revision"]
+        project = os.environ["POLYSIA_TEST_PROJECT"]
+        supervisor = stack.enter_context(socket.socket(socket.AF_UNIX))
+        supervisor.bind(host.control_address(writer))
+        supervisor.listen(1)
+        supervisor.settimeout(12)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=3))
+        stopping = Event()
+        def heartbeat():
+            while not stopping.wait(.1):
+                os.utime(clock.fileno())
+        pool.submit(heartbeat)
+        stack.callback(stopping.set)
+        def preflight(name,action,port,*,observed):
+            assert (name,action,port)==(project,"prepare","18765")
+            for service in ("app","shadow-worker"):
+                observed[service] = dict(Id=service,HostConfig=dict(NetworkMode=project+"_default"),
+                    Config=dict(Env=["POLYSIA_EXECUTION_MODE=live","POLYSIA_LIVE_ENABLED=true"]))
+        def pickup(command,**options):
+            assert command==["docker","exec","app","python","-m","polysia.api.owner","pickup",target,revision]
+            row = panel.pickup(target,revision,login.directory)
+            try:
+                panel.pickup(target,revision,login.directory)
+            except ValueError:
+                return json.dumps(row).encode()+b"\n"
+            raise AssertionError("Replayed launcher pickup")
+        def worker(command,**options):
+            assert command==["docker","exec","-i","shadow-worker","python","-m","polysia.execution_operator","connect"]
+            return subprocess.Popen([sys.executable,"-c",
+                "import sys; from tests.owner_lifecycle import connect_fixture; connect_fixture(sys.argv[1])",
+                str(root)],**options)
+        docker = SimpleNamespace(check_output=pickup,Popen=worker,PIPE=subprocess.PIPE,
+            DEVNULL=subprocess.DEVNULL,SubprocessError=subprocess.SubprocessError)
+        def channel(endpoint):
+            # Only SSH transport, Docker inventory and exec placement are substituted.
+            with (endpoint, endpoint.makefile("rb") as source,
+                 patch.object(ops,"sys",SimpleNamespace(stdin=SimpleNamespace(buffer=source))),
+                 patch.object(ops,"print",lambda line,flush:endpoint.sendall((line+"\n").encode()),create=True),
+                 patch.object(ops,"subprocess",docker), patch.object(workspace,"preflight",preflight),
+                 patch.object(ops,"status",return_value=dict(ready=True,live_enabled=True,
+                    installation=target,release=dict(source_revision=revision)))):
+                return ops.connection_channel(project,"18765")
+        (root/"custody.json").write_text(json.dumps(dict(snapshot(D(12),0),wallet=WALLET,settlements=[])))
+        def read(request):
+            if request.url.path=="/api/geoblock":
+                return httpx.Response(200,json=dict(country="FI",blocked=False,ip="203.0.113.1"))
+            return wire(request)
+        stack.enter_context(sdk_wire(read))
+        async def public(_,method,**query):
+            if method=="get_market":
+                assert query=={"slug":"synthetic"}
+                result = SimpleNamespace(version="v2",slug="synthetic",condition_id=CONDITION,
+                    outcomes=SimpleNamespace(yes=SimpleNamespace(position_id="8090"),no=SimpleNamespace(position_id="8091")),
+                    state=SimpleNamespace(active=True,closed=False,archived=False,neg_risk=False,
+                                          accepting_orders=True,enable_order_book=True),
+                    trading=SimpleNamespace(fees_enabled=True,taker_delay_ms=0,minimum_order_size=D(1),
+                        minimum_tick_size=D(".01"),fee_schedule=SimpleNamespace(taker_only=True,rate=D(".01"),
+                                                                             rebate_rate=D(".15"),exponent=1)))
+            else:
+                assert method=="get_order_book" and query=={"asset_id":"8090"}
+                result = SimpleNamespace(asset_id="8090",condition_id=CONDITION,neg_risk=False,min_order_size=D(1),
+                    tick_size=D(".01"),timestamp=datetime.now(UTC),hash="book",
+                    asks=[SimpleNamespace(price=D(".50"),size=D(20))],bids=[SimpleNamespace(price=D(".49"),size=D(20))])
+            return result,session.now()
+        stack.enter_context(patch.object(public_books,"public_read",public))
+        def monitor(runner):
+            try:
+                subject = connected.result(timeout=10)
+                assert subject==runner.subject and not runner.universe and tunnel.fileno()==-1
+                assert runner.grant.wallet==WALLET and runner.grant.address.lower()==SIGNER.lower()
+                assert runner.owner.operation==operation
+                try:
+                    session.take_signing(remote,writer,message)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("Replayed signing request")
+                if previous:
+                    assert runner.limit.generation==2 and len(exchange.attempts)==1
+                    result.set_result(subject)
+                    return
+                assert not exchange.lookups and not exchange.attempts
+                peer = app.state.order_host.receiver(runner.subject)
+                assert peer.grant.monitor==writer and not peer.grant.assets and not exchange.attempts
+                time.sleep(.002)
+                market = venue.observation(peer,{draft["id"]:draft})
+                row = dict(market["signals"][draft["id"]],slug="synthetic",transaction="0x"+"7"*64,
+                           book=market["venue"]["book"])
+                async def missing(_,config,floor,inventory,*,needs_book):
+                    return [dict(row,asset=str(9000+i),slug="missing-"+str(i),
+                                 transaction="0x"+format(100+i,"064x")) for i in range(access.SCOPE_LIMIT)],False
+                with (patch.object(shadow_public,"activity_rows",missing),
+                      patch.object(public_books,"public_read",side_effect=TimeoutError) as failed):
+                    runner.observe(peer,False)
+                assert failed.await_count==access.SCOPE_LIMIT and not runner.universe and not runner.selections
+                assert len(runner.coverage.waiting)==access.SCOPE_LIMIT and not exchange.attempts
+                assert all(w.reason=="market" for w in runner.coverage.waiting)
+                async def activity(_,config,floor,inventory,*,needs_book):
+                    assert config["leader"]==leader and needs_book(row)
+                    outside = dict(row,leader="0x"+"f"*40,asset="8091",outcome_index=1)
+                    assert not needs_book(outside)
+                    expensive = dict(row,asset="8091",outcome_index=1,price="0.65",transaction="0x"+"6"*64)
+                    return [outside,expensive,row],False
+                with patch.object(shadow_public,"activity_rows",activity):
+                    runner.observe(peer,False)
+                assert list(runner.universe)==list(runner.selections)==["8090"]
+                assert [(w.asset,w.reason) for w in runner.coverage.waiting]==[("8091","market")]
+                assert len(runner.snapshot.admissions)==1 and not exchange.attempts
+                assert session.decide(peer,runner.snapshot,False)==[]
+                pending = orders.pending(writer=writer)
+                if not pending:
+                    with connect() as db:
+                        skipped = db.execute("""SELECT evidence#>>'{skip,reason}' FROM execution_events
+                            WHERE wallet=%s AND evidence->>'kind'='copy_skip'""",(WALLET,)).fetchall()
+                    raise AssertionError(("Missing reservation",skipped))
+                identity, = pending
+                exchange.identity = identity
+                with connect() as db:
+                    status,approved = execution.original(db,runner.subject,identity)
+                    assert status=="reserved" and D(approved["reserve"])==D("5.05")
+                    assert approved["admission"]==runner.snapshot.admissions[0] and approved["writer"]==writer
+                    assert approved["venue"]["signal"]["leader"]==leader
+                assert runner.refresh()
+                deadline = time.monotonic()+7
+                while time.monotonic()<deadline:
+                    with connect() as db:
+                        receipt = execution.latest_link(db,runner.subject,identity)
+                    if receipt:
+                        break
+                    time.sleep(.05)
+                assert receipt and receipt["venue_order"]==exchange.accepted
+                assert receipt["review"]==execution.approval_stamp(lifetime,approved)
+                assert execution.native_fills(approved,receipt)=={exchange.trade:(D(10),D(".50"),D(".025"))}
+                assert exchange.lookups and all(CONDITION in query for query in exchange.lookups)
+                attempt, = exchange.attempts
+                assert attempt["status"]=="uncertain" and D(attempt["reserve"])==D("5.05")
+                assert (attempt["wallet"],attempt["token"],attempt["maker"],attempt["taker"],attempt["signature"])==(
+                    WALLET,"8090","5000000","10000000",3)
+                result.set_result(subject)
+            except BaseException as error:
+                result.set_exception(error)
+        stack.enter_context(patch.object(session.Session,"watch",monitor))
+        def factory(grant,secret,instruments,*,future):
+            assert not instruments and future and secret==SYNTHETIC and grant.wallet==WALLET
+            return order_fixture.routed_node(exchange.server_port,grant,secret,instruments,future=True)
+        def finish():
+            with tunnel, tunnel.makefile("rb") as replies:
+                assert replies.readline(16)==b"ready\n"
+                tunnel.sendall(SYNTHETIC.encode()+b"\n")
+                assert replies.readline(16)==b"review\n"
+                receipt = access.ConnectionReceipt.model_validate(post("finish-live-connection",ticket))
+                row = receipt.account
+                assert row.wallet==WALLET and wallet._grant(row).address.lower()==SIGNER.lower()
+                assert browser.post("/api/finish-live-connection",json=ticket).status_code==409
+                subject = access.Subject(lifetime=lifetime,wallet=WALLET,session=row.session,revision=row.revision)
+                plan = dict(subject=subject.model_dump(),maximum="12.00",fees="0.50",
+                            automatic=True,future=True,members=[member])
+                review = post("allocation-review",plan)
+                if previous:
+                    assert row.session!=previous.session and not review.get("permission")
+                    book = post("orders",plan["subject"])
+                    assert book["paused"] and not book["ready"] and len(book["records"])==1
+                    held, = book["records"]
+                    assert held["status"]=="uncertain" and D(held["reserve"])==D("5.05")
+                else:
+                    assert review["permission"]["future"] and not exchange.attempts
+                    approval = dict(plan=plan,reference=review["reference"],request=ref(),
+                                    mandate=review["permission"]["mandate"])
+                    assert post("allocation-confirm",approval)["mandate"]==approval["mandate"]
+                assert browser.post("/api/sign-out").status_code==200
+                assert browser.post("/api/orders",json=plan["subject"]).status_code==403
+                browser.close()
+                tunnel.shutdown(socket.SHUT_WR)
+                assert replies.read(1)==b"" and relay.result(timeout=2)==0
+            assert all(SYNTHETIC.encode() not in path.read_bytes() for path in root.rglob("*") if path.is_file())
+            return subject
+        previous = None
+        for operation in operations:
+            browser = TestClient(app,base_url="http://localhost",headers={"origin":"http://localhost"})
+            def post(route,body):
+                response = browser.post("/api/"+route,json=body)
+                assert response.status_code==200,(route,response.status_code)
+                return response.json()
+            _,code = panel.issue(login.directory)
+            signed = post("sign-in",dict(installation=target,code=code))
+            browser.headers.update({"Authorization":"Bearer "+signed["bearer"],"X-PolySia-Installation":target})
+            if previous:
+                held, = post("orders",previous.model_dump())["records"]
+                assert held["status"]=="uncertain" and D(held["reserve"])==D("5.05")
+            plan = host.ConnectionPlan(lifetime=lifetime,operation=operation,scope=scope,replace=previous)
+            with patch.object(accounts,"order_capability",return_value=True):
+                ticket = post("live-connection",plan.model_dump(exclude_none=True))
+            tunnel,endpoint = socket.socketpair()
+            tunnel.settimeout(12)
+            endpoint.settimeout(15)
+            relay = pool.submit(channel,endpoint)
+            tunnel.sendall(f"connect {target} {revision}\n".encode())
+            result = Future()
+            with supervisor.accept()[0] as remote:
+                message = (root/"connect.pending").read_bytes()
+                request = host.SigningRequest.model_validate_json(message)
+                assert request.operation==operation and request.writer==writer
+                assert request.signer==(SIGNER.lower() if previous else None)
+                for change in (dict(writer=ref()),dict(session=ref()),dict(panel="d"*64)):
+                    try:
+                        session.take_signing(remote,writer,request.model_copy(update=change).model_dump_json().encode())
+                    except execution.Withheld:
+                        pass
+                    else:
+                        raise AssertionError("Mismatched connection accepted")
+                connected = pool.submit(finish)
+                session.serve(remote,writer,factory)
+                previous = result.result(timeout=1)
+        assert len(exchange.attempts)==1
 
 
 if __name__=="__main__":

@@ -310,10 +310,10 @@ def compose_args(project, directory, *overrides):
     return [*args, "--project-name", project]
 
 
-def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None, overrides=()):
+def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None, overrides=(), directory=ROOT):
     result = subprocess.run(
-        [*compose_args(project, ROOT, *overrides), *args],
-        cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
+        [*compose_args(project, directory, *overrides), *args],
+        cwd=directory, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
         stderr=stderr if stderr is not None else (subprocess.DEVNULL if quiet else None),
         text=True,
     )
@@ -637,11 +637,11 @@ def host_sample(project, port, target):
 
 
 def return_to_installation(project, port, target):
-    """Called under the project claim. Only a previously enrolled Shadow stack may start."""
+    """Restart only the same verified containers. A new worker cannot inherit a signer."""
     from workspace import preflight, require, small_file, docker
 
     services = {}
-    preflight(project, "start", port, observed=services)
+    preflight(project, "reset", port, observed=services)
     require(re.fullmatch("[a-f0-9]{32}", target) and set(services) == {"db", "app", "shadow-worker"},
             "Use the original installation shortcut or check the matching release on the host.")
     app, worker, db = (services[key] for key in ("app", "shadow-worker", "db"))
@@ -659,7 +659,20 @@ def return_to_installation(project, port, target):
                         "SELECT replace(instance_id::text,'-','') FROM public.schema_metadata")
         require(actual == target, "Database identity differs. Keep the app stopped and inspect recovery.")
     verify_database()
-    start(project, port, None)
+    if "POLYSIA_LIVE_ENABLED=true" in app["Config"]["Env"]:
+        contract = owner_contract()
+        revision = (ROOT/"polysia/release.txt").read_text(encoding="ascii").strip()
+        with maintenance_window(services) as state:
+            binding = contract.installation_binding(state, revision, os.environ)
+            record = contract.installation_record(state)
+            require(record["instance"].replace("-","")==target and all(
+                service["Image"]==record["image"] and "POLYSIA_LIVE_BINDING="+binding in service["Config"]["Env"]
+                and "POLYSIA_LIVE_ENABLED=true" in service["Config"]["Env"] for service in (app,worker)),
+                "The saved installation or worker changed. Check verified setup.")
+        compose(project,"up","-d","--wait","--no-recreate","--no-build","--pull","never","app","shadow-worker")
+    else:
+        require("POLYSIA_LIVE_ENABLED=false" in worker["Config"]["Env"], "Worker settings differ.")
+        start(project, port, None)
     verify_database()
 
 
@@ -711,7 +724,7 @@ def maintenance_window(services):
         except BlockingIOError:
             raise InstallError("Work is still in progress. Inspect obligations and review again.") from None
         require(not os.path.lexists(state/"workspace-hold.json"), "Check maintenance before stopping.")
-        yield
+        yield state
     finally:
         os.close(fd)
 
@@ -724,7 +737,7 @@ def review_stop(project, port, confirmation, view):
     services = {}
     preflight(project, "prepare", port, observed=services)
     require(nontrading_status(status(project, port, operational=True)),
-            "Return to the verified Shadow profile before stopping the workspace.")
+            "Halt Live, reconcile outstanding activity and enter operator maintenance before shutdown.")
     # A local settlement alone does not establish external custody or a safe handover.
     query = f"""SELECT replace(instance_id::text,'-',''),send_revision,
         (SELECT coalesce(max(seq),0) FROM execution_events),
@@ -845,7 +858,7 @@ def status_command(project, port, *, as_json=False):
 
 
 def launcher_identity(project, port, directory):
-    """Bind the copy-ready command to the selected, running workspace."""
+    """Verify the release and identity before reporting installation readiness."""
     revision = (directory / "polysia/release.txt").read_text(encoding="ascii").strip()
     state = status(project, port, operational=True, handoff=True)
     release = state.get("release")
@@ -857,72 +870,34 @@ def launcher_identity(project, port, directory):
             or not (state.get("ready") is True or limited) or state.get("core_ready") is not True
             or not (nontrading_status(state) or state.get("mode") == "live" and state.get("live_enabled") is True)
             or not isinstance(target, str) or not re.fullmatch(r"[a-f0-9]{32}", target)):
-        raise InstallError("Verify the selected running workspace before requesting its laptop command.")
+        raise InstallError("Check the selected running workspace before opening the launcher.")
     return target
 
 
-def connection_command(project, port, directory, *, stable=False, verify_only=False):
-    """Use only the existing launcher, OpenSSH and PowerShell's native file checks."""
+def launcher_details(project, port, directory):
     from hashlib import sha256
-    from workspace import INSTALLATIONS
-
-    remote = INSTALLATIONS / project / "current" if stable else directory
-    if not valid_target(project, port, directory) or not valid_target(project, port, remote):
+    if not valid_target(project, port, directory):
         raise InstallError("Use the matching release at a shell-safe absolute path.")
     target = launcher_identity(project, port, directory)
     digest = sha256((directory / "tools/connect.ps1").read_bytes()).hexdigest()
-    # The pin comes from the verified selected release, not from the download.
-    # Cache by content; do not overwrite a different file or other installations' launchers.
-    command = (
-        "& { $ErrorActionPreference='Stop'; $s=Read-Host 'Verified SSH target (alias or user@host)'; "
-        r"if ($s -cnotmatch '\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z') "
-        "{ throw 'Enter a verified SSH alias or user@host.' }; "
-        f"$h='{digest}'; "
-        "$d=Join-Path $env:LOCALAPPDATA 'PolySia'; "
-        '$p=Join-Path $d "connect-$h.ps1"; '
-        "$null=New-Item -ItemType Directory -Force -Path $d; "
-        "if (!(Test-Path -LiteralPath $p)) { "
-        "$t=Join-Path $d ([guid]::NewGuid().ToString()+'.ps1'); "
-        "try { & scp.exe -B -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 "
-        '-o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ClearAllForwardings=yes '
-        f'"${{s}}:{remote}/tools/connect.ps1" $t; '
-        "if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash -ine $h) "
-        "{ throw 'Launcher transfer or checksum failed. Check SSH and the trusted server command.' }; "
-        "[IO.File]::Move($t,$p) } finally { [IO.File]::Delete($t) } }; "
-        "if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine $h) "
-        '{ throw "Saved launcher checksum differs. Do not run it. Move $p aside and retry." }; '
-        "$defaultPolicy=(Get-ExecutionPolicy) -eq 'Restricted' -and "
-        "-not (Get-ExecutionPolicy -List | Where-Object { $_.ExecutionPolicy -ne 'Undefined' }); "
-        "try { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; "
-        f"& $p -Server $s -Project {project} -Port {int(port)} -Installation {target}"
-    )
-    if not stable:
-        command += f" -ReleaseDirectory {directory}"
-    command += " -VerifyOnly" if verify_only else " -CreateShortcut"
-    return command + " } finally { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Undefined -Force } } }"
+    return f"Workspace {target[-8:]} / port {port} / tools/connect.ps1 SHA-256 {digest}"
 
 
-def print_connection(command):
-    line(sys.stdout, "Laptop / PowerShell: copy the entire command. Enter your verified SSH target.")
-    print(command, flush=True)
-
-
-def install_ready(project, port, *, directory, updater=False):
+def install_ready(project, port, *, directory, updater=False, owner=False):
     """Only the outer route can confirm all of its installation work."""
     try:
-        command = connection_command(project, port, directory, stable=updater)
+        details = launcher_details(project, port, directory)
     except (InstallError, OSError, ValueError):
-        line(sys.stderr, "Workspace installed; laptop handoff unavailable.", label="Partial")
-        line(sys.stderr, "Check the selected release and request the laptop command again.")
-        if valid_target(project, port, directory):
-            print(f"POLYSIA_PROJECT={project} POLYSIA_PORT={int(port)} python3 -B {directory}/tools/ops.py connect",
-                  file=sys.stderr, flush=True)
+        line(sys.stderr, "Workspace installed. Private connection unverified.", label="Partial")
+        line(sys.stderr, "Check the selected release and reopen the matching trusted launcher.")
         return 1
     print(flush=True)
-    line(sys.stdout, f"{project} / Shadow server", label="Ready")
+    capability = "Live available · review spending controls in Operations" if owner else "Shadow"
+    line(sys.stdout, f"{project} / {capability}", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
-    print_connection(command)
+    line(sys.stdout, details)
+    line(sys.stdout, "Choose Open in the matching Windows launcher or use the saved shortcut.")
     return 0
 
 
@@ -1052,44 +1027,128 @@ def status(project, port, *, operational=False, handoff=False):
     return state
 
 
-def select_profile(project,port,arguments):
+def connection_channel(project,port):
+    """Serve only one fixed, bounded wallet operation on the private SSH tunnel."""
+    from workspace import claim, preflight, require
+    while message := sys.stdin.buffer.readline(128):
+        match = re.fullmatch(rb"connect ([a-f0-9]{32}) ([a-f0-9]{40})\r?\n",message)
+        if not match:
+            return 1
+        target,revision = (part.decode("ascii") for part in match.groups())
+        try:
+            with claim(project):
+                services = {}
+                preflight(project,"prepare",port,observed=services)
+                current = status(project,port,operational=True,handoff=True)
+                require(current.get("ready") and current.get("live_enabled")
+                        and current.get("installation")==target
+                        and current.get("release",{}).get("source_revision")==revision
+                        and services["shadow-worker"]["HostConfig"]["NetworkMode"]==project+"_default",
+                        "Check the live installation.")
+                commands = [tuple(sorted(v for v in services[name]["Config"]["Env"]
+                    if v.startswith(("POLYSIA_EXECUTION_MODE=","POLYSIA_LIVE_")))) for name in ("app","shadow-worker")]
+                require(commands[0]==commands[1] and "POLYSIA_LIVE_ENABLED=true" in commands[0],
+                        "Worker settings changed.")
+                ticket = subprocess.check_output(["docker","exec",services["app"]["Id"],"python","-m",
+                    "polysia.api.owner","pickup",target,revision],timeout=10,stderr=subprocess.DEVNULL)
+                require(0<len(ticket)<=8100 and ticket.count(b"\n")==1 and ticket.endswith(b"\n"),
+                        "Invalid connection")
+                worker = services["shadow-worker"]["Id"]
+            with subprocess.Popen(["docker","exec","-i",worker,"python","-m","polysia.execution_operator","connect"],
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+                child.stdin.write(ticket)
+                child.stdin.flush()
+                require(child.stdout.readline(16)==b"ready\n","No pending connection.")
+                print("ready",flush=True)
+                raw = sys.stdin.buffer.readline(69)
+                if not raw.endswith(b"\n") or len(raw)>68:
+                    child.stdin.close()
+                    return 1
+                child.stdin.write(raw)
+                del raw
+                child.stdin.close()
+                require(child.stdout.readline(16)==b"review\n" and child.wait(timeout=5)==0,
+                        "Check wallet permission.")
+                print("review",flush=True)
+        except (InstallError,ValueError,OSError,subprocess.SubprocessError):
+            print("held",flush=True)
+    return 0
+
+
+def owner_contract():
+    """Load the standard-library contract only from the trusted installer tree."""
+    sys.path.insert(0, str(ROOT))
+    try:
+        from polysia import lifetime
+        return lifetime
+    finally:
+        sys.path.pop(0)
+
+
+def prepare_owner(state, lifetime, revision, image, receipt, setup):
+    """Bind the non-authorizing creation record to its original database."""
+    from release_update import write_json
+    from workspace import require
+    contract = owner_contract()
+    path = state / contract.OWNER_FILE
+    info = state.lstat()
+    require(os.geteuid() == info.st_uid == 0 and not info.st_mode & 0o022
+            and not os.path.lexists(state / "workspace-hold.json"), "Check protected installation storage.")
+    if not os.path.lexists(path):
+        require(setup and setup["instance"] == lifetime, "Verify installation provenance before continuing.")
+        record = dict(role="preparing", instance=lifetime, revision=revision, image=image,
+                      receipt=receipt, installation=setup["installation"])
+        contract.owner_binding(dict(record,role="owner"), revision, os.environ)
+        write_json(path, record, 0o644)
+    observed = contract.installation_record(state)
+    require(observed.get("role") in ("preparing","owner")
+            and (not setup or observed.get("installation") == setup["installation"])
+            and (observed.get("instance"), observed.get("image"), observed.get("receipt")) == (lifetime, image, receipt),
+            "Installation identity changed. Keep spending held and verify the original selection.")
+    contract.owner_binding(dict(observed,role="owner"),revision,os.environ)
+    return observed
+
+
+def bind_owner(state, lifetime, revision, image, receipt):
+    from release_update import write_json
+    contract = owner_contract()
+    record = prepare_owner(state,lifetime,revision,image,receipt,None)
+    if record["role"]=="preparing":
+        write_json(state/contract.OWNER_FILE,dict(record,role="owner"),0o644)
+    return contract.installation_binding(state,revision,os.environ)
+
+
+def select_profile(project,port,arguments,*,candidate=None,directory=ROOT):
     """Recreate both runtime processes. No signing scope or consent is inherited."""
     from workspace import preflight
-    if arguments not in (["live"],["shadow"]) or not sys.stdin.isatty():
-        raise InstallError("In a private host terminal choose execution profile live or execution profile shadow.")
+    if arguments == ["live"] and (candidate is None or owner_contract().fixture_environment(os.environ)):
+        raise InstallError("Live unavailable. Reopen verified installation setup.")
+    if arguments not in (["live"],["shadow"]) or candidate is None and not sys.stdin.isatty():
+        raise InstallError("Use verified setup. Only the operator can enter maintenance.")
     live = arguments==["live"]
     services = {}
-    preflight(project,"profile" if live else "reset",port,observed=services)
+    image = preflight(project,"profile" if live else "reset",port,observed=services,directory=directory)
     if not {"app","shadow-worker"}<=services.keys():
         raise InstallError("Start the verified workspace before selecting a profile.")
     mode, binding = arguments[0],""
     if live:
-        if (re.search(r"(?:^|[-_])(?:ci|qa|dev|restore|test|sample|recovery)(?:$|[-_])",project)
-                or project.startswith("polysia-r-") or os.getenv("CI")
-                or any(k.startswith("POLYSIA_TEST_") for k in os.environ)):
-            raise InstallError("Live is unavailable in this environment.")
+        if (candidate["image"] != image or not all(services[k]["State"]["Running"] for k in ("app","shadow-worker"))
+                or services["shadow-worker"]["HostConfig"]["NetworkMode"] != project + "_default"):
+            raise InstallError("Check both running services and the selected candidate.")
         observed = status(project,port)
         if not observed.get("ready") or not nontrading_status(observed):
-            raise InstallError("Start from a healthy Shadow installation.")
-        revision = (ROOT/"polysia/release.txt").read_text(encoding="ascii").strip()
-        if observed["release"]["source_revision"]!=revision:
+            raise InstallError("Check the protected installation and both running services before continuing.")
+        revision = (directory/"polysia/release.txt").read_text(encoding="ascii").strip()
+        if observed["release"]["source_revision"]!=revision or revision!=candidate["revision"]:
             raise InstallError("The installed release changed.")
         lifetime = compose(project,"exec","-T","app","python","-m","polysia.execution_operator",
-                           "profile",capture=True,timeout=15).strip()
+                           "profile",capture=True,timeout=15,directory=directory).strip()
         if not re.fullmatch(r"[a-f0-9-]{36}",lifetime):
             raise InstallError("Unverified installation.")
-        binding = lifetime+"@"+revision
-        present("Live capability",f"{project} · {binding}. Requires separate financial authorization and approval.")
-        print("Switching restarts both services and ends active sessions. Reconnect only after verification.")
-        if input("Type the project and final eight installation characters to authorize this change: ") != (
-                project+" "+lifetime[-8:]):
-            raise InstallError("Cancelled. The profile was not changed.")
     elif not services["db"]["State"]["Running"]:
         # A stopped Live installation must be recoverable without starting its old writer.
         compose(project,"up","-d","--wait","--no-recreate","--no-build","--pull","never","db")
         preflight(project,"profile",port)
-    env = dict(os.environ,POLYSIA_EXECUTION_MODE=mode,POLYSIA_LIVE_ENABLED=str(live).lower(),
-               POLYSIA_LIVE_BINDING=binding)
     # Emergency recovery of an already stopped pair never boots its old writer.
     if any(services[k]["State"]["Running"] for k in ("app","shadow-worker")):
         from release_update import IDLE, QUIET
@@ -1098,20 +1157,62 @@ def select_profile(project,port,arguments):
                             and services[k]["State"]["Running"] for k in ("app","shadow-worker")):
             present("Profile","Shadow is already selected. No services were restarted.")
             return 0
-        with maintenance_window(services):
-            safe = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
-                          "ON_ERROR_STOP=1","-d","polysia","-c",
-                          (IDLE if live else QUIET)+" AND (SELECT send_state FROM schema_metadata)='halted'")
+        with maintenance_window(services) as state:
+            def query(sql):
+                return docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
+                              "ON_ERROR_STOP=1","-d","polysia","-c",sql)
+            previous = candidate.get("previous") if live else None
+            if previous:
+                contract = owner_contract()
+                require(previous == contract.installation_record(state) and previous["instance"]==lifetime
+                        and previous["role"]=="owner" and previous["revision"]!=revision,
+                        "The owner installation changed after update verification.")
+                contract.owner_binding(previous,previous["revision"],os.environ)
+            elif live:
+                record = prepare_owner(state,lifetime,revision,image,candidate["receipt"],candidate.get("setup"))
+                if record["role"]=="preparing":
+                    from uuid import UUID
+                    command = UUID(hex=record["installation"])
+                    require(query(f"""SELECT instance_id::text FROM schema_metadata
+                        WHERE instance_id='{UUID(lifetime)}' AND send_revision=1
+                        AND send_state='halted' AND send_command='{command}'
+                        AND NOT EXISTS(SELECT FROM account_access)
+                        AND NOT EXISTS(SELECT FROM execution_accounts) AND NOT EXISTS(SELECT FROM execution_events)
+                        AND NOT EXISTS(SELECT FROM execution_intents)""")==lifetime,
+                        "Could not verify the new installation hold.")
+            safe = query((IDLE if live and not previous else QUIET)+" AND (SELECT send_state FROM schema_metadata)='halted'")
             require(safe=="t","Halt Live and verify supervision, custody and obligations before changing profile.")
-            compose(project,"stop","shadow-worker","app")
+            if previous:
+                from release_update import write_json
+                updated = dict(previous,revision=revision,image=image,receipt=candidate["receipt"])
+                contract.owner_binding(updated,revision,os.environ)
+                write_json(state/contract.OWNER_FILE,updated,0o644)
+            if live:
+                binding = bind_owner(state, lifetime, revision, image, candidate["receipt"])
+                if pending := candidate.get("pending"):
+                    from release_update import sync_directory
+                    pending.unlink()
+                    sync_directory(pending.parent)
+            compose(project,"stop","shadow-worker","app",**({"directory":directory} if live else {}))
     else:
         compose(project,"stop","shadow-worker")
-    subprocess.run([*compose_args(project,ROOT),"up","-d","--wait","--no-deps","--no-build",
-                    "--pull","never","--force-recreate","app","shadow-worker"],
-                   cwd=ROOT,env=env,timeout=180,check=True)
+    from workspace import application_image
+    env = dict(os.environ,POLYSIA_PORT=str(port),POLYSIA_EXECUTION_MODE=mode,POLYSIA_LIVE_ENABLED=str(live).lower(),
+               POLYSIA_LIVE_BINDING=binding)
+    with application_image(image) as override:
+        subprocess.run([*compose_args(project,directory,override),"up","-d","--wait","--no-deps","--no-build",
+                        "--pull","never","--force-recreate","app","shadow-worker"],
+                       cwd=directory,env=env,timeout=180,check=True)
+    from time import sleep
+    deadline = monotonic()+15
     current = status(project,port,operational=True)
+    while live and current.get("mode")=="live" and not current.get("live_enabled") and monotonic()<deadline:
+        sleep(.25)
+        current = status(project,port,operational=True)
+    if live and preflight(project,"prepare",port,directory=directory)!=image:
+        raise InstallError("The installed image changed. Keep spending held.")
     if not (current.get("ready") and current.get("mode")==mode and current.get("live_enabled") is live):
-        raise InstallError("Profile not verified. Stop the worker and return to Shadow.")
+        raise InstallError("Could not verify the selected services. Keep spending held and reopen verified setup.")
     present("Profile",f"{mode}. No account was authorized. Review account access before continuing.")
     return 0
 
@@ -1123,7 +1224,7 @@ def main():
         **({"color": False} if sys.version_info >= (3, 14) else {}))
     sub = parser.add_subparsers(dest="action", metavar="COMMAND", required=True)
     for name, summary in (
-        ("install", "Install a trusted release and verify both services and the Shadow workspace."),
+        ("install", "Install a trusted release and verify both services and the private workspace."),
         ("setup", "Build the locked image, start PostgreSQL and initialize workspace storage."),
         ("start", "Start the development services and wait for readiness."),
         ("stop", "Stop the development services and retain the database."),
@@ -1150,15 +1251,13 @@ def main():
     alerts = sub.add_parser("alerts", help="Manage one private Telegram destination on the protected host.")
     alerts.add_argument("operation", choices=("status","enroll","check","ack","off"))
     alerts.add_argument("--reference", help="Acknowledge this incident without clearing its cause.")
-    connect = sub.add_parser("connect", help="Print the verified, copy-ready laptop command without issuing a code.")
-    connect.add_argument("--verify-only", action="store_true", help="Verify private return without signing in.")
     observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
     observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
     owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
     owner.add_argument("operation", choices=("issue", "revoke"))
     monitoring.add_argument("operation", choices=("start", "stop"))
-    sub.add_parser("execution", add_help=False, help="Manage worker scopes or select profile live or shadow.")
+    sub.add_parser("execution", add_help=False, help="Inspect a mandate, pause entries or enter maintenance. Connect wallets in Accounts.")
     sub.add_parser("reads", add_help=False, help="Inspect and manage public read limits. Use reads --help.")
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
@@ -1197,7 +1296,10 @@ def main():
         if args.stable:
             return install_stable(project, port)
     from workspace import claim
-    with claim(project):
+    if args.action=="execution" and args.arguments==["channel"]:
+        return connection_channel(project,port)
+    inherited = os.environ.pop("POLYSIA_INSTALL_LOCK", None) if args.action == "install" and args.image_id else None
+    with claim(project, **({"inherited":inherited} if inherited is not None else {})):
         return dispatch(args, project, port)
 
 
@@ -1234,11 +1336,6 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         fact(stream, label, value, exact=True)
             return int(not state["ready"])
-        case "connect":
-            from workspace import INSTALLATIONS, preflight
-            preflight(project, "owner", port)
-            stable = ROOT.parent == INSTALLATIONS / project / "releases"
-            print_connection(connection_command(project, port, ROOT, stable=stable, verify_only=args.verify_only))
         case "observe":
             host_sample(project, port, args.installation)
             present("OK", "Host observation refreshed. Inspect Operations privately.")
@@ -1264,24 +1361,8 @@ def dispatch(args, project, port):
                           *args.arguments, capture=True, timeout=30), end="")
         case "shadow" | "execution":
             from workspace import one_off, preflight
-            if args.action=="execution" and args.arguments[:1]==["profile"]:
-                return select_profile(project,port,args.arguments[1:])
-            if args.action=="execution" and args.arguments[0] in ("prepare","guide"):
-                observed = {}
-                preflight(project,"prepare",port,observed=observed)
-                worker = observed["shadow-worker"]
-                live = "POLYSIA_LIVE_ENABLED=true" in worker["Config"]["Env"]
-                profiles = {tuple(sorted(v for v in observed[k]["Config"]["Env"]
-                            if v.startswith(("POLYSIA_EXECUTION_MODE=","POLYSIA_LIVE_"))))
-                            for k in ("app","shadow-worker")}
-                if (len(profiles)!=1 or not sys.stdin.isatty()
-                        or not live and worker["HostConfig"]["NetworkMode"]!="none"
-                        or live and status(project,port,operational=True).get("live_enabled") is not True):
-                    raise InstallError("Use a disconnected worker or the approved Live profile and a private terminal.")
-                subprocess.run(["docker","exec","-it",worker["Id"],"python","-m",
-                                "polysia.execution_operator",*args.arguments],cwd=ROOT,check=True,
-                               timeout=300 if args.arguments[0]=="guide" else 120)
-                return 0
+            if args.action=="execution" and args.arguments==["maintenance"]:
+                return select_profile(project,port,["shadow"])
             image = preflight(project, "shadow", port)
             module = "execution_operator" if args.action=="execution" else "shadow"
             with one_off(project, image, module, *args.arguments) as command:

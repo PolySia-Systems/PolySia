@@ -2,19 +2,18 @@
 from datetime import datetime, UTC
 from decimal import Decimal as D
 import json
-import os
 import socket
 import time
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
 from polysia import account_access as access, execution, execution_orders as orders
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
-from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile
-from polysia.value_types import Address, Asset, Identifier, Strict
+from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile, writer_session
+from polysia.value_types import Address, Asset, Identifier, ObservationId, Strict
 
 
 WRITER = ORDER_RUNTIME
@@ -24,24 +23,6 @@ def control_address(writer):
     require(execution.canonical_id(writer),"Writer unavailable")
     # Linux abstract sockets remain in the worker's own network namespace.
     return "\0polysia-"+writer
-
-
-def writer_session(root):
-    """Only an exclusive lock held by the supervisor makes its timestamp usable."""
-    import fcntl
-    try:
-        with (root/"heartbeat").open("r") as clock:
-            token, _, release = clock.read(78).partition("\n")
-            if (not execution.canonical_id(token) or release!=installed_release()["source_revision"]
-                    or not 0 <= time.time()-os.fstat(clock.fileno()).st_mtime < 5):
-                return None
-            try:
-                fcntl.flock(clock,fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return token
-    except (OSError,UnicodeError):
-        pass
-    return None
 
 
 def installed():
@@ -66,10 +47,9 @@ def read(key, section):
         raise ValueError("Current host evidence unavailable") from error
 
 
-class Scope(orders.Instrument):
-    """Local operator ceilings. The workspace owner still has to approve the exact mandate."""
+class Ceilings(Strict):
+    """Local ceilings. The workspace owner still has to approve the exact mandate."""
     wallet: Address
-    additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     maximum: access.Money
     fees: access.Money
     per_order: access.Money
@@ -80,13 +60,90 @@ class Scope(orders.Instrument):
     reductions: bool
 
     def check(self):
+        require((self.manual or self.automatic) and D(self.maximum)>=D(self.per_order)>0
+                and D(self.fees)<=D(self.maximum),"Check actions and ceilings")
+
+
+class FutureScope(Ceilings):
+    wallet: Address | None = None
+    future: Literal[True]
+    manual: Literal[False]
+    automatic: Literal[True]
+
+
+class FixedScope(orders.Instrument, Ceilings):
+    additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
+
+    def check(self):
+        super().check()
         instruments = [self,*self.additional]
-        require((self.manual or self.automatic) and not self.when_open
+        require(not self.when_open
                 and len({item.asset for item in instruments})==len(instruments)
                 and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
-                and all(execution.token_id(item.asset) for item in instruments)
-                and D(self.maximum)>=D(self.per_order)>0
-                and D(self.fees)<=D(self.maximum),"Check instrument, actions and ceilings")
+                and all(execution.token_id(item.asset) for item in instruments),"Check instrument selection")
+
+
+class ConnectionPlan(Strict):
+    lifetime: Identifier
+    operation: Identifier
+    scope: FutureScope | FixedScope
+    replace: access.Subject | None = None
+    hours: Annotated[int,Field(ge=1,le=access.MAX_READ_HOURS)] = 1
+
+
+class SigningRequest(ConnectionPlan):
+    """Public request facts only. No account credentials or panel bearer."""
+    action: Literal["connect"]
+    request: Identifier
+    panel: ObservationId
+    release: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    writer: Identifier
+    session: Identifier
+    signer: Address | None
+    expires_ms: int
+
+
+def cancel_connection(request):
+    """Interrupt the initial session rendezvous if the worker has reached it."""
+    require(execution.canonical_id(request.session),"Unknown session")
+    try:
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(.25)
+            channel.connect(str(WRITER/request.session))
+            channel.sendall(b"cancel\n")
+    except OSError:
+        pass
+
+
+def publish_connection(request, provider, active, authorize):
+    """Receive one read grant over the private session socket. Never receive a signing key."""
+    from polysia import public_sdk
+    def check():
+        require(active() and writer_session(WRITER)==request.writer
+                and time.time_ns()//1_000_000 < request.expires_ms
+                and request.release==installed_release()["source_revision"], "Expired connection")
+
+    check()
+    require(execution.canonical_id(request.session),"Unknown session")
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.settimeout(4)
+        channel.connect(str(WRITER/request.session))
+        channel.sendall(f"read {request.request} {request.panel}\n".encode())
+        with channel.makefile("rb") as stream:
+            data = json.loads(stream.readline(4097),object_pairs_hook=unique_pairs)
+        grant = public_sdk.owner_read_grant(data["address"],data["wallet"],data["credentials"])
+        require((not request.scope.wallet or grant.wallet==request.scope.wallet)
+                and (not request.signer or grant.address.lower()==request.signer)
+                and type(data["balance"]) is int and 0<=data["balance"]<10**20,"Different account")
+        receipt = provider.accept(request,grant,SimpleNamespace(balance=data["balance"]),active,check,
+                                  authorize=authorize,session=request.session)
+        channel.settimeout(24)
+        channel.sendall(b"connected\n")
+        with channel.makefile("rb") as stream:
+            require(stream.read(8)==b"prepared","Signing unavailable")
+        proof = permission(receipt.account, request.lifetime)
+        require(proof.limit.writer==request.writer,"Worker changed")
+        return receipt
 
 
 class Permission(Strict):
@@ -123,6 +180,7 @@ class Observation(Strict):
     closed_only: bool
     allowances: access.Allowances
     sell_approved: list[Asset] = Field(default_factory=list)
+    sale_unknown: list[Asset] = Field(default_factory=list)
     cash: access.Money
     usable: access.Money
     reserved: access.Money
@@ -130,6 +188,7 @@ class Observation(Strict):
     holdings: access.DecisionHoldings
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
+    admissions: list[ObservationId] = Field(default_factory=list, max_length=access.INSTRUCTION_LIMIT)
     additional: Annotated[list[execution.ImmediateQuote],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     signals: dict[Identifier,execution.SourceTrade | execution.SourceClock |
                   list[execution.SourceTrade | execution.SourceClock]]
@@ -176,14 +235,14 @@ class Host:
     def offer(self,row,plan):
         try:
             proof = permission(row,plan.subject.lifetime)
-            if (plan.live is proof.limit.live and bool(plan.live)==live_profile()
-                    and D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
+            if (plan.live is proof.limit.live and plan.future is proof.limit.future and bool(plan.live)==live_profile()
+                    and max(D(plan.maximum),D(plan.exit_turnover or 0))<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
                     and (proof.limit.automatic if plan.automatic else proof.limit.manual)
                     and (not plan.reductions or proof.limit.reductions)
                     and (not plan.automatic or plan.members)):
                 return proof.limit.model_copy(update={"automatic":plan.automatic,"reductions":plan.reductions,
                     "manual":proof.limit.manual and not plan.members,
-                    "per_order":min(proof.limit.per_order,plan.maximum,key=D)})
+                    "per_order":min(proof.limit.per_order,plan.exit_turnover or plan.maximum,key=D)})
         except ValueError:
             pass
         return None
@@ -244,6 +303,7 @@ class Receiver:
             limit = proof.limit
             return (self.controls(subject) and self.owns(grant) and grant.revision==release["source_revision"]
                     and grant.live is limit.live and bool(grant.live)==live_profile()
+                    and grant.future is limit.future
                     and (limit.automatic and grant.monitor==limit.writer if grant.monitor else limit.manual)
                     and ("reduce" not in grant.actions or limit.reductions)
                     and (not grant.manual or limit.manual and not grant.strategies)
@@ -251,7 +311,7 @@ class Receiver:
                          limit.expires_ms,limit.assets())==
                         (grant.reference,grant.run,grant.generation,grant.route,grant.entries,
                          grant.expires_ms,grant.assets)
-                    and D(grant.maximum)<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
+                    and max(D(grant.maximum),D(grant.turnover))<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
                     and D(grant.per_order)<=D(limit.per_order))
         except ValueError:
             return False
@@ -269,8 +329,9 @@ class Receiver:
                 and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
                 and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
                 and set(proof.held_members)<=grant.strategies.keys()
-                and set(proof.missing_assets)<=set(grant.assets)
-                and all(o.member in grant.strategies and o.asset in grant.assets
+                and len(set(proof.missing_assets+proof.sale_unknown))<=access.SCOPE_LIMIT
+                and (grant.future or set(proof.missing_assets+proof.sale_unknown)<=set(grant.assets))
+                and all(o.member in grant.strategies and (grant.future or o.asset in grant.assets)
                         and proof.since_ms<o.source_ms<=now for o in proof.waiting)
                 and (proof.status!="current" or proof.through_ms is not None),
                 "Leader coverage unavailable")
@@ -292,7 +353,8 @@ class Receiver:
     def account_snapshot(self,subject):
         r = self.observe()
         return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited,
-                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved)
+                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved,
+                                      sale_unknown=r.sale_unknown)
 
     def balance(self,row,check):
         check()
@@ -319,6 +381,9 @@ class Receiver:
         signal = self.observe().signals.get(draft)
         require(subject==self.subject and signal, "No qualifying leader action")
         return signal
+
+    def admitted(self, admission):
+        return admission in self.observe().admissions
 
     def admission_snapshot(self,identity,asset):
         quotes = [item for item in self.observe().quotes() if item.asset==asset]

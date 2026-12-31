@@ -138,11 +138,10 @@ def entry_example(body: m.EntryExample):
 def preview(request: Request, body: DraftCreate | DraftEdit):
     result = drafts.preview(body)
     venue = getattr(request.app.state, "order_host", None)
-    if venue and (review := result.get("live")):
-        from polysia.api.accounts import eligible_wallet
-        account = eligible_wallet(request.app.state.account_peer, venue, body.id, review["terms_id"])
-        if account:
-            review.update(account=account,decision="review_existing")
+    if review := result.get("live"):
+        from polysia.api.accounts import live_preview
+        review.update(live_preview(getattr(request.app.state, "account_peer", None), venue,
+                                   body.id, review["terms_id"]))
     return result
 
 

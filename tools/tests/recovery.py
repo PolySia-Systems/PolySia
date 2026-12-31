@@ -87,7 +87,8 @@ def source():
             allowed.update(("POSTGRES_DB=polysia", "POSTGRES_PASSWORD_FILE=/proc/sys/kernel/random/uuid",
                             "POSTGRES_INITDB_ARGS=--auth-local=peer --auth-host=reject"))
         else:
-            allowed.update(("PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
+            require("POLYSIA_FIXTURE=true" in config["Env"], "Require a disposable application and worker.")
+            allowed.update(("POLYSIA_FIXTURE=true", "PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
                             "POLYSIA_ENVIRONMENT_NAME=" + project, "POLYSIA_EXECUTION_MODE=shadow",
                             "POLYSIA_LIVE_ENABLED=false", "POLYSIA_LIVE_BINDING="))
         require(set(config["Env"]) <= allowed and not any(

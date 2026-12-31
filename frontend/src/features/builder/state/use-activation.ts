@@ -5,7 +5,12 @@ import { refused, useAction } from "@/platform/workspace/action"
 import { activate, describe, inspectActivation, type Saved } from "../data/requests"
 import { edit } from "@/domain/strategy"
 
-type Intent = { saved: Saved; review: string; existingWallet?: string }
+type Intent = {
+  saved: Saved
+  review: string
+  preview?: Awaited<ReturnType<typeof describe>>["live"]
+  existingWallet?: string
+}
 type Stage =
   | { kind: "live"; intent: Intent }
   | { kind: "review"; intent: Intent }
@@ -20,6 +25,7 @@ type Stage =
 export function useActivation() {
   const client = useQueryClient()
   const [stage, set] = useState<Stage>()
+  const [funding, selectFunding] = useState<string>()
   const prepare = useAction(async ({ saved, live }: { saved: Saved; live: boolean }) => {
     const proposal = await describe(edit(saved))
     if (!proposal.activation_review || proposal.terms_id !== saved.terms_id)
@@ -27,6 +33,9 @@ export function useActivation() {
     if (
       live &&
       (!proposal.live ||
+        proposal.live.authorized_debit !== "0" ||
+        proposal.live.mode !== "live" ||
+        (proposal.live.decision === "disabled") !== (proposal.live.account === null) ||
         proposal.live.terms_id !== saved.terms_id ||
         proposal.live.draft !== saved.id ||
         proposal.live.revision !== saved.revision)
@@ -37,6 +46,7 @@ export function useActivation() {
       intent: {
         saved,
         review: proposal.activation_review,
+        preview: live ? proposal.live : undefined,
         existingWallet:
           live && proposal.live?.decision === "review_existing"
             ? (proposal.live.account ?? undefined)
@@ -85,9 +95,12 @@ export function useActivation() {
   })
   return {
     stage,
+    funding,
+    selectFunding,
     busy: prepare.isPending || commit.isPending,
     error: prepare.error ?? commit.error,
     review: (saved: Saved, live = false) => {
+      selectFunding(undefined)
       commit.clear()
       return prepare.run({ saved, live })
     },

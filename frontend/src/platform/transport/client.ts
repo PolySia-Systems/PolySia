@@ -81,6 +81,14 @@ const orderHolds = new Map([
     "Check outcome shares and sell approval for this market.",
   ],
   ["Missing pUSD purchase approval", "Check the pUSD purchase approval for this account."],
+  [
+    "Token sale evidence unavailable. Check again with a fresh observation.",
+    "Sale evidence unavailable for this token. Check it again before trading.",
+  ],
+  [
+    "The remaining quantity is below sale precision or minimum.",
+    "Check the remaining shares and the market minimum before adding exposure.",
+  ],
   ["Unverified position", "Outcome holdings or open sales differ from the account ledger."],
 ])
 

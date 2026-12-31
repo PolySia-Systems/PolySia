@@ -64,13 +64,15 @@ function assess(
   }
 }
 
-export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
+export function useAllocation(saved: Saved | undefined, drafts: Saved[], suggested?: string) {
   const directory = useDirectory()
-  const [wallet, choose] = useState("")
+  const [wallet, choose] = useState(suggested ?? "")
   const [picks, select] = useState<Picked[]>(saved ? [{ saved, weight: "100" }] : [])
   const [cap, limit] = useState(saved?.budget_usd ?? "")
   const [fees, setFees] = useState("")
   const [monitor, authorize] = useState("")
+  const [exitMode, setExitMode] = useState("")
+  const [turnover, setTurnover] = useState("")
   const [saleScope, allowSales] = useState("")
   const [request, freeze] = useState<AllocationRequest>()
   const [present, online] = useState(navigator.onLine)
@@ -133,7 +135,11 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
           d.address === s.address
       )
   )
-  const scopeId = JSON.stringify(subject)
+  const candidate = scope?.signing.find(
+    (s) => s.wallet === row?.wallet && s.session === row?.session
+  )
+  const signing = useCurrent(candidate?.deadline) ? candidate : undefined
+  const scopeId = JSON.stringify([subject, signing?.writer, signing?.expires_ms])
   const [selectedLive, selectLive] = useState("")
   const capable = scope?.execution === "live"
   const live = capable && !!subject && selectedLive === scopeId
@@ -146,11 +152,29 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       ({ saved }) =>
         saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit
     )
-  const reason = changed
-    ? "Saved terms changed. Reopen the current drafts."
-    : row
-      ? assess(picks, row, cap, fees, automatic)
-      : undefined
+  const canReduce = !!subject && (book || receiptOnly) && reductions && (!saved || automatic)
+  const corrective = canReduce && exitMode === scopeId
+  if (exitMode && !corrective) setExitMode("")
+  const mismatch =
+    live &&
+    (!signing ||
+      (saved ? !signing.automatic : !signing.manual) ||
+      (reductions && !signing.reductions))
+  const reason =
+    corrective &&
+    (!valid.test(turnover) ||
+      exact(turnover) <= 0n ||
+      (live && signing && exact(turnover) > exact(signing.maximum)))
+      ? "Enter a positive cumulative turnover within the signer limit."
+      : mismatch
+        ? "Use Connect for Live in Accounts and include the selected actions."
+        : live && saved && !automatic
+          ? "Choose automatic copy to review this leader."
+          : changed
+            ? "Saved terms changed. Reopen the current drafts."
+            : row
+              ? assess(picks, row, cap, fees, automatic)
+              : undefined
   const grouped = automatic && picks.some((pick) => pick.separate)
   let anchor = picks[0]?.saved.id
   const groups: Record<string, string> = {}
@@ -165,7 +189,9 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       ? {
           subject,
           ...(live ? { live: true as const } : {}),
+          ...(live && automatic && signing?.future ? { future: true as const } : {}),
           maximum: dollars(cap)!.value,
+          ...(corrective ? { exit_turnover: turnover } : {}),
           fees,
           ...(automatic ? { automatic: true as const } : {}),
           ...(reductions ? { reductions: true as const } : {}),
@@ -184,10 +210,23 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     request && plan && JSON.stringify(request) === JSON.stringify(plan) ? request : undefined
   if (request && !frozen) freeze(undefined)
   const review = useQuery({
-    queryKey: ["allocation-review", frozen],
+    queryKey: ["allocation-review", frozen, scopeId, scope?.restriction],
     queryFn: async ({ signal }) => {
       if (!frozen || !row) throw new Error("Check current access.")
       const receipt = await allocation(frozen, signal)
+      const limit = receipt.permission
+      if (
+        frozen.live &&
+        limit &&
+        (!signing ||
+          limit.writer !== signing.writer ||
+          limit.expires_ms !== signing.expires_ms ||
+          limit.entries !== signing.entries ||
+          exact(limit.per_order) > exact(signing.per_order) ||
+          exact(frozen.maximum) > exact(signing.maximum) ||
+          exact(frozen.fees) > exact(signing.fees))
+      )
+        throw new Error("Signer changed. Check this wallet in Accounts.")
       if (receipt.replaces) await result.refetch()
       const cash = await section({ ...frozen.subject, section: "funds" }, signal, row.expires)
       return { receipt, cash }
@@ -250,6 +289,8 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   return {
     directory,
     capable,
+    signing,
+    restriction: scope?.restriction,
     live,
     selectLive: (enabled: boolean) => edit(() => selectLive(enabled ? scopeId : "")),
     confirm,
@@ -274,6 +315,15 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     automatic,
     groups,
     monitor: (enabled: boolean) => edit(() => authorize(enabled ? scopeId : "")),
+    canReduce,
+    corrective,
+    turnover,
+    exitOnly: (enabled: boolean) =>
+      edit(() => {
+        setExitMode(enabled ? scopeId : "")
+        setTurnover("")
+      }),
+    changeTurnover: (value: string) => edit(() => setTurnover(value)),
     manualSales,
     allowSales: (enabled: boolean) => edit(() => allowSales(enabled ? scopeId : "")),
     plan,

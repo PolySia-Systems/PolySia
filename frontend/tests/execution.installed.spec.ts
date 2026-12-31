@@ -92,10 +92,24 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         fixture,
         "python",
         "-c",
-        'import sys; from pathlib import Path; p=Path("/tmp/"+sys.argv[1]); p.write_text(sys.stdin.read()); p.rename(p.with_suffix(".json"))',
+        `import json, sys, time
+from pathlib import Path
+p = Path("/tmp/" + sys.argv[1])
+ready = p.with_suffix(".ready")
+assert not ready.exists() and not p.with_suffix(".json").exists()
+body = sys.stdin.read()
+intent = json.loads(body)["intent"]
+p.write_text(body)
+p.rename(p.with_suffix(".json"))
+deadline = time.monotonic() + 10
+while not ready.is_file():
+    if time.monotonic() >= deadline:
+        raise TimeoutError("The installed receipt reader did not acknowledge the fixture")
+    time.sleep(.05)
+assert ready.read_text() == intent`,
         variant,
       ],
-      { input: receipt }
+      { input: receipt, timeout: 15000 }
     )
     return result as { intent: string; wallet: string }
   }
@@ -310,9 +324,22 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     "Automatic copy · Copy only"
   )
   const copied = deliver("copy", member)
+  const firstCopyBook = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/orders") &&
+      response.request().postDataJSON().wallet === copied.wallet,
+    { timeout: 18000 }
+  )
   await page.getByRole("link", { name: "Accounts", exact: true }).click()
   await expect(button("Hide account details")).toHaveAttribute("aria-expanded", "true")
   await button("Harbor 1").click()
+  const response = await firstCopyBook
+  expect(response.status()).toBe(200)
+  const snapshot = await response.json()
+  expect(snapshot.subject.wallet).toBe(copied.wallet)
+  expect(
+    snapshot.records.filter((row: { intent: string }) => row.intent === copied.intent)
+  ).toHaveLength(1)
   const copy = desk.getByRole("article").filter({ hasText: copied.intent })
   await expect(copy).toContainText("Copy · Buy outcome 1 · Asset 8090")
   await expect(copy).toContainText(copied.wallet)
@@ -597,16 +624,80 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(desk()).toContainText(account)
     await page.getByLabel("Nominal shares").fill("10")
     await page.getByLabel("Limit per share").fill("0.50")
-    await page.getByLabel("Maximum debit in pUSD").fill("5.00")
-    await button("Review manual buy").click()
-    await expect(desk()).toContainText("Review refused")
+    const decisions: { nominal: string; limit: string; maximum: string; status: number }[] = []
+    let reviews = 0
+    let approvals = 0
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/order-approve")) approvals++
+      if (request.url().endsWith("/api/order-review")) reviews++
+    })
+    async function reviewBuy(maximum: string) {
+      await page.getByLabel("Maximum debit in pUSD").fill(maximum)
+      // One click, one decision. Measure rendering from the actual private response.
+      const started = Date.now()
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith("/api/order-review"), { timeout: 18000 }),
+        button("Review manual buy").click(),
+      ])
+      const input = response.request().postDataJSON().instruction
+      decisions.push({
+        nominal: input.nominal,
+        limit: input.limit,
+        maximum: input.maximum,
+        status: response.status(),
+      })
+      expect(reviews).toBe(decisions.length)
+      return Date.now() - started
+    }
+    let responseMs: number | undefined
+    try {
+      responseMs = await reviewBuy("5.00")
+      await expect(desk()).toContainText("Review refused")
+      await expect(desk().getByText(/Review refused/)).toBeVisible()
+    } finally {
+      const visible = await desk()
+        .getByText(/Review refused/)
+        .isVisible()
+      const attempts = read("attempts")
+      console.log(
+        "Manual debit boundary",
+        JSON.stringify({
+          decisions,
+          reviews,
+          responseMs,
+          approvals,
+          attempts: attempts?.length ?? 0,
+          visible,
+        })
+      )
+      expect(attempts).toBeNull()
+    }
+    expect(decisions).toEqual([{ nominal: "10", limit: "0.50", maximum: "5.00", status: 409 }])
+    expect(approvals).toBe(0)
+    const acceptedMs = await reviewBuy("5.05")
+    await expect(button("Approve order")).toBeEnabled()
+    expect(decisions[1]).toEqual({ nominal: "10", limit: "0.50", maximum: "5.05", status: 200 })
     expect(read("attempts")).toBeNull()
-    await page.getByLabel("Maximum debit in pUSD").fill("5.05")
-    await button("Review manual buy").click()
     await button("Approve order").click()
     await settled(1, 1)
+    expect(approvals).toBe(1)
+    expect(read("attempts")).toHaveLength(1)
+    expect(decisions).toHaveLength(2)
+    expect(reviews).toBe(2)
     await expect(desk()).toContainText("Cost 5.025000 pUSD", { timeout: 12000 })
-    expect(read("custody").holdings).toEqual([{ asset: "8090", shares: "10" }])
+    const custody = read("custody")
+    expect(custody.cash).toBe("21.225000")
+    expect(custody.holdings).toEqual([{ asset: "8090", shares: "10" }])
+    console.log(
+      "Manual approved debit",
+      JSON.stringify({
+        decision: decisions[1],
+        responseMs: acceptedMs,
+        approvals,
+        attempts: read("attempts").length,
+        remainingCash: custody.cash,
+      })
+    )
     await page.getByRole("combobox", { name: "Manual instruction" }).click()
     await page.getByRole("option", { name: /Sell from purchase/ }).click()
     await page.getByLabel("Nominal shares").fill("10")

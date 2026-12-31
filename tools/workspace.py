@@ -56,15 +56,23 @@ def require(condition, reason):
 
 
 @contextmanager
-def claim(project):
+def claim(project, *, inherited=None):
     """Serialize local commands, including different checkouts and operator accounts."""
     require(sys.platform == "linux", "Use the supported Linux Docker host.")
+    address = b"\0polysia-ops-" + project.encode("ascii")
+    if inherited is not None:
+        # A selected installer can share only the parent's actual project lock.
+        with socket.socket(fileno=int(inherited)) as lock:
+            require(lock.family == socket.AF_UNIX and lock.type == socket.SOCK_STREAM and lock.getsockname() == address,
+                    "The inherited installation lock does not match this project.")
+            yield lock
+        return
     with socket.socket(socket.AF_UNIX) as lock:
         try:
-            lock.bind("\0polysia-ops-" + project)
+            lock.bind(address)
         except OSError as exc:
             raise InstallError("Cannot claim this project. Check for another operation before retrying.") from exc
-        yield
+        yield lock
 
 
 def ownership_operation(command):
@@ -268,7 +276,7 @@ def check_service(project, info, volumes, port, release, applications, *, operat
             ("POLYSIA_LIVE_ENABLED=", "POLYSIA_EXECUTION_MODE=", "POLYSIA_LIVE_BINDING=")))
         shadow = ["POLYSIA_EXECUTION_MODE=shadow", "POLYSIA_LIVE_ENABLED=false"]
         bound = (operational and len(profile)==3 and profile[0]=="POLYSIA_EXECUTION_MODE=live"
-                 and re.fullmatch(r"POLYSIA_LIVE_BINDING=[a-f0-9-]{36}@[a-f0-9]{40}",profile[1])
+                 and re.fullmatch(r"POLYSIA_LIVE_BINDING=[a-f0-9-]{36}@[a-f0-9]{64}",profile[1])
                  and profile[2]=="POLYSIA_LIVE_ENABLED=true")
         require(ports == (bindings if service == "app" else {})
                 and (info["HostConfig"]["NetworkMode"] == project + "_default"
@@ -422,17 +430,18 @@ def check_update_hold(project, image, services, volumes):
     require(result == "clear", "Check the update hold with the installed release agent's status command.")
 
 
-def preflight(project, action, port=None, *, observed=None, candidate_image=None):
+def preflight(project, action, port=None, *, observed=None, candidate_image=None, directory=None):
     """Return the immutable application image and a fingerprint for restore cleanup."""
+    directory = directory or ROOT
     local_docker()
-    revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
+    revision = (directory / "polysia/release.txt").read_text(encoding="ascii").strip()
     require(re.fullmatch(REVISION, revision), "Use a trusted Git archive of the qualified commit.")
     base = INSTALLATIONS / project
-    if ROOT.parent == base / "releases" and (base / "current").is_symlink():
-        require((base / "current").resolve() == ROOT, "Use the currently selected release.")
+    if directory.parent == base / "releases" and (base / "current").is_symlink():
+        require((base / "current").resolve() == directory, "Use the currently selected release.")
     port = port or os.getenv("POLYSIA_PORT", "18765")
-    config = json.loads(compose(project, "config", "--format", "json", capture=True, quiet=True))
-    image, volumes, network, services = resources(project, action, port, ROOT, {ROOT}, config,
+    config = json.loads(compose(project, "config", "--format", "json", capture=True, quiet=True,directory=directory))
+    image, volumes, network, services = resources(project, action, port, directory, {directory}, config,
                                                   candidate_image=candidate_image)
     if action == "new-clone":
         return
@@ -478,5 +487,7 @@ def one_off(project, image, module, *args):
     # Preserve the release's mounts, environment and stdin. A retag after
     # preflight cannot change which image the temporary container executes.
     with application_image(image) as override:
+        setup = (["-e", "POLYSIA_SETUP_ID", "-e", "POLYSIA_SETUP_INSTANCE"]
+                 if module == "initialize" and os.getenv("POLYSIA_SETUP_ID") else [])
         yield [*compose_args(project, ROOT, override), "run", "--rm", "--no-deps", "--pull", "never",
-               "-T", "app", "python", "-m", "polysia." + module, *args]
+               "-T", *setup, "app", "python", "-m", "polysia." + module, *args]

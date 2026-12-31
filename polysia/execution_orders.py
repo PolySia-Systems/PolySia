@@ -7,7 +7,7 @@ from time import monotonic_ns, time_ns
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
@@ -31,7 +31,9 @@ class WeightedSelection(CopySelection):
 
 
 class AllocationRequest(Strict):
+    exit_turnover: Money = Field(default=None, exclude_if=is_none)
     live: Literal[True] = Field(default=None, exclude_if=is_none)
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
     subject: Subject
     maximum: Budget
     fees: Money
@@ -52,14 +54,15 @@ class Instrument(MarketSelection):
 
 
 class SessionLimit(Strict):
-    """Expiring operator scope for one wallet session and a finite list of outcomes."""
+    """Expiring wallet scope with fixed outcomes or explicit future leader markets."""
     live: Literal[True] = Field(default=None, exclude_if=is_none)
     mandate: Identifier
     run: Identifier
     writer: Identifier
     route: Identifier
     generation: Annotated[int, Field(gt=0)]
-    asset: Asset
+    asset: Asset = Field(default=None, exclude_if=is_none)
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
     market: MarketSelection | None = Field(default=None, exclude_if=is_none)
     additional: Annotated[list[Instrument],Field(min_length=1,max_length=access.SCOPE_LIMIT-1)] = Field(default=None,exclude_if=is_none)
     manual: bool
@@ -70,8 +73,17 @@ class SessionLimit(Strict):
     automatic: Literal[True] = Field(default=None, exclude_if=is_none)
     reductions: Literal[True] = Field(default=None, exclude_if=is_none)
 
+    @model_validator(mode="after")
+    def selection(self):
+        if self.future:
+            if self.asset or self.market or self.additional or not self.automatic or self.manual:
+                raise ValueError("Future markets require a separate automatic scope")
+        elif not self.asset:
+            raise ValueError("Select an outcome")
+        return self
+
     def assets(self):
-        return [self.asset]+[item.asset for item in self.additional or ()]
+        return [] if self.future else [self.asset]+[item.asset for item in self.additional or ()]
 
 
 class Retiring(Strict):
@@ -137,6 +149,7 @@ def checked_receipt(evidence, subject, owner, grant):
     members = {m.draft: dict(leader=m.leader) for m in plan.members}
     require(limit and len(plan.members)==len(members)
             and plan.live is limit.live is grant.live
+            and plan.future is limit.future is grant.future
             and (review.replaces.lots if review.replaces else None)==grant.lots
             and plan.subject.model_copy(update={"revision":subject.revision})==subject
             and 0<plan.subject.revision<=subject.revision
@@ -145,9 +158,11 @@ def checked_receipt(evidence, subject, owner, grant):
             and grant.wallet==subject.wallet and grant.session==subject.session
             and (plan.maximum,plan.fees)==(evidence["maximum"],grant.fees)
             and grant.account_usd==evidence["account_usd"]
-            and (grant.actions==["increase","reconcile","cancel"]+(["reduce"] if plan.reductions else [])
-                 or not plan.automatic and grant.actions==["increase","reconcile"])
-            and grant.loss==grant.turnover==plan.maximum
+            and ((grant.actions==["reduce","reconcile","cancel"] and plan.reductions and grant.lots
+                  and review.replaces and grant.turnover==plan.exit_turnover) if plan.exit_turnover is not None else
+                 (grant.turnover==plan.maximum and (grant.actions==["increase","reconcile","cancel"]+
+                  (["reduce"] if plan.reductions else []) or not plan.automatic and grant.actions==["increase","reconcile"])))
+            and grant.loss==plan.maximum
             and (grant.account_usd is None or D(plan.maximum)<=D(grant.account_usd))
             and {m.draft:m.terms for m in plan.members}==grant.strategies
             and {m.draft:m.weight for m in plan.members}==grant.weights
@@ -256,11 +271,13 @@ class Activated(Strict):
 def allocation_review(peer, body, venue=None):
     """Planning alone creates neither an execution permission nor a reservation."""
     strategies = {m.draft: m.terms for m in body.members}
+    require(body.exit_turnover is None or body.reductions and D(body.exit_turnover)>0,
+            "Exit-only review requires carried shares")
     require(not body.reductions or body.automatic or not body.members, "Copy exits require an explicit monitor")
     require(body.groups is None or body.automatic and body.groups and body.groups.keys()==strategies.keys()
             and all(body.groups.get(k)==k for k in body.groups.values()),"Invalid strategy partition")
     require(len(strategies) == len(body.members) and D(body.fees) <= D(body.maximum)
-            and (not body.automatic or body.members),
+            and (not body.automatic or body.members) and (not body.future or body.automatic),
             "Invalid membership or fee limit")
     with connect() as db:
         owner = access.selected(peer, db, body.subject, locked=True)
@@ -280,7 +297,7 @@ def allocation_review(peer, body, venue=None):
         offer = replaces = None
         if venue and (proposed := venue.offer(owner,body)):
             offer = SessionLimit.model_validate(proposed)
-            if (offer.live is not body.live or offer.automatic!=body.automatic
+            if (offer.live is not body.live or offer.future is not body.future or offer.automatic!=body.automatic
                     or offer.reductions!=body.reductions or not body.members and not offer.manual):
                 offer = None
             if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
@@ -288,11 +305,14 @@ def allocation_review(peer, body, venue=None):
                     offer.mandate,offer.run,offer.generation,body.fees,offer.entries,
                     assets=offer.assets(),per_order=offer.per_order,manual=offer.manual,
                     automatic=bool(body.automatic),reductions=bool(body.reductions),strategies=strategies,
-                    weights={m.draft:m.weight for m in body.members},groups=body.groups)
+                    weights={m.draft:m.weight for m in body.members},groups=body.groups,
+                    future=body.future,exit_turnover=body.exit_turnover)
                 if previous:
                     replaces = Retiring(**previous)
                 else:
                     offer = None
+        if body.exit_turnover is not None and not (replaces and replaces.lots):
+            offer = None
         return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
             residue=stamp(D(body.maximum)-sum(shares.values())), decision="review_required" if offer else "disabled",
             reference=allocation_reference(owner,body,offer,replaces),
@@ -339,11 +359,13 @@ def with_order_limits(provider, venue, subject, funds, active):
             # Keep cash distinct from the single-buy ceiling. Sample the installation
             # after slow reads, under the same restriction lock as final admission.
             restriction = orders.send_control(db).state
+            coverage = orders.exit_coverage(grant,entries,fills)
             funds.order_limits = access.OrderLimits(mandate=grant.reference, revision=revision,
                 restriction=restriction,
                 execution="live" if grant.live else "isolated",
                 available=stamp(room.available), unposted=stamp(room.unposted),
-                debit_limit=stamp(room.debit if restriction=="open" else D(0)),
+                debit_limit=stamp(room.debit if "increase" in grant.actions and not paused and restriction=="open"
+                                  and not (coverage and coverage.holds) else D(0)),
                 fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
     except (ValueError,TimeoutError,ConnectionError):
@@ -407,13 +429,15 @@ def provision_allocation(provider, venue, confirmation, active, *, authorize=nul
         owner = access.selected(provider, db, subject)
     grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
         **({"live":True} if plan.live else {}),
+        **({"future":True} if plan.future else {}),
         signer=owner.signer,session=owner.session,reference=limit.mandate,run=limit.run,
         route=limit.route,generation=limit.generation,revision=installed_release()["source_revision"],
         manual=limit.manual,host_intervention=limit.host_intervention,assets=limit.assets(),
         lots=review.replaces.lots if review.replaces else None,
         entries=limit.entries,maximum=plan.maximum,per_order=limit.per_order,fees=plan.fees,
-        turnover=plan.maximum,loss=plan.maximum,
-        actions=["increase","reconcile","cancel"]+(["reduce"] if plan.reductions else []),
+        turnover=plan.exit_turnover or plan.maximum,loss=plan.maximum,
+        actions=(["reduce","reconcile","cancel"] if plan.exit_turnover else
+                 ["increase","reconcile","cancel"]+(["reduce"] if plan.reductions else [])),
         monitor=limit.writer if plan.automatic else None,groups=plan.groups,
         strategies={m.draft:m.terms for m in plan.members},weights={m.draft:m.weight for m in plan.members},
         activation_ms=time_ns()//1_000_000,expires_ms=limit.expires_ms)
@@ -432,7 +456,7 @@ def provision_allocation(provider, venue, confirmation, active, *, authorize=nul
                 and accepted==grant.model_copy(update={"account_usd":accepted.account_usd})
                 and (accepted.account_usd is None or D(accepted.maximum)<=D(accepted.account_usd))
                 and receiver.writer_session()==limit.writer
-                and 0<D(accepted.per_order)<=D(accepted.maximum)
+                and 0<D(accepted.per_order)<=D(accepted.turnover)
                 and accepted.activation_ms<=time_ns()//1_000_000<accepted.expires_ms
                 <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Operator permission changed")
         proposed = venue.offer(row,plan)
@@ -667,7 +691,7 @@ class WaitingCopy(Strict):
     asset: Asset
     source_ms: int
     side: Literal["BUY","SELL","TICK"]
-    reason: Literal["wallet","price","settlement","reprice"]
+    reason: Literal["wallet","price","settlement","reprice","market","sale"]
 
 
 class Monitoring(Strict):
@@ -678,10 +702,15 @@ class Monitoring(Strict):
     attempted_ms: int | None
     held_members: dict[Identifier,Literal["interrupted","gap"]] = Field(default_factory=dict)
     missing_assets: list[Asset] = Field(default_factory=list)
+    sale_unknown: list[Asset] = Field(default_factory=list)
     waiting: list[WaitingCopy] = Field(default_factory=list)
 
 
 class OrderBook(Strict):
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
+    exit_turnover: Money = Field(default=None, exclude_if=is_none)
+    exit_coverage: orders.ExitCoverage = Field(default=None, exclude_if=is_none)
+    restriction: access.SendState = Field(default=None, exclude_if=is_none)
     receipt_only: bool = False
     lots: dict[Identifier,orders.CarriedLot] | None = Field(default=None, exclude_if=is_none)
     subject: Subject
@@ -873,7 +902,7 @@ def _receipt_records(db, subject, owner, grant):
     fills = orders.postings(db,subject.wallet)
     grants = orders.journal_grants(db,subject,owner,grant)
     timings = receipt_times(db,subject.wallet)
-    records, used = [], D(0)
+    records, used, history = [], D(0), []
     for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
             FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
         require(approved["mandate"] in grants, "Account history requires separate recovery")
@@ -887,7 +916,9 @@ def _receipt_records(db, subject, owner, grant):
                                           for row in fills.get(key,{}).values()],
                                    **(disputed_report(db,key,approved) if status=="disputed" else {})))
         used += orders.commitment(key,reserve,fills)
-    return records, used
+        if status!="withheld":
+            history.append((key,approved.get("draft"),status,reserve,approved))
+    return records, used, orders.exit_coverage(grant,history,fills)
 
 
 def report(peer, subject):
@@ -906,7 +937,8 @@ def report(peer, subject):
             if ready and not stopped and (not paused or "reduce" in grant.actions):
                 try:
                     sample = peer.observe()
-                    if sample.quote and time_ns()//1_000_000 < orders.dispatch_deadline(sample.quote.model_dump()):
+                    if (grant.future and not sample.quote and sample.complete or
+                            sample.quote and time_ns()//1_000_000 < orders.dispatch_deadline(sample.quote.model_dump())):
                         observed = sample.observed
                 except ValueError:
                     pass
@@ -931,8 +963,17 @@ def report(peer, subject):
                     held=key not in active_members))
             if terms:
                 residue = stamp(D(grant.maximum)-sum(budgets.values()))
-        records, used = _receipt_records(db, subject, owner, grant)
+        records, used, coverage = _receipt_records(db, subject, owner, grant)
+        assets = grant.assets
+        if grant.future:
+            assets = sorted({r.asset for r in records if r.mandate==grant.reference} |
+                            {lot.asset for lot in (grant.lots or {}).values()})
+            require(len(assets)<=access.SCOPE_LIMIT,"Too many admitted outcomes")
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
+            restriction=orders.send_control(db).state,
+            **({"future":True} if grant.future else {}),
+            **({"exit_turnover":grant.turnover} if "increase" not in grant.actions else {}),
+            **({"exit_coverage":coverage} if coverage else {}),
             observed=observed,skipped=skipped,monitoring=monitoring,
             **({"automatic":True} if grant.monitor else {}),
             execution="live" if grant.live else "isolated",host_intervention=grant.host_intervention,
@@ -940,7 +981,7 @@ def report(peer, subject):
             ready=ready,paused=paused,stopped=stopped,manual=grant.manual,lots=grant.lots,
             manual_sales=grant.manual and "reduce" in grant.actions,
             expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
-            fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=grant.assets,
+            fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=assets,
             members=members,records=records)
 
 

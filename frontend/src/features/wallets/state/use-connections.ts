@@ -55,7 +55,108 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     },
     [id]
   )
+  const [pending, setPending] = useState<{
+    ticket: api.ConnectionTicket
+    plan: api.ConnectionPlan
+    deadline: number
+  }>()
+  const [notice, explain] = useState("")
+  const waiting = useCurrent(pending?.deadline)
+  const prepared = scope?.signing.find(
+    (s) => s.session === row?.session && s.wallet === row?.wallet
+  )
+  const currentSigner = useCurrent(prepared?.deadline)
   const busy = checking || action.isPending
+  const matches =
+    pending &&
+    scope?.execution === "live" &&
+    pending.plan.lifetime === scope.lifetime &&
+    pending.plan.replace?.session === row?.session &&
+    pending.plan.replace?.revision === row?.revision &&
+    (!row || (!row.paused && !row.delegation))
+
+  async function requestSigner(limits: api.ConnectionPlan["scope"]) {
+    if (busy || pending || attempt.current || scope?.execution !== "live") return
+    const operation = crypto.randomUUID()
+    const lifetime = scope.lifetime
+    const plan = {
+      operation,
+      lifetime,
+      scope: limits,
+      hours: Math.ceil(limits.minutes / 60),
+      ...(row
+        ? {
+            replace: { lifetime, wallet: row.wallet, session: row.session, revision: row.revision },
+          }
+        : {}),
+    }
+    const deadline = performance.now() + 90000
+    attempt.current = operation
+    setChecking(true)
+    explain("")
+    try {
+      const ticket = await api.requestSigner(plan)
+      if (attempt.current === operation) setPending({ ticket, plan, deadline })
+    } catch {
+      explain(
+        "Request unconfirmed. Check limits, sign-in and worker status. A pending request expires in 90 seconds."
+      )
+    } finally {
+      attempt.current = null
+      setChecking(false)
+    }
+  }
+
+  async function resolveSigner(cancel: boolean) {
+    if (!pending || busy || attempt.current || (!cancel && !(matches && waiting))) return
+    const { ticket, plan } = pending
+    attempt.current = ticket.operation
+    setChecking(true)
+    explain("")
+    try {
+      if (cancel) {
+        await api.cancelSigner(ticket)
+        explain("Request cancelled. No spending permission granted.")
+        return
+      }
+      const saved = await api.finishSigner(ticket).catch(() => undefined)
+      await client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+      const verified = await refreshDirectory()
+      if (attempt.current !== ticket.operation) return
+      const result = verified?.accounts.find(
+        (a) => a.operation === ticket.operation && a.status === "readable"
+      )
+      if (
+        !result ||
+        verified?.lifetime !== plan.lifetime ||
+        result.delegation ||
+        result.paused ||
+        (saved && (saved.session !== result.session || saved.wallet !== result.wallet)) ||
+        (plan.scope.wallet && result.wallet !== plan.scope.wallet) ||
+        (row && (row.signer !== result.signer || result.revision <= row.revision))
+      ) {
+        explain(
+          "Connection unconfirmed. Check the launcher and the original wallet. Cancel any pending request before trying again."
+        )
+        return
+      }
+      select(result.wallet)
+      explain(
+        verified.signing.some((s) => s.session === result.session)
+          ? "Check the resolved wallet and signer. Review spending separately in Builder."
+          : "Read access confirmed. Signing unavailable. Check the worker and venue restrictions before reconnecting."
+      )
+    } catch {
+      explain(
+        "Reply unconfirmed. Verify account status. Unfinished requests expire after 90 seconds."
+      )
+    } finally {
+      attempt.current = null
+      setChecking(false)
+      setPending(undefined)
+    }
+  }
   async function enroll(key: string, replacing: boolean, delegated: boolean, hours: number) {
     if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
@@ -164,6 +265,12 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     row,
     busy,
     enroll,
+    requestSigner,
+    resolveSigner,
+    ticket: pending?.ticket,
+    canFinish: !!matches && waiting,
+    prepared: currentSigner ? prepared : undefined,
+    notice,
     issue,
     duplicate: !!existing && row?.operation === existing,
     change,
@@ -171,6 +278,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     clear: () => {
       setIssue("")
       setExisting(undefined)
+      explain("")
       action.clear()
     },
     denied: api.unsupported(records.error),
