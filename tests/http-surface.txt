@@ -36,12 +36,14 @@ POST /api/allocation-confirm
 POST /api/allocation-resolve
 POST /api/allocation-result
 POST /api/allocation-review
+POST /api/cancel-live-connection
 POST /api/check-stable
 POST /api/connect-account
 POST /api/connection
 POST /api/draft
 POST /api/entry-example
 POST /api/explore-sample
+POST /api/finish-live-connection
 POST /api/joint-forward-start
 POST /api/joint-pause
 POST /api/joint-release
@@ -51,6 +53,7 @@ POST /api/joint-start
 POST /api/joint-step
 POST /api/joint-supervise
 POST /api/joint-unsupervise
+POST /api/live-connection
 POST /api/order-approve
 POST /api/order-control
 POST /api/order-review

@@ -351,8 +351,9 @@ def restored_order(peer, subject, key):
         for _ in range(2):
             recovery.restore(db, subject.lifetime, 0, grants, final)
             assert execution.postings(db, wallet) == before and recovery.ledger(db)==final
-            records, used = orders._receipt_records(db, subject, ended, peer.grant)
+            records, used, coverage = orders._receipt_records(db, subject, ended, peer.grant)
             assert records == report.records and used == D(report.committed)
+            assert coverage == report.exit_coverage
         return list(before[key].values())
 
 
