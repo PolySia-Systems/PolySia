@@ -2,7 +2,6 @@
 from datetime import datetime, UTC
 from decimal import Decimal as D
 import json
-import os
 import socket
 import time
 from types import SimpleNamespace
@@ -13,7 +12,7 @@ from pydantic import Field
 from polysia import account_access as access, execution, execution_orders as orders
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
-from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile
+from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile, writer_session
 from polysia.value_types import Address, Asset, Identifier, Strict
 
 
@@ -24,24 +23,6 @@ def control_address(writer):
     require(execution.canonical_id(writer),"Writer unavailable")
     # Linux abstract sockets remain in the worker's own network namespace.
     return "\0polysia-"+writer
-
-
-def writer_session(root):
-    """Only an exclusive lock held by the supervisor makes its timestamp usable."""
-    import fcntl
-    try:
-        with (root/"heartbeat").open("r") as clock:
-            token, _, release = clock.read(78).partition("\n")
-            if (not execution.canonical_id(token) or release!=installed_release()["source_revision"]
-                    or not 0 <= time.time()-os.fstat(clock.fileno()).st_mtime < 5):
-                return None
-            try:
-                fcntl.flock(clock,fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return token
-    except (OSError,UnicodeError):
-        pass
-    return None
 
 
 def installed():

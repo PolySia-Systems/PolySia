@@ -7,12 +7,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import time
+from uuid import UUID
 
 import psycopg
 
 from polysia import STABLE_VERSION
 from polysia.errors import EngineUnavailable
-from polysia.lifetime import instance_stamp
+from polysia.lifetime import installation_binding, instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
 
@@ -29,15 +31,28 @@ def live_profile():
     binding = os.getenv("POLYSIA_LIVE_BINDING","")
     if (mode,enabled,binding)==("shadow","false",""):
         return False
-    project = os.getenv("POLYSIA_ENVIRONMENT_NAME","")
-    revision = installed_release()["source_revision"]
-    if ((mode,enabled)==("live","true") and revision and project
-            and not re.search(r"(?:^|[-_])(?:ci|qa|dev|restore|test|sample|recovery)(?:$|[-_])",project)
-            and not project.startswith("polysia-r-") and not os.getenv("CI")
-            and not any(k.startswith("POLYSIA_TEST_") for k in os.environ)
-            and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}@"+revision,binding)):
+    if ((mode,enabled)==("live","true") and binding
+            and binding == installation_binding(WORKSPACE_STATE, installed_release()["source_revision"], os.environ)):
         return True
     raise ValueError("Unverified execution settings. Return to Shadow and inspect the installation.")
+
+
+def writer_session(root):
+    """Only an exclusive lock held by the supervisor makes its timestamp usable."""
+    import fcntl
+    try:
+        with (root/"heartbeat").open("r") as clock:
+            token, _, release = clock.read(78).partition("\n")
+            if (str(UUID(token)) != token or release!=installed_release()["source_revision"]
+                    or not 0 <= time.time()-os.fstat(clock.fileno()).st_mtime < 5):
+                return None
+            try:
+                fcntl.flock(clock,fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return token
+    except (OSError,ValueError):
+        pass
+    return None
 
 
 def order_capability(db):
@@ -161,7 +176,8 @@ def status():
             state["database"] = db.info.parameter_status("server_version")
             storage = storage_status(db)
             if configured and storage["ready"]:
-                state["live_enabled"] = order_capability(db)
+                state["live_enabled"] = (order_capability(db) and not (WORKSPACE_STATE / "workspace-hold.json").exists()
+                                         and writer_session(ORDER_RUNTIME) is not None)
             state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
             if missing:
                 return dict(state, ready=False, error="runtime_package_missing", components=missing)

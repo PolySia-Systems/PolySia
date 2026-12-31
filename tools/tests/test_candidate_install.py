@@ -62,6 +62,8 @@ class CandidateHandoff(unittest.TestCase):
         for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
             mocked(target)
         mocked("ops.launcher_identity", return_value="9"*32)
+        mocked("workspace.inventory",return_value=({},set(),None))
+        self.owner = mocked("ops.select_profile")
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
         def selected(*args, **kwargs):
             # Record image load, child launches and status in one ordered command history.
@@ -80,6 +82,7 @@ class CandidateHandoff(unittest.TestCase):
     def install(self):
         return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination, PROJECT, "19200")
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_select_and_repeat_the_exact_candidate_without_loading_twice(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
         with redirect_stdout(StringIO()) as out:
@@ -94,9 +97,17 @@ class CandidateHandoff(unittest.TestCase):
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
         command = [sys.executable, "-B", str(self.destination/"tools/ops.py"), "install", "--image-id", IMAGE]
         self.assertEqual(self.load.call_args.args[0], command)
+        self.owner.assert_called_once_with(PROJECT,"19200",["live"],directory=self.destination,
+            candidate=dict(image=IMAGE,revision=REVISION,receipt=self.proof_digest,fresh=True))
         self.assertEqual(self.install(), 0)
         self.assertEqual([call.args[0] for call in self.load.call_args_list[1:]], [command, command])
         self.verify.assert_called_with(IMAGE, REVISION)
+
+    def test_disposable_candidate_never_selects_an_owner(self):
+        for flag in ("CI","POLYSIA_TEST_REVISION"):
+            with patch.dict(os.environ, {flag:"1"}, clear=True):
+                self.assertEqual(self.install(), 0)
+        self.owner.assert_not_called()
 
     def test_interrupted_child_can_retry_same_selection_without_reloading(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
@@ -139,6 +150,7 @@ class CandidateHandoff(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.inspect.assert_not_called()
         self.load.assert_not_called()
+        self.owner.assert_not_called()
 
     def test_wrong_source_revision_and_unsafe_existing_tree_refused(self):
         self.receipt["revision"] = "d"*40
@@ -833,7 +845,9 @@ function scp.exe {
         # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
         # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
-            copy = (Path(directory) / ("long local path " * 11)
+            # Windows PowerShell checks the full local path before loading a script.
+            length = min(176, 166 - len(directory)) if os.name == "nt" else 176
+            copy = (Path(directory) / ("long local path " * 11)[:length].rstrip()
                     / ("connect-O'B\u2018\u2019\u201a\u201b rien-" + "0" * 50 + ".ps1"))
             copy.parent.mkdir()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
@@ -851,7 +865,7 @@ function scp.exe {
         conflicts = ("alias", "unrelated", "other-directory", "arguments-case", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/" + "long-release-" * 8 + "Release")
-                               for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "busy", "decline",
+                               for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "changed-key", "busy", "decline",
                                          "retry", "changed", "limited", "cancel", "close")]
                               + [("", m) for m in ports] + [("/tmp/../other", "invalid"), ("", "edited")])
         target = "a"*32
@@ -863,6 +877,10 @@ function scp.exe {
                 self.assertNotIn(":65536", str(events))
                 if mode in ("invalid", "busy"):
                     self.assertEqual(events, [])
+                    continue
+                if mode == "changed-key":
+                    self.assertEqual(len(events), 1)
+                    self.assertIn("StrictHostKeyChecking=yes", events[0])
                     continue
                 if mode == "overflow":
                     self.assertEqual(len(events), 1)

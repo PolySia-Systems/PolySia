@@ -259,11 +259,15 @@ def select_source(source, target, *, operator=False):
         source.rename(target)
 
 
-def install_selected(directory, env, image):
+def install_selected(directory, env, image, *, lock=None):
     """Leave the workspace result to the child and route-specific recovery to its caller."""
     from ops import present
     command = [sys.executable, "-B", str(directory/"tools/ops.py"), "install", "--image-id", image]
-    with subprocess.Popen(command, cwd=directory, env=env) as child:
+    descriptors = ()
+    if lock is not None:
+        descriptors = (lock.fileno(),)
+        env = dict(env, POLYSIA_INSTALL_LOCK=str(descriptors[0]))
+    with subprocess.Popen(command, cwd=directory, env=env, pass_fds=descriptors) as child:
         try:
             result = child.wait()
             if result != -signal.SIGINT:
@@ -282,7 +286,7 @@ def install_selected(directory, env, image):
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, fact, install_ready, line, phase, present, terminal
+    from ops import InstallError, check_host, fact, install_ready, line, owner_contract, phase, present, select_profile, terminal
 
     check_host()
     workspace.local_docker()
@@ -299,7 +303,7 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
         raise InstallError("Choose a protected operator-owned directory for the release.") from exc
     view = terminal(None, install=True)
     line(sys.stderr, "PolySia / Release", strong=True)
-    # Serialize selection of this release path; the child owns the separate project lock.
+    # Serialize release selection and retain the project lock through verified setup.
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             try:
@@ -321,14 +325,17 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
                 workspace.verify_image(image, revision)
         fact(sys.stderr, "Directory", destination, exact=True)
         print(file=sys.stderr, flush=True)
-        # The selected release owns the normal project lock, ownership checks and install.
-        # Do not publish or retag anything in the acquisition path.
         env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
-        result = install_selected(destination, env, image)
-        if result:
-            present("Retry", "Check status in the selected directory. After repair, reuse the same "
-                    "approved archives, digest, directory, project and ports.", stream=sys.stderr)
-            return result
+        with workspace.claim(project) as lock:
+            fresh = not any(workspace.inventory(project))
+            result = install_selected(destination, env, image, lock=lock)
+            if result:
+                present("Retry", "Check status in the selected directory. After repair, reuse the same "
+                        "approved archives, digest, directory, project and ports.", stream=sys.stderr)
+                return result
+            if not owner_contract().fixture_environment(env):
+                select_profile(project, port, ["live"], directory=destination,
+                               candidate=dict(image=image, revision=revision, receipt=evidence_digest, fresh=fresh))
         return install_ready(project, port, directory=destination)
 
 

@@ -67,7 +67,8 @@ function Start-Process {
     param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, [switch]$Wait)
     if ($FilePath -eq 'Receive-Remote' -and !$Wait) {
         $global:launchEvents.Add('tunnel ' + ($ArgumentList -join ' '))
-        $tunnel = [pscustomobject]@{Id=731; HasExited=$false}
+        if ('StrictHostKeyChecking=yes' -notin $ArgumentList) { throw 'Missing verified host key' }
+        $tunnel = [pscustomobject]@{Id=731; HasExited=($Mode -eq 'changed-key')}
         $tunnel | Add-Member ScriptMethod Kill { $global:launchEvents.Add('closed') }
         return $tunnel
     }
@@ -129,7 +130,7 @@ function Check-Launch {
     foreach ($answer in $choices) { $global:answers.Enqueue($answer) }
     $params = @{Server='fixture'; Project=$projectName; Port=19821; Installation=$installationId}
     if ($Directory) { $params.ReleaseDirectory = $Directory }
-    if ($Mode -in 'verify','busy') { $params.VerifyOnly = $true }
+    if ($Mode -in 'verify','busy','changed-key') { $params.VerifyOnly = $true }
     if ($Mode -eq 'edited') {
         $params.CreateShortcut = $true
         $global:editLauncher = $Launcher
@@ -161,9 +162,9 @@ function Check-Launch {
         } else {
             & $Launcher @params | Out-Null
         }
-        if ($Mode -in 'invalid','wrong','busy') { throw 'Accepted rejected input' }
+        if ($Mode -in 'invalid','wrong','busy','changed-key') { throw 'Accepted rejected input' }
     } catch {
-        if ($Mode -notin 'invalid','wrong','busy' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
+        if ($Mode -notin 'invalid','wrong','busy','changed-key' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
     }
     if ($global:answers.Count) { throw "Unused choices for $Mode" }
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
@@ -203,7 +204,7 @@ $results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8)
         if ([IO.File]::ReadAllText($path) -cne $before) { throw 'Replaced existing shortcut' }
     }
     if ([IO.Directory]::GetFiles($global:fixtureDesktop).Length -ne 1) { throw 'Unexpected desktop file' }
-    foreach ($mode in 'verify','recover','wrong','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
+    foreach ($mode in 'verify','recover','wrong','changed-key','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
 }
 foreach ($mode in 'default','last-pair','last','overflow') { $results += Check-Launch '' $mode }
 $results += Check-Launch '/tmp/../other' 'invalid'
