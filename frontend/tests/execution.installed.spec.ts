@@ -597,44 +597,80 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(desk()).toContainText(account)
     await page.getByLabel("Nominal shares").fill("10")
     await page.getByLabel("Limit per share").fill("0.50")
-    const decisions: { nominal: string; limit: string; maximum: string; status?: number }[] = []
+    const decisions: { nominal: string; limit: string; maximum: string; status: number }[] = []
+    let reviews = 0
     let approvals = 0
     page.on("request", (request) => {
       if (request.url().endsWith("/api/order-approve")) approvals++
-      if (!request.url().endsWith("/api/order-review")) return
-      const { nominal, limit, maximum } = request.postDataJSON().instruction
-      const decision = { nominal, limit, maximum }
-      decisions.push(decision)
-      void request
-        .response()
-        .then((response) => Object.assign(decision, { status: response?.status() }))
+      if (request.url().endsWith("/api/order-review")) reviews++
     })
-    await page.getByLabel("Maximum debit in pUSD").fill("5.00")
-    await button("Review manual buy").click()
+    async function reviewBuy(maximum: string) {
+      await page.getByLabel("Maximum debit in pUSD").fill(maximum)
+      // One click, one decision. Measure rendering from the actual private response.
+      const started = Date.now()
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith("/api/order-review"), { timeout: 18000 }),
+        button("Review manual buy").click(),
+      ])
+      const input = response.request().postDataJSON().instruction
+      decisions.push({
+        nominal: input.nominal,
+        limit: input.limit,
+        maximum: input.maximum,
+        status: response.status(),
+      })
+      expect(reviews).toBe(decisions.length)
+      return Date.now() - started
+    }
+    let responseMs: number | undefined
     try {
+      responseMs = await reviewBuy("5.00")
       await expect(desk()).toContainText("Review refused")
+      await expect(desk().getByText(/Review refused/)).toBeVisible()
     } finally {
+      const visible = await desk()
+        .getByText(/Review refused/)
+        .isVisible()
       const attempts = read("attempts")
-      const visible = (await desk().textContent())?.includes("Review refused")
       console.log(
         "Manual debit boundary",
-        JSON.stringify({ decisions, approvals, attempts: attempts?.length ?? 0, visible })
+        JSON.stringify({
+          decisions,
+          reviews,
+          responseMs,
+          approvals,
+          attempts: attempts?.length ?? 0,
+          visible,
+        })
       )
       expect(attempts).toBeNull()
     }
     expect(decisions).toEqual([{ nominal: "10", limit: "0.50", maximum: "5.00", status: 409 }])
     expect(approvals).toBe(0)
-    await page.getByLabel("Maximum debit in pUSD").fill("5.05")
-    await button("Review manual buy").click()
+    const acceptedMs = await reviewBuy("5.05")
     await expect(button("Approve order")).toBeEnabled()
     expect(decisions[1]).toEqual({ nominal: "10", limit: "0.50", maximum: "5.05", status: 200 })
     expect(read("attempts")).toBeNull()
     await button("Approve order").click()
     await settled(1, 1)
     expect(approvals).toBe(1)
+    expect(read("attempts")).toHaveLength(1)
     expect(decisions).toHaveLength(2)
+    expect(reviews).toBe(2)
     await expect(desk()).toContainText("Cost 5.025000 pUSD", { timeout: 12000 })
-    expect(read("custody").holdings).toEqual([{ asset: "8090", shares: "10" }])
+    const custody = read("custody")
+    expect(custody.cash).toBe("21.225000")
+    expect(custody.holdings).toEqual([{ asset: "8090", shares: "10" }])
+    console.log(
+      "Manual approved debit",
+      JSON.stringify({
+        decision: decisions[1],
+        responseMs: acceptedMs,
+        approvals,
+        attempts: read("attempts").length,
+        remainingCash: custody.cash,
+      })
+    )
     await page.getByRole("combobox", { name: "Manual instruction" }).click()
     await page.getByRole("option", { name: /Sell from purchase/ }).click()
     await page.getByLabel("Nominal shares").fill("10")

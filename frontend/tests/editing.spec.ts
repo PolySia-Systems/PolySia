@@ -2460,8 +2460,13 @@ test("manual order review is invalid after edits on either side of the response"
   await cap.fill("6")
   await review.click()
   await entered.promise
+  const checking = page.getByText("Checking current funds, fees and order limits. No order sent.")
+  await expect(checking).toBeVisible()
+  await expect(review).toBeDisabled()
+  await expect(approve).toHaveCount(0)
   await cap.fill("2")
   finish.resolve()
+  await expect(checking).toHaveCount(0)
   await expect(review).toBeEnabled()
   await expect(approve).toHaveCount(0)
   await cap.fill("6")

@@ -737,6 +737,9 @@ export function Orders({ subject }: { subject: Subject }) {
           </div>
         </div>
       )}
+      {review.isPending && (
+        <p role="status">Checking current funds, fees and order limits. No order sent.</p>
+      )}
       {review.error && (
         <Alert>
           Review refused.{" "}
