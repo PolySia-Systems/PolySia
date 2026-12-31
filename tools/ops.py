@@ -1085,9 +1085,8 @@ def owner_contract():
         sys.path.pop(0)
 
 
-def prepare_owner(state, lifetime, revision, image, receipt, fresh):
-    """Persist a non-authorizing intention before the first database hold."""
-    from uuid import uuid4
+def prepare_owner(state, lifetime, revision, image, receipt, setup):
+    """Bind the non-authorizing creation record to its original database."""
     from release_update import write_json
     from workspace import require
     contract = owner_contract()
@@ -1096,13 +1095,14 @@ def prepare_owner(state, lifetime, revision, image, receipt, fresh):
     require(os.geteuid() == info.st_uid == 0 and not info.st_mode & 0o022
             and not os.path.lexists(state / "workspace-hold.json"), "Check protected installation storage.")
     if not os.path.lexists(path):
-        require(fresh is True, "Verify installation provenance before continuing.")
+        require(setup and setup["instance"] == lifetime, "Verify installation provenance before continuing.")
         record = dict(role="preparing", instance=lifetime, revision=revision, image=image,
-                      receipt=receipt, installation=uuid4().hex)
+                      receipt=receipt, installation=setup["installation"])
         contract.owner_binding(dict(record,role="owner"), revision, os.environ)
         write_json(path, record, 0o644)
     observed = contract.installation_record(state)
     require(observed.get("role") in ("preparing","owner")
+            and (not setup or observed.get("installation") == setup["installation"])
             and (observed.get("instance"), observed.get("image"), observed.get("receipt")) == (lifetime, image, receipt),
             "Installation identity changed. Keep spending held and verify the original selection.")
     contract.owner_binding(dict(observed,role="owner"),revision,os.environ)
@@ -1112,7 +1112,7 @@ def prepare_owner(state, lifetime, revision, image, receipt, fresh):
 def bind_owner(state, lifetime, revision, image, receipt):
     from release_update import write_json
     contract = owner_contract()
-    record = prepare_owner(state,lifetime,revision,image,receipt,False)
+    record = prepare_owner(state,lifetime,revision,image,receipt,None)
     if record["role"]=="preparing":
         write_json(state/contract.OWNER_FILE,dict(record,role="owner"),0o644)
     return contract.installation_binding(state,revision,os.environ)
@@ -1169,18 +1169,16 @@ def select_profile(project,port,arguments,*,candidate=None,directory=ROOT):
                         "The owner installation changed after update verification.")
                 contract.owner_binding(previous,previous["revision"],os.environ)
             elif live:
-                record = prepare_owner(state,lifetime,revision,image,candidate["receipt"],candidate["fresh"])
+                record = prepare_owner(state,lifetime,revision,image,candidate["receipt"],candidate.get("setup"))
                 if record["role"]=="preparing":
                     from uuid import UUID
                     command = UUID(hex=record["installation"])
-                    require(query(f"""UPDATE schema_metadata SET send_state='halted', send_command='{command}',
-                        send_revision=1, send_since=CASE WHEN send_revision=0 THEN
-                            floor(extract(epoch FROM clock_timestamp())*1000)::bigint ELSE send_since END
-                        WHERE instance_id='{UUID(lifetime)}' AND ((send_revision=0 AND send_state='open')
-                            OR (send_revision=1 AND send_state='halted' AND send_command='{command}'))
+                    require(query(f"""SELECT instance_id::text FROM schema_metadata
+                        WHERE instance_id='{UUID(lifetime)}' AND send_revision=1
+                        AND send_state='halted' AND send_command='{command}'
                         AND NOT EXISTS(SELECT FROM account_access)
                         AND NOT EXISTS(SELECT FROM execution_accounts) AND NOT EXISTS(SELECT FROM execution_events)
-                        AND NOT EXISTS(SELECT FROM execution_intents) RETURNING instance_id::text""")==lifetime,
+                        AND NOT EXISTS(SELECT FROM execution_intents)""")==lifetime,
                         "Could not verify the new installation hold.")
             safe = query((IDLE if live and not previous else QUIET)+" AND (SELECT send_state FROM schema_metadata)='halted'")
             require(safe=="t","Halt Live and verify supervision, custody and obligations before changing profile.")
@@ -1191,6 +1189,10 @@ def select_profile(project,port,arguments,*,candidate=None,directory=ROOT):
                 write_json(state/contract.OWNER_FILE,updated,0o644)
             if live:
                 binding = bind_owner(state, lifetime, revision, image, candidate["receipt"])
+                if pending := candidate.get("pending"):
+                    from release_update import sync_directory
+                    pending.unlink()
+                    sync_directory(pending.parent)
             compose(project,"stop","shadow-worker","app",**({"directory":directory} if live else {}))
     else:
         compose(project,"stop","shadow-worker")

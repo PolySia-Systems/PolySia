@@ -487,5 +487,7 @@ def one_off(project, image, module, *args):
     # Preserve the release's mounts, environment and stdin. A retag after
     # preflight cannot change which image the temporary container executes.
     with application_image(image) as override:
+        setup = (["-e", "POLYSIA_SETUP_ID", "-e", "POLYSIA_SETUP_INSTANCE"]
+                 if module == "initialize" and os.getenv("POLYSIA_SETUP_ID") else [])
         yield [*compose_args(project, ROOT, override), "run", "--rm", "--no-deps", "--pull", "never",
-               "-T", "app", "python", "-m", "polysia." + module, *args]
+               "-T", *setup, "app", "python", "-m", "polysia." + module, *args]

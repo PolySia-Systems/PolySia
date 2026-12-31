@@ -9,7 +9,7 @@ Use [the Windows launcher](tools/connect.ps1) from an independently trusted, mat
 - The prepared Linux x86_64 host needs verified root SSH access, Python 3.10+, Docker Engine with Compose, GNU utilities, local storage and private loopback ports 18765 and 18766. Verify the SSH host key independently before opening. Never accept a replacement key from the installation prompt.
 - The Windows laptop needs PowerShell with Windows Forms and the OpenSSH client including SCP. Use a configured SSH alias for custom ports. The laptop needs no GitHub credentials.
 - For **Install and open**, select the original candidate ZIP and release-receipt ZIP from one successful CI run, then enter the independently verified SHA-256 from the receipt artifact metadata. Keep the default project and ports. No simulation or wallet is needed. The launcher checks the receipt and uses the pinned image and existing installation controls.
-- For **Open**, use the same verified SSH alias. Check the workspace identity before sign-in. A project label selects storage. It never authorizes an order. Unknown provenance, a changed identity or an incomplete check keeps authority unavailable. Reopen verified setup with the same files after an interruption. Preserve the installation and resolve the reported issue before retrying.
+- For **Open**, use the same verified SSH alias. Check the workspace identity before sign-in. A project label selects storage. It never authorizes an order. If setup is interrupted, check its status first. Repeat **Install and open** with the same archives, digest and ports only for the same verified unfinished setup. If ownership, status or release is uncertain, preserve the data and ask the operator to verify the target, tools and original installation.
 
 [Continue to private sign-in](#connect-and-verify). The remaining release procedures are for operators.
 
@@ -40,7 +40,7 @@ The bootstrap prints plain text. In interactive UTF-8 terminals, only status sym
 1. Choose **Open** in the verified launcher or open the saved PolySia shortcut. The window and browser must show the same last eight installation characters. Disconnect on a mismatch.
 2. Enter the two-minute owner code in the matching private page, verify the installation after sign-in and choose **Hide code**. Keep the private window open for wallet setup. Choose **New sign-in** after a reload, logout, expiry or missed challenge.
 3. Before leaving, inspect account controls and outstanding orders. Sign out and choose **Disconnect**. The tunnel can close while an authorized server mandate continues. To return after an interruption, reopen the same shortcut. Approve a restart only for the expected stopped installation. A restarted writer needs new permission.
-4. The shortcut pins the launcher and public target. If Windows reports a changed shortcut or launcher, leave it closed and verify the original trusted package. Keep both ports private. See the [monitoring guide](docs/operations/monitoring.md) for the separate monitoring connection.
+4. The shortcut pins the launcher and public target. If a shortcut is stale or Windows reports a mismatch, leave it closed. For a supported installation, verify the launcher hash against the trusted package for the installed release. Move the old shortcut off the desktop and choose **Open** in that matching launcher to create a new shortcut. Verify the workspace identity again. Keep both ports private. See the [monitoring guide](docs/operations/monitoring.md) for the separate monitoring connection.
 
 ### Operator access
 
@@ -64,7 +64,7 @@ Choose **Request launcher connection**, then **Connect wallet** in the verified 
 
 ### Install a qualified candidate
 
-Use **Install and open** under [Quick Install](#quick-install). Keep the original artifacts and use the exact same target for a retry. The private candidate route verifies the receipt, source and prebuilt image. It leaves the stable channel unchanged. The accompanying PostgreSQL and monitoring services use the project's pinned dependencies. Changed source, an occupied unrelated target or unverifiable storage stops setup. Never clear or rename storage to bypass a hold.
+Use **Install and open** under [Quick Install](#quick-install). The private candidate route verifies the receipt, source and prebuilt image. It leaves the stable channel unchanged. The accompanying PostgreSQL and monitoring services use the project's pinned dependencies. A protected creation record beside the release binds the target, ports and observed resources to the initial database identity and send halt. Keep that record in place until setup completes. Changed source, an occupied unrelated target or unverifiable storage stops setup. Never clear or rename storage to bypass a hold.
 
 During qualification use a disposable, disconnected installation with synthetic identities, instrument evidence and a controlled venue. Inspect the approved image, revision, receipt, launcher and actual send counts. Keep qualification separate from funded use.
 

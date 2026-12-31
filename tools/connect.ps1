@@ -157,7 +157,7 @@ function Save-WorkspaceShortcut {
             [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)
     }
     $remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
-        'that name off the desktop, then open the original verified launcher.'
+        'that name off the desktop. Use the verified launcher matching the installed release and choose Open to create the shortcut again.'
     try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         $path = Join-Path $desktop $name
@@ -215,7 +215,8 @@ function Install-VerifiedWorkspace {
     foreach ($name in $modules) {
         if (!(Test-Path -LiteralPath "$base\polysia\$name" -PathType Leaf)) { throw 'Missing installer contract' }
     }
-    $script:Remedy = 'Setup incomplete. Verify this SSH host and the selected files. Reopen Install and open with the same archives to continue.'
+    $script:Remedy = 'Setup unconfirmed. Keep all data in place. Check the SSH target, verified tools and original installation. ' +
+        'If ownership is unknown or the release differs, stop and contact the operator.'
     $scratch = & $ssh @common -o ClearAllForwardings=yes $Server 'umask 077 && mktemp -d /tmp/polysia-install.XXXXXXXXXXXX'
     if ($LASTEXITCODE -ne 0 -or $scratch -isnot [string] -or $scratch -cnotmatch '\A/tmp/polysia-install\.[a-zA-Z0-9]{12}\z') {
         throw 'Setup unavailable'
@@ -234,7 +235,12 @@ function Install-VerifiedWorkspace {
         $install = "env POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 -B $scratch/tools/ops.py install --candidate " +
             "$scratch/candidate.zip $scratch/receipt.zip sha256:$digest $release"
         & $ssh @common -o ClearAllForwardings=yes $Server $install *> $null
-        if ($LASTEXITCODE) { throw 'Installation incomplete' }
+        if ($LASTEXITCODE -eq 130) {
+            $script:Remedy = 'Setup interrupted. Keep all data in place. Check the original installation and status on this SSH target. ' +
+                'Only if the same verified setup is incomplete, choose Install and open with the same archives, digest and ports.'
+        }
+        if ($LASTEXITCODE -ne 0) { throw 'Installation incomplete' }
+        $script:Remedy = 'Setup finished. Check the verified SSH target and use Open to reconnect to the original installation.'
     } finally {
         & $ssh @common -o ClearAllForwardings=yes $Server "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' $scratch" *> $null
     }

@@ -8,7 +8,7 @@ function Show-ConnectionDialog {
     param([string] $Message, $Actions)
     $choice = Read-Choice
     if (!$Actions.Contains($choice)) { throw 'Unexpected action' }
-    if ($Actions.Contains('OK') -and $Actions.Contains('Yes')) { throw 'Signing during sign-in' }
+    if ($Actions.Contains('OK') -and $Actions['Yes'] -eq '&Connect wallet') { throw 'Signing during sign-in' }
     if ($Actions.Contains('Yes') -and $Actions.Keys[0] -eq 'Yes') { throw 'Default signing action' }
     return $choice
 }
@@ -16,6 +16,10 @@ class Desktop {
     static [string] GetFolderPath([string] $name) { return $global:fixtureDesktop }
 }
 class Prompt {
+    static [string] InputBox([string] $message, [string] $title) {
+        if ($title -eq 'Verify release') { return $global:fixtureDigest }
+        return 'fixture'
+    }
     static [string] Show([string] $a, [string] $b, [string] $c, [string] $d, [string] $e) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b, [string] $c) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b) {
@@ -58,6 +62,7 @@ function Read-Health {
 }
 function Add-Type {}
 function Get-Command { return @{Source='Receive-Remote'} }
+function Select-InstallArchive { return $global:fixtureArchive }
 function Get-NetTCPConnection {
     param($State, $LocalAddress, $LocalPort, $ErrorAction)
     if ($global:busy) { return @{OwningProcess=111} }
@@ -101,6 +106,12 @@ function Start-Process {
 function Receive-Remote {
     $global:launchEvents.Add('Receive-Remote ' + ($args -join ' '))
     $global:LASTEXITCODE = 0
+    if ($args[-1] -like '*mktemp -d*') { return '/tmp/polysia-install.012345abcdef' }
+    if ($args[-1] -like '* install --candidate *') {
+        $global:LASTEXITCODE = $global:installStatus
+        $global:installed = $true
+        return 'Untrusted SSH text'
+    }
     if ($args[-1] -eq 'issue') { return "$installationId 0123456789abcdef" }
 }
 function New-Object {
@@ -190,6 +201,29 @@ function Check-Launch {
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
 $standalone = $Launcher
+$global:fixtureArchive = $Launcher
+$global:fixtureDigest = (Get-FileHash -LiteralPath $Launcher -Algorithm SHA256).Hash
+$global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
+[void][IO.Directory]::CreateDirectory($global:fixtureDesktop)
+$global:fixturePort = 19821
+foreach ($global:installStatus in 1,130,255,0) {
+    $global:installed = $false
+    $global:launchEvents = [Collections.Generic.List[string]]::new()
+    $global:answers = [Collections.Queue]::new()
+    $global:answers.Enqueue('Yes')
+    if (!$global:installStatus) { $global:answers.Enqueue('Cancel') }
+    & $Launcher -Project $projectName -Port 19821 | Out-Null
+    $last = $global:launchEvents[-1]
+    if (!$global:installed -or $global:answers.Count -or $last -like '*Untrusted SSH*') {
+        throw "Invalid install response for status $global:installStatus after $($global:launchEvents.Count) steps"
+    }
+    if ($global:installStatus -eq 0) {
+        if ($last -ne 'closed') { throw 'Verified install did not open' }
+    } elseif ($global:installStatus -eq 130) {
+        if ($last -notlike '*Only if*same archives*') { throw 'Missing interrupted setup guidance' }
+    } elseif ($last -notlike '*Keep all data*SSH target*verified tools*original installation*' -or
+              $last -like '*same archives*') { throw 'Unsafe installation retry guidance' }
+}
 $results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8) + 'Release')) {
     $Launcher = $standalone
     $global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())

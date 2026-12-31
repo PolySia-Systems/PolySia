@@ -64,7 +64,7 @@ class CandidateHandoff(unittest.TestCase):
         self.lock = mocked("workspace.claim").return_value.__enter__.return_value
         self.lock.fileno.return_value = 19
         mocked("ops.launcher_identity", return_value="9"*32)
-        mocked("workspace.inventory",return_value=({},set(),None))
+        self.inventory = mocked("workspace.inventory",return_value=({},set(),None))
         self.owner = mocked("ops.select_profile")
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
         def selected(*args, **kwargs):
@@ -100,8 +100,9 @@ class CandidateHandoff(unittest.TestCase):
         child = self.load.call_args.kwargs
         self.assertEqual(child["pass_fds"], (self.lock.fileno(),))
         self.assertEqual(child["env"]["POLYSIA_INSTALL_LOCK"], str(self.lock.fileno()))
+        setup = dict(installation=child["env"]["POLYSIA_SETUP_ID"],instance=child["env"]["POLYSIA_SETUP_INSTANCE"])
         self.owner.assert_called_once_with(PROJECT,"19200",["live"],directory=self.destination,
-            candidate=dict(image=IMAGE,revision=REVISION,receipt=self.proof_digest,fresh=True))
+            candidate=dict(image=IMAGE,revision=REVISION,receipt=self.proof_digest,setup=setup,pending=ANY))
         self.assertEqual(self.install(), 0)
         self.assertEqual([call.args[0] for call in self.load.call_args_list[1:]], [command, command])
         self.verify.assert_called_with(IMAGE, REVISION)
@@ -135,18 +136,68 @@ class CandidateHandoff(unittest.TestCase):
                 self.assertEqual(self.install(), 0)
         self.owner.assert_not_called()
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_interrupted_child_can_retry_same_selection_without_reloading(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
-        self.load.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 130, 0)]
+        state = self.root/"state"
+        state.mkdir()
+        volumes,ids,network = self.inventory.return_value
+        container = "c"*64
+        launches = []
+        services = {}
+        self.enterContext(patch.object(workspace,"inspect_many",side_effect=lambda kind,names:
+                                    {name:services[name] for name in names}))
+        def create(command,**options):
+            if command[0]=="docker":
+                return subprocess.CompletedProcess(command,0)
+            env = options["env"]
+            launches.append((env["POLYSIA_SETUP_ID"],env["POLYSIA_SETUP_INSTANCE"],env["POLYSIA_PORT"]))
+            self.assertEqual(launches[0],launches[-1])
+            if len(launches)==1:
+                volumes[PROJECT+"_update-state"] = ("created",str(state))
+                return subprocess.CompletedProcess(command,130)
+            if len(launches)==2:
+                ids.add(container)
+                services[container] = dict(Config=dict(Labels={"io.polysia.setup":launches[0][0]}),Created="first")
+                (state/"data").write_text("held")
+            return subprocess.CompletedProcess(command,0)
+        self.load.side_effect = create
+        self.owner.side_effect = [InterruptedError,0]
         previous = os.umask(0)
         try:
             self.assertEqual(self.install(), 130)
         finally:
             os.umask(previous)
         self.assertFalse(self.destination.stat().st_mode & 0o022)
+        self.inspect.side_effect = None
+        with self.assertRaises(InterruptedError):
+            self.install()
+        pending = self.owner.call_args.kwargs["candidate"]["pending"]
+        self.assertEqual(pending.stat().st_mode & 0o777,0o600)
+        self.assertFalse((state/"owner-installation.json").exists())
+        proof = pending.read_bytes()
+        pending.unlink()
+        with self.assertRaisesRegex(ops.InstallError,"Unknown installation"):
+            self.install()
+        pending.write_bytes(proof)
+        pending.chmod(0o600)
+        with self.assertRaises(ops.InstallError):
+            supply.install_candidate(self.bundle,self.proof,self.proof_digest,self.destination,PROJECT,"19202")
+        volumes[PROJECT+"_update-state"] = ("replaced",str(state))
+        with self.assertRaises(ops.InstallError):
+            self.install()
+        volumes[PROJECT+"_update-state"] = ("created",str(state))
+        services[container]["Config"]["Labels"]["io.polysia.setup"] = "0"*32
+        with self.assertRaises(ops.InstallError):
+            self.install()
+        services[container]["Config"]["Labels"]["io.polysia.setup"] = launches[0][0]
+        self.assertEqual(len(launches),2)
         self.assertEqual(self.install(), 0)
-        self.assertEqual(self.load.call_count, 3)
-        self.assertEqual(self.load.call_args_list[1].args[0], self.load.call_args_list[2].args[0])
+        self.assertEqual(len(launches),3)
+        self.assertEqual(launches[0][2],"19200")
+        self.assertEqual(self.owner.call_args_list[0],self.owner.call_args_list[1])
+        self.assertEqual((state/"data").read_text(),"held")
+        self.assertEqual([call.args[0] for call in self.load.call_args_list[1:]], [self.load.call_args.args[0]]*3)
 
     def test_foreground_interrupt_preserves_each_route_without_completing_setup(self):
         self.published_fixture()
@@ -791,7 +842,15 @@ class PrivateLauncherContract(unittest.TestCase):
             copy = (Path(directory) / ("long local path " * 11)[:length].rstrip()
                     / ("connect-O'B\u2018\u2019\u201a\u201b rien-" + "0" * 50 + ".ps1"))
             copy.parent.mkdir()
+            for name in ("ops.py","workspace.py","release_supply.py","release_update.py"):
+                (copy.parent/name).touch()
+            modules = Path(directory)/"polysia"
+            modules.mkdir()
+            for name in ("__init__.py","lifetime.py"):
+                (modules/name).touch()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
+                            .replace("[Microsoft.VisualBasic.Interaction]", "[Prompt]")
+                            .replace("function Select-InstallArchive(", "function Unused-SelectArchive(")
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
                             .replace("function Start-PrivateTunnel(", "function Unused-PrivateTunnel(")
                             .replace("function Write-WalletInput {", "function Unused-WalletInput {")
@@ -855,6 +914,7 @@ class PrivateLauncherContract(unittest.TestCase):
                     self.assertIn(f"PolySia {project} aaaaaaaa.lnk", events[-2])
                     self.assertIn("off the desktop", events[-2])
                     self.assertIn("verified launcher", events[-2])
+                    self.assertIn("matching the installed release", events[-2])
                     continue
                 operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
                 expected = []

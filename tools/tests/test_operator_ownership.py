@@ -82,7 +82,8 @@ class BatchInspection(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root/"polysia").mkdir()
         (root/"polysia/release.txt").write_text(REVISION)
-        candidate = dict(image=IMAGE,revision=REVISION,receipt=DB_IMAGE,fresh=True)
+        candidate = dict(image=IMAGE,revision=REVISION,receipt=DB_IMAGE,
+                         setup=dict(instance=instance,installation=uuid4().hex))
         held = dict(ready=True,mode="shadow",live_enabled=False,release=dict(source_revision=REVISION))
         ready = dict(held,mode="live",live_enabled=True)
         self.enterContext(patch.dict(os.environ,{},clear=True))
@@ -104,7 +105,10 @@ class BatchInspection(unittest.TestCase):
         launch = self.enterContext(patch.object(subprocess,"run"))
         with patch.object(ops,"status",return_value=held), patch.object(workspace,"docker") as query:
             with self.assertRaisesRegex(ops.InstallError,"provenance"):
-                ops.select_profile("private","18765",["live"],directory=root,candidate=dict(candidate,fresh=False))
+                ops.select_profile("private","18765",["live"],directory=root,candidate=dict(candidate,setup=None))
+            with self.assertRaisesRegex(ops.InstallError,"provenance"):
+                ops.select_profile("private","18765",["live"],directory=root,
+                                   candidate=dict(candidate,setup=dict(candidate["setup"],instance=str(uuid4()))))
             query.assert_not_called()
             launch.assert_not_called()
         binding = None
@@ -117,7 +121,7 @@ class BatchInspection(unittest.TestCase):
             self.assertEqual(preparing["role"],"preparing")
             with self.assertRaises(ValueError):
                 installation_binding(root,REVISION,{})
-            candidate["fresh"] = False
+            self.assertEqual(preparing["installation"],candidate.pop("setup")["installation"])
             with self.assertRaises(ops.InstallError):
                 ops.select_profile("polysia-dev","18765",["live"],directory=root,
                                    candidate=dict(candidate,receipt=IMAGE))
@@ -129,7 +133,7 @@ class BatchInspection(unittest.TestCase):
                     patch.object(workspace,"docker",side_effect=[instance,"t"] if initial else ["t"]) as query:
                 self.assertEqual(0,ops.select_profile(project,"18765",["live"],directory=root,candidate=candidate))
                 if initial:
-                    self.assertIn("SET send_state='halted'",query.call_args_list[0].args[-1])
+                    self.assertIn("AND send_state='halted' AND send_command=",query.call_args_list[0].args[-1])
                     self.assertEqual(first_hold,query.call_args_list[0].args[-1])
                     self.assertEqual(json.loads((root/OWNER_FILE).read_bytes()),dict(preparing,role="owner"))
                     binding = installation_binding(root,REVISION,{})

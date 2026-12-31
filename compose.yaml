@@ -1,6 +1,8 @@
 name: ${POLYSIA_PROJECT:-polysia-dev}
 services:
   db:
+    labels: &setup_origin
+      io.polysia.setup: "${POLYSIA_SETUP_ID-}"
     restart: unless-stopped
     image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     logging: &bounded_logs
@@ -25,6 +27,7 @@ services:
       timeout: 2s
       retries: 30
   app:
+    labels: *setup_origin
     restart: unless-stopped
     # Allow the supervisor to drain its ASGI worker even if the collector is down.
     stop_grace_period: 10s
@@ -57,6 +60,7 @@ services:
       timeout: 5s
       retries: 6
   shadow-worker:
+    labels: *setup_origin
     image: ${COMPOSE_PROJECT_NAME}-app
     pull_policy: never
     command: ["python", "-m", "polysia.shadow", "worker", "--serve"]

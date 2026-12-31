@@ -1,6 +1,8 @@
 """Compose the workspace schema only at installation and application startup."""
 
+import os
 import sys
+from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -11,9 +13,17 @@ from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, OWNER_CONTRO
 
 
 def initialize_schema(*, upgrade=False):
+    setup = os.getenv("POLYSIA_SETUP_ID")
+    if setup:
+        instance = UUID(os.getenv("POLYSIA_SETUP_INSTANCE", ""))
+        command = UUID(setup)
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
+            if setup and db.execute("""SELECT FROM schema_metadata WHERE instance_id=%s
+                    AND send_state='halted' AND send_revision=1 AND send_command=%s""",
+                    (instance, command)).fetchone() is None:
+                raise RuntimeError("The original installation identity and hold are required.")
             if upgrade:
                 require_nontrading()
                 # Only on a stopped, protected copy. Never upgrade from normal startup.
@@ -82,7 +92,14 @@ def initialize_schema(*, upgrade=False):
         joint_shadow.create_schema(db)
         db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY, instance_id uuid NOT NULL DEFAULT gen_random_uuid())")
         db.execute(OWNER_CONTROLS)
-        db.execute("INSERT INTO schema_metadata(revision) VALUES (%s)", (SCHEMA_VERSION,))
+        if setup:
+            # The first committed schema already belongs to this attempt and cannot spend.
+            db.execute("""INSERT INTO schema_metadata
+                (revision,instance_id,send_state,send_revision,send_command,send_since)
+                VALUES (%s,%s,'halted',1,%s,floor(extract(epoch FROM clock_timestamp())*1000)::bigint)""",
+                (SCHEMA_VERSION, instance, command))
+        else:
+            db.execute("INSERT INTO schema_metadata(revision) VALUES (%s)", (SCHEMA_VERSION,))
 
 
 if __name__ == "__main__":
