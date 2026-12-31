@@ -14,7 +14,7 @@ from polysia import account_access as access, execution, execution_orders as ord
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
 from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile
-from polysia.value_types import Address, Identifier, Strict
+from polysia.value_types import Address, Asset, Identifier, Strict
 
 
 WRITER = ORDER_RUNTIME
@@ -73,15 +73,15 @@ class Scope(orders.Instrument):
     maximum: access.Money
     fees: access.Money
     per_order: access.Money
-    entries: Annotated[int,Field(ge=1,le=64)]
-    minutes: Annotated[int,Field(ge=1,le=240)]
+    entries: Annotated[int,Field(ge=1,le=access.INSTRUCTION_LIMIT)]
+    minutes: Annotated[int,Field(ge=1,le=access.MAX_READ_HOURS*60)]
     manual: bool
     automatic: bool
     reductions: bool
 
     def check(self):
         instruments = [self,*self.additional]
-        require((self.manual or self.automatic)
+        require((self.manual or self.automatic) and not self.when_open
                 and len({item.asset for item in instruments})==len(instruments)
                 and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
                 and all(execution.token_id(item.asset) for item in instruments)
@@ -122,6 +122,7 @@ class Observation(Strict):
     permitted: bool
     closed_only: bool
     allowances: access.Allowances
+    sell_approved: list[Asset] = Field(default_factory=list)
     cash: access.Money
     usable: access.Money
     reserved: access.Money
@@ -130,7 +131,8 @@ class Observation(Strict):
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
     additional: Annotated[list[execution.ImmediateQuote],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
-    signals: dict[Identifier,execution.SourceTrade | execution.SourceClock]
+    signals: dict[Identifier,execution.SourceTrade | execution.SourceClock |
+                  list[execution.SourceTrade | execution.SourceClock]]
 
     def quotes(self):
         return ([self.quote] if self.quote else []) + self.additional
@@ -156,6 +158,20 @@ class Host:
         return db.execute("""SELECT 1 FROM execution_accounts WHERE wallet=%s AND owner_ref=%s
                AND policy->>'session'=%s AND policy->>'environment'='provider'""",
                (row.wallet,self.actor,row.session)).fetchone() is not None
+
+    def receipts(self,db,row):
+        if row.delegation:
+            return False
+        if self.bound(db,row):
+            return True
+        return bool(db.execute("""SELECT 1 FROM execution_accounts x
+            JOIN execution_events p ON p.wallet=x.wallet AND p.reference=x.policy->>'reference'
+            JOIN account_access a ON a.operation::text=p.evidence->>'grant_revision'
+                AND a.actor=x.owner_ref AND a.wallet=x.wallet AND a.lifetime=x.lifetime
+            WHERE x.wallet=%s AND x.owner_ref=%s AND x.paused AND x.policy->>'environment'='provider'
+                AND x.policy->>'signer'=%s AND a.archived AND a.evidence->>'status'='revoked'
+                AND a.evidence->>'session'=x.policy->>'session' AND p.evidence->>'kind'='provision'""",
+            (row.wallet,self.actor,row.signer)).fetchone())
 
     def offer(self,row,plan):
         try:
@@ -252,6 +268,10 @@ class Receiver:
                 and grant.activation_ms==proof.since_ms<=start<=now<grant.expires_ms
                 and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
                 and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
+                and set(proof.held_members)<=grant.strategies.keys()
+                and set(proof.missing_assets)<=set(grant.assets)
+                and all(o.member in grant.strategies and o.asset in grant.assets
+                        and proof.since_ms<o.source_ms<=now for o in proof.waiting)
                 and (proof.status!="current" or proof.through_ms is not None),
                 "Leader coverage unavailable")
         if now-start>execution.pricing.MAX_DELAY_MS:
@@ -262,7 +282,7 @@ class Receiver:
         r = Observation.model_validate(read(self.row.session,"wallet"))
         require((r.wallet,r.operation,r.mandate,r.route)==
                 (self.row.wallet,self.row.operation,self.grant.reference,self.grant.route)
-                and r.permitted and not r.closed_only and r.allowances.covers and r.complete and access.fresh(r.observed)
+                and r.permitted and not r.closed_only and r.complete and access.fresh(r.observed)
                 and D(r.usable)==D(r.cash)-D(r.reserved), "Unverified usable collateral")
         if self.snapshot is not None:
             require(self.snapshot==r, "Host account version changed")
@@ -271,7 +291,8 @@ class Receiver:
 
     def account_snapshot(self,subject):
         r = self.observe()
-        return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited)
+        return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited,
+                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved)
 
     def balance(self,row,check):
         check()

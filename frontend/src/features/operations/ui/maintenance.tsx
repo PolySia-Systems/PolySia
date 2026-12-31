@@ -84,9 +84,9 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               )}
               {change.holds.includes("execution") && (
                 <Alert>
-                  Maintenance held. Review account custody, orders and settlements in Accounts. A
-                  stopped mandate cannot prove that external positions are safe. Keep supervision
-                  running until custody is verified.
+                  Maintenance held. Check orders, settlements, remaining shares and reserves in Accounts.
+                  Keep supervision running until settlement is verified. Once flat, stop the
+                  mandate and disconnect read access. Keep the receipts.
                 </Alert>
               )}
               {allowed && (

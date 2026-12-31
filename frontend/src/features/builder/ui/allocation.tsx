@@ -228,7 +228,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           {!saved && (
             <Label className="min-h-target">
               <Checkbox checked={s.manualSales} onCheckedChange={s.allowSales} />
-              Allow separately reviewed sales of settled purchases from this run
+              Allow separately reviewed sales of settled purchases and listed transfers
             </Label>
           )}
           {s.reason && (
@@ -383,7 +383,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 : "Original mandate confirmed · " + s.outcome.accepted?.review.reference}
             </p>
           )}
-          {(s.unresolved || (s.book && !accepted) || s.result.isError) && (
+          {s.receiptOnly && (
+            <Alert>
+              Previous orders are available for reconciliation only. Resolve any pending fills, then
+              review a new host permission for this wallet. Reconnecting cannot restart orders.
+            </Alert>
+          )}
+          {(s.unresolved || (s.book && !s.receiptOnly && !accepted) || s.result.isError) && (
             <div className="grid gap-2 justify-items-start">
               <Alert>
                 {s.confirm.isPending && s.attempted
@@ -417,22 +423,28 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               {offer.reductions && !offer.automatic && (
                 <p>
                   Each manual sale requires a separate approval. Only settled shares from a selected
-                  purchase in this run qualify. Sales count at up to 1 pUSD per share toward the
-                  limits and do not restore the spending budget.
+                  purchase in this run or a listed transfer qualify. Sales count at up to 1 pUSD per
+                  share toward the limits and do not restore the spending budget.
                 </p>
               )}
               {offer.reductions && offer.automatic && (
                 <p>
-                  Allow automatic sales of settled shares from this run under the saved rules. The
-                  per-order and total limits also bound sales at up to 1 pUSD per share. A trigger
-                  cannot guarantee a fill. Stopping ends monitoring.
+                  Allow automatic sales of settled shares from this run and listed transfers under
+                  the saved rules. The per-order and total limits also bound sales at up to 1 pUSD
+                  per share. A trigger cannot guarantee a fill. Stopping ends monitoring.
                 </p>
               )}
               {evidence.receipt.replaces && (
                 <Alert>
                   Confirming retires the previous permission and starts a new run. Earlier purchases
-                  and fees still count. Existing holdings stay with their original run. Check both
-                  plans before replacing it.
+                  and fees still count toward the same limits. Only the earlier shares listed here
+                  can be sold under the new permission.
+                  {Object.entries(evidence.receipt.replaces.lots ?? {}).map(([opening, lot]) => (
+                    <p className="wrap-anywhere" key={opening}>
+                      {lot.shares} shares · Asset {lot.asset} · Purchase {opening} · Original run{" "}
+                      {lot.run}
+                    </p>
+                  ))}
                 </Alert>
               )}
               <strong>
@@ -451,6 +463,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 <p key={item.asset}>
                   Same shared limits and expiry · {item.slug} · Outcome {item.outcome + 1} · Asset{" "}
                   {item.asset}
+                  {item.when_open && " · Eligible only when open with a fresh verified book."}
                 </p>
               ))}
               <p>
@@ -476,7 +489,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                       ? "Mandate refused. Check current access and review again."
                       : "Check this wallet in Accounts before making another decision."}
                 </Alert>
-              ) : evidence.cash.closed_only === false && evidence.cash.source ? (
+              ) : evidence.cash.closed_only === false &&
+                evidence.cash.source &&
+                (!evidence.cash.coverage_hold ||
+                  (evidence.cash.coverage_hold === "approvals" &&
+                    evidence.receipt.replaces?.lots)) ? (
                 <Button
                   className="w-fit"
                   disabled={s.confirm.isPending || !s.canConfirm}
@@ -493,7 +510,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                         : "Confirm order mandate"}
                 </Button>
               ) : (
-                <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>
+                <Alert>
+                  {evidence.cash.coverage_hold === "multiple_keys"
+                    ? "Multiple API keys prevent full coverage of open orders. Authority held."
+                    : "New buys held. Check restrictions, approvals and open orders in Accounts."}
+                </Alert>
               )}
             </section>
           ) : null}

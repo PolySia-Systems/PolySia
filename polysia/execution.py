@@ -4,7 +4,7 @@ The browser never supplies a book, leader observation, signing scope or settleme
 Historical execution journals remain independently verifiable after a writer change.
 """
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal as D, localcontext
 from operator import is_none
 from time import time_ns
@@ -151,6 +151,8 @@ class CashSnapshot(Strict):
     subject: access.Subject
     revision: int
     complete: bool
+    buy_approved: bool = False
+    sell_approved: list[Asset] = Field(default_factory=list)
     debited: Annotated[list[PostedDebit],Field(max_length=8192)]
 
 
@@ -167,7 +169,7 @@ def facts(peer, subject, *, corroboration=None):
         def obligations(rows):
             return sorted((o.order_id, o.asset, o.side, D(o.original), D(o.matched), D(o.price))
                           for o in rows)
-        require(access.collateral_verified(corroboration)
+        require(access.collateral_verified(corroboration,reduction=True)
                 and corroboration.orders is not None and fresh_provider_cash(corroboration, subject)
                 and D(corroboration.source.cash)==D(funds.source.cash)
                 and D(corroboration.source.reserved)==D(funds.source.reserved)
@@ -258,6 +260,9 @@ def verify_ownership(a,identity,subject,owner,grant):
             and a["order"]["id"]==identity and a["order"]["asset"] in grant.assets,
             "Different account or grant")
     if isinstance(grant,ImmediateMandate):
+        carried = (grant.lots or {}).get(sale_opening(a))
+        require(a.get("handover")== (carried.model_dump() if carried else None),
+                "Different handover or opening")
         require(a.get("environment")=="provider" and a.get("run")==grant.run
                 and a.get("live") is grant.live
                 and a["generation"]==grant.generation, "Different account or grant")
@@ -276,7 +281,7 @@ def record(db, wallet, reference, evidence, intent=None):
 
 
 def expired_connection(db, policy, actor, lifetime, owner):
-    """Only a quiescent expiry permits a different owner connection to request a new review."""
+    """Prove the old connection expired. Admission separately requires a settled ledger."""
     if (owner.delegation or policy["signer"]!=owner.signer or policy["wallet"]!=owner.wallet
             or policy["session"]==owner.session):
         return False
@@ -293,10 +298,19 @@ def expired_connection(db, policy, actor, lifetime, owner):
             and old.signer==owner.signer and old.operation!=owner.operation
             and event.get("expired_session") is True and event["operator"]==actor
             and event["request"]["session"]==old.session and event["request"]["action"]=="pause"
-            and not event.get("entry_only") and not event["stopped"] and not event["withheld"])
+            and not event.get("entry_only") and not event["stopped"])
 
 
-def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_generation, fees, entries):
+def successor_scope(prior,session,history,fills,*,manual,automatic,reductions,strategies,weights,groups):
+    """Only a fresh review in the same session with no remaining exposure may change members."""
+    if session==prior.session and not settled_lots(history,fills):
+        return True
+    return (manual,automatic,reductions,strategies,weights,groups)==(
+        prior.manual,bool(prior.monitor),"reduce" in prior.actions,prior.strategies,prior.weights,prior.groups)
+
+
+def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_generation, fees, entries,
+                           *, assets, per_order, manual, automatic, reductions, strategies, weights, groups):
     """Only a quiescent, owner-paused or expired run can retire. The wallet ledger stays cumulative."""
     revision, policy_data, paused, generation, stopped = position(db,peer,subject,lock=True)
     if stopped or policy_data.get("environment")!="provider":
@@ -312,10 +326,13 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
             or D(maximum)>D(prior.maximum)):
         return None
     history, fills = usage(db,row.wallet)
-    if history:
+    if history or prior.session!=row.session:
         if (len(history)>=entries or entries>prior.entries or D(fees)>D(prior.fees)
+                or D(per_order)>D(prior.per_order) or not set(assets)<=set(prior.assets)
                 or any(state!="closed" or reserve
                        or a.get("environment")!="provider" for _,_,state,reserve,a in history)
+                or not successor_scope(prior,row.session,history,fills,manual=manual,automatic=automatic,
+                       reductions=reductions,strategies=strategies,weights=weights,groups=groups)
                 or turnover(history,fills)>=D(maximum)
                 or sum(D(a["max_fee"]) for *_,a in history)>D(fees)):
             return None
@@ -337,7 +354,16 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
             return None
     if original==prior.reference:
         verify_ledger(db,subject,row,prior,history,None)
-        return dict(mandate=prior.reference,revision=revision)
+        lots = settled_lots(history,fills) if reductions else {}
+        if any(lot.asset not in assets for lot in lots.values()):
+            return None
+        if lots:
+            try:
+                handover_capacity(history,fills,lots,entries,per_order,maximum,fees)
+            except Withheld:
+                return None
+        return dict(mandate=prior.reference,revision=revision,
+                    **({"lots":{k:v.model_dump() for k,v in lots.items()}} if lots else {}))
     return None
 
 
@@ -370,10 +396,17 @@ def provision(peer,subject,*,verify=None,replaces=None,authorize=nullcontext):
             frozen = {draft["id"]:draft for draft in terms}
             immediate_terms(db, grant, frozen=frozen)
             require(not grant.monitor or verify and grant.strategies, "Missing monitored allocation")
+        if isinstance(grant,ImmediateMandate):
+            require((replaces or {}).get("lots")==(
+                    {k:v.model_dump() for k,v in grant.lots.items()} if grant.lots else None),
+                    "Unverified transfer of existing shares")
         if replaces:
             require(verify and isinstance(grant,ImmediateMandate), "New approval required")
             require(replaceable_permission(db,peer,subject,row,grant.maximum,grant.reference,
-                                      grant.run,grant.generation,grant.fees,grant.entries)==replaces,
+                                      grant.run,grant.generation,grant.fees,grant.entries,
+                                      assets=grant.assets,per_order=grant.per_order,manual=grant.manual,
+                                      automatic=bool(grant.monitor),reductions="reduce" in grant.actions,strategies=grant.strategies,
+                                      weights=grant.weights,groups=grant.groups)==replaces,
                     "Previous authority or exposure changed")
             revision, previous, _, _, _ = position(db,peer,subject)
             if previous.get("account_usd") is not None:
@@ -479,6 +512,66 @@ def wallet_headroom(private, grant, entries, fills):
     return headroom(grant,entries,fills,used=used,available=available,unposted=used-included)
 
 
+EXIT_HOLDS = (
+    "Keep an instruction for each planned exit.",
+    "The planned exit exceeds the per-order share limit.",
+    "The turnover limit cannot cover this buy and the planned exits.",
+    "The fee allowance cannot cover this buy and the planned exits.",
+    "The expected purchase is below the minimum sale size.",
+    "Verify outcome inventory and sale approval",
+    "Missing pUSD purchase approval",
+    "Unverified position",
+)
+
+
+def handover_capacity(history,fills,lots,entries,per_order,maximum,fees):
+    remaining = entries-len(history)
+    remaining_fees = D(fees)-sum((D(a["max_fee"]) for *_,a in history),D(0))
+    rates = {}
+    for key,_,_,_,a in history:
+        if a["order"]["side"]=="BUY":
+            opening = a.get("position_id") or key
+            rates[opening] = max(rates.get(opening,D(0)),D(a["order"]["fee_rate"]))
+    check_reductions({key:D(lot.shares) for key,lot in lots.items()},rates,
+                     remaining,per_order,D(maximum)-turnover(history,fills),remaining_fees)
+
+
+def check_reductions(amounts,rates,remaining,per_order,turnover_left,fee_left):
+    require(len(amounts)<=remaining,EXIT_HOLDS[0])
+    require(all(v<=D(per_order) for v in amounts.values()),EXIT_HOLDS[1])
+    require(sum(amounts.values())<=turnover_left,EXIT_HOLDS[2])
+    require(sum(maximum_fee(v,None,rates[k],True) for k,v in amounts.items())<=fee_left,EXIT_HOLDS[3])
+
+
+def exit_capacity(grant,entries,fills,room,approved):
+    """Reserve room for reductions at the known quote. Fills, fees and future bids can change."""
+    if "reduce" not in grant.actions or approved["order"]["side"]!="BUY":
+        return
+    amounts, rates = {}, {}
+    for key,_,status,_,a in [*entries,(approved["order"]["id"],None,"reserved",0,approved)]:
+        order = a["order"]
+        opening = sale_opening(a) or a.get("position_id") or key
+        if order["side"]=="SELL":
+            quantity = -sum((D(f["quantity"]) for f in fills.get(key,{}).values() if f["kind"]=="settled"),D(0))
+        else:
+            if a["origin"]=="copy" and a["terms"]["policy"]!=policy.EXIT_ON_LATER_SALE and not policy.protective(
+                    a["terms"].get("rules",{})):
+                continue
+            rates[opening] = max(rates.get(opening,D(0)),D(order["fee_rate"]))
+            if status=="reserved":
+                quantity = D(order["signed"]["amount"])/D(order["book"]["ask"])
+                require(quantity>=D(order["minimum"]) and quantity*D(order["book"]["bid"])>=D(a["venue"]["cash_min"]),
+                        EXIT_HOLDS[4])
+                quantity = quantity.quantize(pricing.CENT,rounding="ROUND_CEILING")
+            else:
+                quantity = sum((D(f["quantity"]) for f in fills.get(key,{}).values() if f["kind"]=="settled"),D(0))
+        amounts[opening] = amounts.get(opening,D(0))+quantity
+    open_lots = {k:v for k,v in amounts.items() if v>0}
+    check_reductions(open_lots,rates,room.remaining-1,grant.per_order,
+                     D(grant.turnover)-turnover(entries,fills)-D(approved["reserve"]),
+                     room.fee-D(approved["max_fee"]))
+
+
 @dataclass
 class Holding:
     """One reviewed position. Only additions before its first reduction share this basis."""
@@ -486,6 +579,7 @@ class Holding:
     purchased: D = D(0)
     cost: D = D(0)
     sold: D = D(0)
+    sold_by_mandate: dict = field(default_factory=dict)
     committed: D = D(0)
     pending: bool = False
     reducing: bool = False
@@ -509,6 +603,21 @@ class Holding:
         return open_cost(dict(acquired_shares=self.purchased,shares=self.remaining,cost_basis_usd=self.cost))
 
 
+def same_inventory(lot,a,sale):
+    original = lot.approval
+    if sale and a.get("handover"):
+        proof = CarriedLot.model_validate(a["handover"])
+        return (a.get("environment")==original.get("environment")=="provider"
+                and a["origin"]==original["origin"]=="copy"
+                and a["mandate"]!=original["mandate"] and a["run"]!=original["run"]
+                and a["wallet"]==original["wallet"] and a["subject"]["lifetime"]==original["subject"]["lifetime"]
+                and (proof.mandate,proof.run,proof.asset)==(original["mandate"],original["run"],lot.asset)
+                and D(proof.shares)==lot.remaining+lot.sold_by_mandate.get(a["mandate"],0))
+    return (not a.get("handover") and all(a[k]==original[k] for k in ("grant_revision","mandate"))
+            and original["subject"]["revision"]<=a["subject"]["revision"]
+            and dict(original["subject"],revision=a["subject"]["revision"])==a["subject"])
+
+
 def inventory_by_opening(entries,fills):
     """Fold verified postings once. Closed lots remain attributable without claiming new inventory."""
     require(all(a.get("position_id") and a.get("draft")==draft and a["order"].get("id")==key
@@ -517,13 +626,14 @@ def inventory_by_opening(entries,fills):
                 and same_condition(a["venue"]["signal"]["condition"],a["condition"])
                 for key,draft,_,_,a in entries),"Missing or conflicting inventory evidence")
     lots = {key:Holding(a) for key,_,_,_,a in entries if a["position_id"]==key}
-    for key,_,status,reserve,a in entries:
+    # Database rows are ordered by UUID. Handover quantities are measured at
+    # the start of a generation, after every posting of its predecessors.
+    for key,_,status,reserve,a in sorted(entries,key=lambda row:row[-1].get("generation",0)):
         lot = lots.get(a["position_id"])
         sale = a["order"]["side"]=="SELL"
         require(lot and lot.approval["order"]["side"]=="BUY" and lot.asset==a["order"]["asset"]
-                and all(a[k]==lot.approval[k] for k in ("grant_revision","mandate","draft","revision","terms_id","condition"))
-                and lot.approval["subject"]["revision"]<=a["subject"]["revision"]
-                and dict(lot.approval["subject"],revision=a["subject"]["revision"])==a["subject"]
+                and all(a[k]==lot.approval[k] for k in ("draft","revision","terms_id","condition"))
+                and same_inventory(lot,a,sale)
                 and outcome_key(a["venue"]["signal"])==outcome_key(lot.approval["venue"]["signal"])
                 and ((a.get("opening")==a["position_id"]) if sale else not a.get("opening")),
                 "Ambiguous inventory ownership")
@@ -542,6 +652,7 @@ def inventory_by_opening(entries,fills):
                 lot.pending = True
             elif sale:
                 lot.sold += D(fill["quantity"])
+                lot.sold_by_mandate[a["mandate"]] = lot.sold_by_mandate.get(a["mandate"],0)+D(fill["quantity"])
             else:
                 lot.purchased += D(fill["quantity"])
                 lot.cost += D(fill["cost"])
@@ -787,8 +898,39 @@ def entry_opening(lots, asset, draft, digest, retained):
     return key, lot.basis()
 
 
+class CarriedLot(Strict):
+    asset: Asset
+    shares: access.Money
+    mandate: Identifier
+    run: Identifier
+
+
+def settled_lots(entries,fills):
+    """Reconstruct unsold quantities by opening, including partial fills and prior reductions."""
+    balances, purchases = {}, {}
+    for key,_,status,reserve,a in entries:
+        require(status=="closed" and not reserve,"Unresolved wallet order")
+        opening = sale_opening(a) or a.get("position_id") or key
+        if opening==key:
+            purchases[key] = a
+        for fill in fills.get(key,{}).values():
+            require(fill["kind"] in ("void","settled"),"Settlement incomplete")
+            if fill["kind"]=="settled":
+                quantity = D(fill["quantity"])*(1 if a["order"]["side"]=="BUY" else -1)
+                balances[opening] = balances.get(opening,D(0))+quantity
+    result = {}
+    for key,quantity in sorted(balances.items()):
+        require(key in purchases and quantity>=0,"Unverified opening balance")
+        if quantity:
+            a = purchases[key]
+            result[key] = CarriedLot(asset=a["order"]["asset"],shares=stamp(quantity),
+                                     mandate=a["mandate"],run=a["run"])
+    return result
+
+
 class ImmediateMandate(Mandate):
-    """Separate permission for spend-limited buys, never derived from account read access."""
+    """Bounded buys and optional sales under an explicit, revocable order permission."""
+    entries: Annotated[int,Field(ge=1,le=access.INSTRUCTION_LIMIT)]
     environment: Literal["provider"]
     live: Literal[True] = Field(default=None, exclude_if=is_none)
     revision: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
@@ -798,6 +940,7 @@ class ImmediateMandate(Mandate):
     weights: dict[Identifier, access.Money]
     monitor: Identifier | None = Field(default=None, exclude_if=is_none)
     groups: dict[Identifier,Identifier] | None = Field(default=None, exclude_if=is_none)
+    lots: dict[Identifier,CarriedLot] | None = Field(default=None, exclude_if=is_none)
 
     def strategy_run(self, draft):
         if not self.groups:
@@ -836,28 +979,38 @@ def manual_terms(approved):
 
 
 def manual_exit(entries, fills, grant, instruction, quote):
-    """Only sell the selected manual purchase. A newer grant never inherits an older lot."""
+    """An earlier opening requires an explicit, quantity-bound owner handover."""
     opening = instruction.opening
     owned = D(0)
+    carried = (getattr(grant,"lots",None) or {}).get(opening)
+    previous = D(0)
+    found = False
     for key,_,status,_,a in entries:
         if a["order"]["asset"]!=instruction.asset:
             continue
         require(status=="closed","Resolve pending orders on this asset first")
         if key!=opening and sale_opening(a)!=opening:
             continue
-        require(a["origin"]=="manual" and a["mandate"]==grant.reference and a["run"]==grant.run
+        current = a["mandate"]==grant.reference and a["run"]==grant.run
+        require(a["origin"]=="manual" and (current or carried and carried.asset==instruction.asset
+                and (key!=opening or (a["mandate"],a["run"])==(carried.mandate,carried.run)))
                 and a["wallet"]==grant.wallet and a["order"]["side"]==("BUY" if key==opening else "SELL")
                 and same_condition(a["condition"],quote.condition)
                 and a["venue"]["outcome_index"]==quote.outcome_index, "Different opening or permission")
+        found |= key==opening
         for fill in fills.get(key,{}).values():
             require(fill["kind"] in ("void","settled"),"Unsettled manual purchase")
             if fill["kind"]=="settled":
-                owned += D(fill["quantity"]) if key==opening else -D(fill["quantity"])
+                change = D(fill["quantity"]) if key==opening else -D(fill["quantity"])
+                owned += change
+                if not current:
+                    previous += change
+    require(found and (not carried or previous==D(carried.shares)), "Opening or handed-over shares changed")
     size = pricing.number(instruction.nominal,places=2)
     limit = pricing.number(instruction.limit,places=4)
     fee = maximum_fee(size,limit,D(quote.fee_rate),True)
     require(0<size<=owned and fee<=D(instruction.maximum_fee), "Insufficient attributed shares or fee limit")
-    return size,limit,fee,dict(exit_reason="manual sale")
+    return size,limit,fee,dict(exit_reason="manual sale",**({"handover":carried.model_dump()} if carried else {}))
 
 
 class CopyBuy(Strict):
@@ -1037,6 +1190,22 @@ def immediate_state(db, peer, subject):
     return state, owner, grant
 
 
+def receipt_state(db, peer, subject):
+    """Authorize history and readback only. Never return this state to an admission path."""
+    intervention_lock(db)
+    state = position(db,peer,subject,lock=True)
+    owner = authority(db,peer,subject)
+    grant = ImmediateMandate.model_validate(state[1])
+    require(peer.owns(grant), "Changed permission")
+    if owner.session != grant.session:
+        require(state[2] and not owner.delegation and (state[4] or
+                expired_connection(db,state[1],peer.actor,subject.lifetime,owner)),
+                "Unverified previous connection")
+    # Also verifies the original provision, archived operation, signer, actor and lifetime.
+    journal_grants(db,subject,owner,grant)
+    return state, owner, grant
+
+
 def hold_copy(peer, subject, reference, run, *, member=None, stop=False, mandate=None, strategy=None, authorize=nullcontext):
     """Monotonic intervention. A new review is required to resume any held member."""
     with connect() as db:
@@ -1076,6 +1245,13 @@ def copy_identity(subject, grant, draft, signal):
     return occurrence_id(subject,grant,draft,signal.leader,signal.id)
 
 
+def observed_occurrence(peer,subject,draft,signal):
+    observed = peer.opportunity(subject,draft)
+    if not isinstance(observed,list):
+        return observed==signal
+    return [s for s in observed if s.id==signal.id]==[signal]
+
+
 def occurrence_id(subject,grant,draft,leader,action):
     digest = instance_stamp(subject.lifetime,"automatic-copy-v1",subject.wallet,
                             [grant.reference,grant.run,draft,leader,action])
@@ -1089,15 +1265,25 @@ def copy_lots(entries,fills):
     return inventory_by_opening(rows,fills)
 
 
+def eligible_lot(grant,opening,lot):
+    a = lot.approval
+    if a["mandate"]==grant.reference:
+        return True
+    proof = (getattr(grant,"lots",None) or {}).get(opening)
+    return bool(proof and (proof.mandate,proof.run,proof.asset)==(a["mandate"],a["run"],lot.asset)
+                and a["wallet"]==grant.wallet and grant.strategies.get(a["draft"])==a["terms_id"]
+                and D(proof.shares)==lot.remaining+lot.sold_by_mandate.get(grant.reference,0))
+
+
 def exit_terms(entries, fills, grant, key, signal, quote, prior=None):
-    """Compute one attributable reduction from settled lots in this reviewed run only."""
+    """Reduce only this run's settled inventory or an explicitly transferred balance."""
     require(grant.monitor and "reduce" in grant.actions and not signal.get("payout")
             and all(s=="closed" or a["order"]["asset"]!=signal["asset"] for _,_,s,_,a in entries),
             "Reconcile pending orders before reducing inventory")
     lots = copy_lots(entries,fills)
     eligible = [i for i,lot in lots.items() if lot.remaining and lot.asset==signal["asset"]
-                and lot.approval["draft"]==key and lot.approval["mandate"]==grant.reference]
-    require(len(eligible)==1,"No unique settled opening in this run")
+                and lot.approval["draft"]==key and eligible_lot(grant,i,lot)]
+    require(len(eligible)==1,"No unique settled opening under this permission")
     opening, = eligible
     lot = reduction_lot(lots,opening,key,signal)
     def target():
@@ -1108,7 +1294,9 @@ def exit_terms(entries, fills, grant, key, signal, quote, prior=None):
         return history.add(signal,lot.purchased)
     book = quote.book.model_dump(exclude_unset=True)
     size,limit,fee,trigger,bid = reduction_cost(lot,signal,book,quote,None,target,prior)
+    proof = (grant.lots or {}).get(opening)
     return size,limit,fee,dict(opening=opening,position_id=opening,position_before=lot.basis(),
+            **({"handover":proof.model_dump()} if proof else {}),
             protective=bool(trigger),trigger_bid=bid,exit_reason=trigger or "later leader sale")
 
 
@@ -1167,6 +1355,10 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     require(not issue, str(issue))
     check_private(peer, subject, private)
     funds, positions, _, snapshot = private
+    if not sale:
+        require(snapshot.buy_approved, "Missing pUSD purchase approval")
+    if sale or "reduce" in grant.actions:
+        require(asset in snapshot.sell_approved, "Verify outcome inventory and sale approval")
     entries, fills = usage(db, subject.wallet)
     others = [r for r in entries if not prior or r[0] != identity]
     require(len(others)<grant.entries,"Unresolved or exhausted wallet allowance")
@@ -1202,7 +1394,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         key = instruction.draft
         if grant.monitor:
             require((prior or authorization) and identity==copy_identity(subject,grant,key,instruction.signal)
-                    and peer.opportunity(subject,key)==instruction.signal,
+                    and observed_occurrence(peer,subject,key,instruction.signal),
                     "Unverified monitored action")
         require_copy_open(db,subject,grant,key)
         if grant.groups:
@@ -1237,9 +1429,10 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
             require(cap <= allocations[key] - spent, "Member allowance exhausted")
             size, _ = pricing.fixed_entry(cap, limit, rate=D(quote.fee_rate))
             if "reduce" in grant.actions:
-                lots = {i:lot for i,lot in copy_lots(others,fills).items()
-                        if lot.approval["mandate"]==grant.reference}
-                opening,basis = entry_opening(lots,asset,draft,grant.strategies[key],set())
+                lots = copy_lots(others,fills)
+                opening,basis = entry_opening(lots,asset,draft,grant.strategies[key],set(grant.lots or {}))
+                require(not opening or lots[opening].approval["mandate"]==grant.reference,
+                        "Settle the previous opening before adding")
                 fields.update(position_id=opening or identity,position_before=basis)
         venue["signal"] = signal
         fields.update(origin="copy", draft=key, revision=draft["revision"], terms=draft,
@@ -1281,6 +1474,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                     available=stamp(available), account_version=snapshot.revision, reserve=stamp(debit),
                     max_fee=stamp(fee), currency="pUSD")
     signed_quantity(approved)
+    exit_capacity(grant,others,fills,room,approved)
     if prior and "observed_orders" in prior:
         approved["observed_orders"] = prior["observed_orders"]
     return approved
@@ -1293,7 +1487,9 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, clock
     private = facts(peer, subject, corroboration=corroboration)
     with connect() as db:
         approval = immediate_approval(db, peer, subject, instruction, identity, private)
-        require(corroboration is None or fresh_provider_cash(corroboration,subject), "Stale account check")
+        require(corroboration is None or fresh_provider_cash(corroboration,subject)
+                and access.collateral_verified(corroboration,reduction=approval["order"]["side"]=="SELL"),
+                "Stale account check")
         require(mandate is None or approval["mandate"] == mandate, "Permission changed")
         # A browser decision must include every previous intent, even a closed
         # one. Count the append-only wallet history under the admission lock.
@@ -1953,10 +2149,11 @@ def restrict_connection(db, peer, subject, action, active):
         if action=="expire":
             return
         action = "stop"
-    expired = action=="expire" and not db.execute("""SELECT 1 FROM execution_intents
-        WHERE wallet=%s AND (status NOT IN ('closed','withheld') OR reserve<>0) LIMIT 1""",(subject.wallet,)).fetchone()
-    if action=="expire":
-        action = "pause" if expired else "stop"
+    expired = action=="expire"
+    if expired:
+        # Fence all unsent work under the dispatch lock. A dispatched order stays
+        # reserved until independently evidenced, including after a process restart.
+        action = "pause"
     intervene(db, subject.wallet, state, str(uuid4()), revision, action, None, peer.actor, active,
               suspend_access=True,expired=expired)
 

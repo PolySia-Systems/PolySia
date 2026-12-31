@@ -36,8 +36,8 @@ export function Protection({ state: s }: Props) {
       </h2>
       <p>
         Halt blocks new Live orders, including exits. Earlier orders can still fill. Shadow and
-        account checks continue. To stop the workspace, keep Live halted and review shutdown on the
-        private host.
+        account checks continue. Before returning to Shadow, reconcile orders, verify that all
+        positions are settled and disconnect in Accounts. Keep Live halted during host maintenance.
       </p>
       <div className="flex gap-2 flex-wrap">
         {current?.state !== "halted" && (

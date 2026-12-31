@@ -86,9 +86,15 @@ def maintenance_holds(db):
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
         OR EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'supervised'='true'
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL),
-        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused
-            OR policy->>'environment'='provider')
-        OR EXISTS(SELECT FROM account_access WHERE NOT archived)
+        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused)
+        OR EXISTS(SELECT FROM execution_accounts a WHERE a.policy->>'environment'='provider'
+            AND NOT EXISTS(SELECT FROM execution_events e WHERE e.wallet=a.wallet
+                AND e.intent IS NULL AND e.evidence->>'kind'='flat'
+                AND e.evidence->>'mandate'=a.policy->>'reference'
+                AND e.evidence->>'revision'=a.revision::text
+                AND e.reference='flat:'||(e.evidence->>'after')
+                AND e.seq=(SELECT max(seq) FROM execution_events WHERE wallet=a.wallet)))
+        OR EXISTS(SELECT FROM account_access WHERE NOT archived AND (evidence->>'status') IS DISTINCT FROM 'revoked')
         OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld') OR reserve<>0)""").fetchone()
     return [reason for reason,held in (("shadow",shadow),("execution",orders)) if held]
 

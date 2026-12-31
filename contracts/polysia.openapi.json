@@ -455,6 +455,22 @@
             "title": "Coverage",
             "type": "string"
           },
+          "coverage_hold": {
+            "anyOf": [
+              {
+                "enum": [
+                  "multiple_keys",
+                  "obligations",
+                  "approvals"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Hold"
+          },
           "history_count": {
             "anyOf": [
               {
@@ -2280,6 +2296,39 @@
           "revision"
         ],
         "title": "CapturedResearch",
+        "type": "object"
+      },
+      "CarriedLot": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Shares",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "shares",
+          "mandate",
+          "run"
+        ],
+        "title": "CarriedLot",
         "type": "object"
       },
       "CashPeriod": {
@@ -4620,6 +4669,15 @@
             "title": "Outstanding",
             "type": "array"
           },
+          "receipt_only": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Receipt Only",
+            "type": "array"
+          },
           "verified_at": {
             "format": "date-time",
             "title": "Verified At",
@@ -5893,10 +5951,8 @@
           },
           "hours": {
             "default": 1,
-            "enum": [
-              1,
-              4
-            ],
+            "maximum": 24.0,
+            "minimum": 1.0,
             "title": "Hours",
             "type": "integer"
           },
@@ -7046,6 +7102,11 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,159}$",
             "title": "Slug",
             "type": "string"
+          },
+          "when_open": {
+            "const": true,
+            "title": "When Open",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7984,6 +8045,20 @@
             ],
             "title": "Attempted Ms"
           },
+          "held_members": {
+            "additionalProperties": {
+              "enum": [
+                "interrupted",
+                "gap"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Held Members",
+            "type": "object"
+          },
           "last_signal_ms": {
             "anyOf": [
               {
@@ -7994,6 +8069,14 @@
               }
             ],
             "title": "Last Signal Ms"
+          },
+          "missing_assets": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "title": "Missing Assets",
+            "type": "array"
           },
           "since_ms": {
             "title": "Since Ms",
@@ -8019,6 +8102,13 @@
               }
             ],
             "title": "Through Ms"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingCopy"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
@@ -8560,6 +8650,23 @@
             "title": "Host Intervention",
             "type": "boolean"
           },
+          "lots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CarriedLot"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lots"
+          },
           "mandate": {
             "format": "uuid",
             "title": "Mandate",
@@ -8619,6 +8726,11 @@
           },
           "ready": {
             "title": "Ready",
+            "type": "boolean"
+          },
+          "receipt_only": {
+            "default": false,
+            "title": "Receipt Only",
             "type": "boolean"
           },
           "records": {
@@ -8812,6 +8924,16 @@
             },
             "title": "Fills",
             "type": "array"
+          },
+          "handover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarriedLot"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "intent": {
             "format": "uuid",
@@ -9083,6 +9205,16 @@
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Fee",
             "type": "string"
+          },
+          "handover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarriedLot"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "intent": {
             "format": "uuid",
@@ -13149,6 +13281,23 @@
       "Retiring": {
         "additionalProperties": false,
         "properties": {
+          "lots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CarriedLot"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lots"
+          },
           "mandate": {
             "format": "uuid",
             "title": "Mandate",
@@ -14953,7 +15102,7 @@
             "items": {
               "$ref": "#/components/schemas/Instrument"
             },
-            "maxItems": 7,
+            "maxItems": 15,
             "minItems": 1,
             "title": "Additional",
             "type": "array"
@@ -14969,7 +15118,7 @@
             "type": "boolean"
           },
           "entries": {
-            "maximum": 64.0,
+            "maximum": 128.0,
             "minimum": 1.0,
             "title": "Entries",
             "type": "integer"
@@ -17984,6 +18133,58 @@
           "side"
         ],
         "title": "UnsupportedActivity",
+        "type": "object"
+      },
+      "WaitingCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "wallet",
+              "price",
+              "settlement",
+              "reprice"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "member",
+          "action",
+          "asset",
+          "source_ms",
+          "side",
+          "reason"
+        ],
+        "title": "WaitingCopy",
         "type": "object"
       },
       "WalletInventory": {

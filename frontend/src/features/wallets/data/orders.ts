@@ -20,9 +20,23 @@ function verify(ok: unknown): asserts ok {
   if (!ok) throw new ReadError("Unverified order evidence. Check this account before continuing.")
 }
 
+export function orderHold(error: unknown) {
+  return error instanceof ReadError ? error.orderHold : undefined
+}
+
 function terms(book: OrderBook, order: OrderTerms) {
   const retired = "run" in order && order.run !== book.run
   const sale = order.unit === "shares"
+  if (order.handover) {
+    const lot = order.handover
+    verify(
+      sale &&
+        order.opening &&
+        lot.asset === order.asset &&
+        exact(order.signed) <= exact(lot.shares) &&
+        (retired || identical(lot, book.lots?.[order.opening]))
+    )
+  }
   if ("run" in order) verify(retired === (order.mandate !== book.mandate))
   const size = exact(order.nominal),
     limit = exact(order.limit),
@@ -74,6 +88,17 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
     if (scan)
       verify(
         data.automatic &&
+          Object.keys(scan.held_members ?? {}).every((key) =>
+            data.members.some((m) => m.draft === key)
+          ) &&
+          (scan.missing_assets ?? []).every((asset) => data.assets.includes(asset)) &&
+          (scan.waiting ?? []).every(
+            (item) =>
+              data.members.some((m) => m.draft === item.member) &&
+              data.assets.includes(item.asset) &&
+              scan.since_ms < item.source_ms &&
+              item.source_ms < data.expires_ms
+          ) &&
           ["pending", "current", "interrupted", "gap"].includes(scan.status) &&
           scan.since_ms > 0 &&
           scan.since_ms < data.expires_ms &&
@@ -117,10 +142,16 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
             r.unit === "pUSD" &&
             r.asset === order.asset &&
             r.member === order.member &&
-            r.run === order.run &&
             r.leader === order.leader &&
-            r.strategy_run === order.strategy_run &&
-            r.mandate === order.mandate
+            (order.handover
+              ? r.run === order.handover.run &&
+                r.mandate === order.handover.mandate &&
+                r.run !== order.run &&
+                r.mandate !== order.mandate &&
+                r.status === "closed"
+              : r.run === order.run &&
+                r.strategy_run === order.strategy_run &&
+                r.mandate === order.mandate)
         )
       )
     if (order.timing) {

@@ -56,7 +56,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     [id]
   )
   const busy = checking || action.isPending
-  async function enroll(key: string, replacing: boolean, delegated: boolean, hours: 1 | 4) {
+  async function enroll(key: string, replacing: boolean, delegated: boolean, hours: number) {
     if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
     attempt.current = operation

@@ -131,6 +131,29 @@ class OperatorOwnership(unittest.TestCase):
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
 
+    def test_return_to_shadow_requires_custody_and_settlement_before_recreation(self):
+        import release_update
+        shadow = dict(ready=True,mode="shadow",live_enabled=False)
+        self.services["shadow-worker"]["State"]["Running"] = False
+        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
+                patch.object(sys.stdin,"isatty",return_value=True), patch.object(ops,"status",return_value=shadow):
+            def guard(*args):
+                if args[0]=="exec" and args[-2]=="-c" and "send_state" in args[-1]:
+                    self.assertEqual(args[-1],release_update.QUIET+
+                                     " AND (SELECT send_state FROM schema_metadata)='halted'")
+                    return decision
+                return self.docker(*args)
+            self.read.side_effect = guard
+            decision = "f"
+            with self.assertRaisesRegex(ops.InstallError,"custody"):
+                ops.select_profile(PROJECT,"18765",["shadow"])
+            self.effects.assert_not_called()
+            self.launch.assert_not_called()
+            decision = "t"
+            self.assertEqual(0,ops.select_profile(PROJECT,"18765",["shadow"]))
+            self.effects.assert_called_once_with(PROJECT,"stop","shadow-worker","app")
+            self.assertEqual(self.launch.call_args.kwargs["env"]["POLYSIA_LIVE_ENABLED"],"false")
+
     def test_qa_cannot_enable_live_and_stopped_runtime_can_only_reset_to_shadow(self):
         shadow = dict(ready=True,mode="shadow",live_enabled=False)
         with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \

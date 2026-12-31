@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal as D
 from uuid import UUID
 
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from polysia import execution as orders, execution_orders as desk, read_limits
@@ -10,15 +11,46 @@ from polysia.account_access import Access, Subject
 from polysia.execution import require
 
 
-def ledger(db, *, lock=True):
+def ledger(db, *, lock=True, wallet=None):
     suffix = " FOR UPDATE" if lock else ""
+    where, params = (" WHERE wallet=%s",(wallet,)) if wallet else ("",())
     accounts = [row for row, in db.execute(
-        "SELECT to_jsonb(a) FROM execution_accounts a ORDER BY wallet" + suffix)]
+        "SELECT to_jsonb(a) FROM execution_accounts a" + where + " ORDER BY wallet" + suffix,params)]
     intents = [row for row, in db.execute("""
         SELECT (to_jsonb(i) - 'claim_scope') || jsonb_build_object('reserve',reserve::text)
-        FROM execution_intents i ORDER BY id""" + suffix)]
-    events = [row for row, in db.execute("SELECT to_jsonb(e) FROM execution_events e ORDER BY seq")]
+        FROM execution_intents i""" + where + " ORDER BY id" + suffix,params)]
+    events = [row for row, in db.execute("SELECT to_jsonb(e) FROM execution_events e" + where + " ORDER BY seq",params)]
     return dict(accounts=accounts, intents=intents, events=events)
+
+
+def maintenance_receipt(db, actor, subject):
+    """Disconnect always wins. Only replayed, settled, flat accounts earn maintenance clearance."""
+    try:
+        with db.transaction():
+            _prove_flat(db,actor,subject)
+    except (DatabaseError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
+        # A failed proof leaves the host and application maintenance gates closed.
+        return
+
+
+def _prove_flat(db, actor, subject):
+    data = ledger(db,wallet=subject.wallet)
+    if not data["accounts"]:
+        return
+    account, = data["accounts"]
+    policy = account["policy"]
+    if (policy.get("environment")!="provider" or not account["stopped"] or account["owner_ref"]!=actor
+            or account["lifetime"]!=subject.lifetime or not data["events"]
+            or data["events"][-1]["evidence"]["kind"]=="flat"):
+        return
+    grants = {op:(actor,raw) for op,raw in db.execute("""SELECT operation::text,evidence FROM account_access
+        WHERE wallet=%s AND actor=%s AND lifetime=%s""",(subject.wallet,actor,subject.lifetime))}
+    last = data["events"][-1]["seq"]
+    evidence = dict(kind="flat",mandate=policy["reference"],revision=account["revision"],after=last)
+    reference = "flat:"+str(last)
+    data["events"].append(dict(wallet=subject.wallet,seq=last+1,reference=reference,intent=None,evidence=evidence))
+    verify(db,data,subject.lifetime,0,grants)
+    orders.record(db,subject.wallet,reference,evidence)
 
 
 def commitment(row, events, venues):
@@ -165,6 +197,9 @@ def commitment(row, events, venues):
     require(not correcting and not first_transactions, "Missing dispute resolution.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
+    if approval.get("live") and terminal:
+        require(ack and binding and set(transactions)=={k for k,f in fills.items() if f["kind"]=="settled"},
+                "Unverified venue custody")
     if binding and binding.result.recovered:
         require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values())
                 and all(not f.components or orders.access.ledger.compatible_components(
@@ -304,6 +339,7 @@ def verify_admissions(events, intents, grant):
 
 def provider_claim(a, intent, key, grant, subject, owner, receipts, control, generation, entry, held):
     """Validate the immutable instruction and its units. Restoration cannot re-arm a receiver."""
+    orders.verify_ownership(a,key,subject,owner,grant)
     draft, order, venue = intent["draft"], a["order"], a["venue"]
     quote = orders.ImmediateQuote.model_validate({k:v for k,v in venue.items() if k != "signal"})
     recorded = Subject.model_validate(a["subject"])
@@ -389,14 +425,33 @@ def verify_provider_limits(events,intents,grant,chain=None):
                 for i,r in reserves.items()]
     for row in events:
         key, entry = row["intent"],row["evidence"]
-        if entry["kind"] in ("approved","dispatch","provision"):
+        if entry["kind"] in ("approved","dispatch","provision","flat"):
             require(not disputes and dispatched==terminal and
                     not any(f["kind"]=="fill" for group in fills.values() for f in group.values()),
                     "Unresolved provider order at admission")
-        if entry["kind"]=="provision":
+        if entry["kind"]=="flat":
+            balances = defaultdict(D)
+            for identity,group in fills.items():
+                approval = intents[identity]["approved"]
+                opening = orders.sale_opening(approval) or approval.get("position_id") or identity
+                for fill in group.values():
+                    if fill["kind"]=="settled":
+                        balances[opening] += D(fill["quantity"])*(1 if fill["side"]=="BUY" else -1)
+            require(not any(balances.values()) and not any(reserves.values()),"Outstanding custody")
+        elif entry["kind"]=="provision":
             successor = chain[row["reference"]]
-            require(not any(reserves.values()) and (not reserves or
+            lots = orders.settled_lots(portfolio(),fills) if "reduce" in successor.actions else {}
+            require(successor.lots==(lots or None) and all(lot.asset in successor.assets for lot in lots.values()),
+                    "Unverified transfer of existing shares")
+            if lots:
+                orders.handover_capacity(portfolio(),fills,lots,successor.entries,successor.per_order,
+                                         successor.maximum,successor.fees)
+            require(not any(reserves.values()) and (not reserves and successor.session==grant.session or
                     (len(reserves)<successor.entries<=grant.entries and D(successor.fees)<=D(grant.fees)
+                    and D(successor.per_order)<=D(grant.per_order) and set(successor.assets)<=set(grant.assets)
+                    and orders.successor_scope(grant,successor.session,portfolio(),fills,
+                        manual=successor.manual,automatic=bool(successor.monitor),reductions="reduce" in successor.actions,
+                        strategies=successor.strategies,weights=successor.weights,groups=successor.groups)
                     and sum(D(intents[i]["approved"]["max_fee"]) for i in reserves)<=D(successor.fees)
                     and orders.turnover(portfolio(),fills)<D(successor.maximum))),
                     "Unsettled order or wider successor limit")
@@ -433,6 +488,7 @@ def verify_provider_limits(events,intents,grant,chain=None):
                         "Unverified reduction quantity or opening")
             room = orders.headroom(grant,portfolio(),fills,used=used,available=D(approved["available"]),unposted=D(0))
             room.check(sale,size if sale else amount,D(approved["max_fee"]))
+            orders.exit_capacity(grant,portfolio(),fills,room,approved)
             if grant.account_usd is not None:
                 require(used+amount<=D(grant.account_usd),"Account exposure exceeded")
             if approved["origin"]=="copy":
@@ -498,7 +554,8 @@ def verify_account(account, events, intents, receipts, grants, depth):
         subject = Subject(wallet=wallet,session=grant.session,lifetime=account["lifetime"],revision=owner.revision)
         chain = retired_permissions(events,grant,subject,actor,grants,receipts)
         grant = chain[first["reference"]]
-    require(first["intent"] is None and provision["kind"] == "provision" and first["reference"] == grant.reference
+    require((not provider or not grant.lots) and first["intent"] is None
+            and provision["kind"] == "provision" and first["reference"] == grant.reference
             and actor == account["owner_ref"] and access and access["wallet"] == wallet
             and access["signer"] == grant.signer and access["session"] == grant.session
             and access["status"] in ("expired", "revoked"), "Original account grant unavailable.")
@@ -525,10 +582,15 @@ def verify_account(account, events, intents, receipts, grants, depth):
     initial_grant = grant
     replaceable = True
     expired_session = False
-    for row in events[1:]:
+    for previous_row,row in zip(events,events[1:]):
         key, entry = row["intent"], row["evidence"]
         kind = entry["kind"]
-        if kind=="provision" and provider:
+        if kind=="flat" and provider:
+            last = previous_row["seq"]
+            require(stopped and not pending and not key and row["reference"]=="flat:"+str(last)
+                    and entry==dict(kind="flat",mandate=grant.reference,revision=revision,after=last),
+                    "Unverified maintenance clearance")
+        elif kind=="provision" and provider:
             successor = chain[row["reference"]]
             receipt = desk.AllocationReceipt.model_validate(entry["allocation"])
             changed = successor.session!=grant.session
@@ -544,7 +606,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
                 subject = orders.receipt_subject(subject,owner)
             expired_session = False
             require(not stopped and replaceable and not pending and not held
-                    and receipt.review.replaces==desk.Retiring(mandate=grant.reference,revision=revision)
+                    and receipt.review.replaces==desk.Retiring(mandate=grant.reference,revision=revision,lots=successor.lots)
                     and (paused or grant.expires_ms<=successor.activation_ms)
                     and entry["revision"]==revision+1 and successor.generation>generation
                     and D(successor.maximum)<=D(maximum)
@@ -587,7 +649,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             if "expired_session" in entry:
                 require(provider and not expired_session and entry["expired_session"] is True and not stopped
                         and operator==actor and request["action"]=="pause" and not entry.get("entry_only")
-                        and not pending and not entry["withheld"] and owner.status=="revoked",
+                        and owner.status=="revoked" and not owner.delegation,
                         "Invalid connection expiry")
                 expired_session = True
             require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
@@ -611,7 +673,8 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     generation += 1
             require((entry["paused"], entry["stopped"]) == (paused, stopped), "Unverified shutdown.")
         elif kind == "approved":
-            require(key in intents and key not in history and not stopped and row["reference"] == "approved:"+key,
+            require(key in intents and key not in history and not stopped and not expired_session
+                    and row["reference"] == "approved:"+key,
                     "Missing or repeated original approval.")
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]

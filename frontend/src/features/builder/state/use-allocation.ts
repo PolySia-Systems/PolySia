@@ -108,6 +108,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       : undefined
   const journal = useContext(ApprovalReference)!
   const book = !!row && !!scope?.order_reviews?.includes(row.wallet)
+  const receiptOnly = !!row && !!scope?.receipt_only?.includes(row.wallet)
   const result = useQuery({
     queryKey: ["account-section", "allocation-result", subject, book],
     queryFn: ({ signal }) => decision(subject!, signal),
@@ -202,11 +203,12 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   // The directory and decision receipt are scoped to this read session. After
   // reconnecting, only the server's locked review can identify a retired session.
   // Never import its receipt or treat an unavailable current decision as empty.
-  const eligible = book
-    ? !!retiring &&
-      retiring.mandate === accepted?.review.permission?.mandate &&
-      (record?.data.control === "paused" || record?.data.control === "expired")
-    : record?.data.control === "unverified" && accepted === null
+  const eligible =
+    book && !receiptOnly
+      ? !!retiring &&
+        retiring.mandate === accepted?.review.permission?.mandate &&
+        (record?.data.control === "paused" || record?.data.control === "expired")
+      : record?.data.control === "unverified" && accepted === null && (!receiptOnly || !!retiring)
   const [submitted, mark] = useState<AllocationReview>()
   const [outcome, resolved] = useState<Awaited<ReturnType<typeof resolveDecision>>>()
   const resolve = useAction(async () => {
@@ -254,6 +256,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     attempted: submitted && submitted === review.data?.receipt,
     rejected: refused(confirm.error),
     book,
+    receiptOnly,
     result,
     receipt: record?.data,
     unresolved: !!pending && pending !== accepted?.request,

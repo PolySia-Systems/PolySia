@@ -125,6 +125,7 @@ def outstanding(wallet, intent, status, reserve, sale):
 
 
 class Directory(Strict):
+    receipt_only: Annotated[list[Address], Field(max_length=16)] = Field(default_factory=list)
     execution: Literal["disabled","isolated","live","unavailable"] | None = Field(default=None,exclude_if=is_none)
     verified_at: Time
     order_reviews: Annotated[list[Address], Field(max_length=16)] = None
@@ -148,13 +149,18 @@ class Decision(Subject):
     label: Name | None = Field(default=None, exclude_if=is_none)
 
 
+MAX_READ_HOURS = 24
+SCOPE_LIMIT = 16
+INSTRUCTION_LIMIT = 128
+
+
 class ExistingAccount(Strict):
     lifetime: Identifier
     operation: Identifier
     key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
     delegated: bool = False
-    hours: Literal[1,4] = 1
+    hours: Annotated[int,Field(ge=1,le=MAX_READ_HOURS)] = 1
 
 
 class ConnectionReceipt(Strict):
@@ -180,7 +186,6 @@ class Holding(Strict):
 
 # A decision needs at most one position per open sale plus its explicit scope.
 # This is independent of the display page size and the age of the account.
-SCOPE_LIMIT = 8
 DecisionHoldings = list[Holding]
 
 
@@ -262,6 +267,7 @@ class PeriodEvidence(Subject):
 
 
 class AccountSection(Subject):
+    coverage_hold: Literal["multiple_keys","obligations","approvals"] | None = Field(default=None, exclude_if=is_none)
     # Server-only decision evidence. A public partial projection may also mean a
     # local reservation, which the locked wallet calculation handles separately.
     _obligations: bool | None = None
@@ -555,8 +561,9 @@ class Provider:
 
     actor = "workspace-owner"
 
-    def __init__(self, *, fence=None, health=None):
+    def __init__(self, *, fence=None, health=None, clearance=None):
         self.fence = fence
+        self.clearance = clearance
         self.health = health
         self._grants = {}
         self._windows = {}
@@ -594,7 +601,7 @@ class Provider:
 
     def remember(self, session, expires, grant):
         # Erase idle credentials even when no browser returns. Use both elapsed and wall time.
-        delay = min(4*3600, (expires - datetime.now(UTC)).total_seconds())
+        delay = min(MAX_READ_HOURS*3600, (expires - datetime.now(UTC)).total_seconds())
         if delay <= 0:
             conflict()
         with self._lock:
@@ -784,6 +791,8 @@ class Provider:
                 conflict()
             self.restrict(db, subject, "stop", active)
             store(db, self, subject, entry, "revoked")
+            if self.clearance:
+                self.clearance(db,self.actor,subject)
             if subject.action == "remove":
                 scope = (self.actor, subject.lifetime, entry.wallet)
                 db.execute("""DELETE FROM account_history h USING account_access a WHERE h.origin=a.operation
@@ -881,7 +890,7 @@ class Provider:
                      if result["signer_covered"] else None)
         return report,basis
 
-    def read(self, subject, section, active, *, page=None, more=None):
+    def read(self, subject, section, active, *, page=None, more=None, reduction=False):
         def check():
             return self._current(subject,active)
 
@@ -938,7 +947,8 @@ class Provider:
                         public_sdk.protected_read(public_sdk.revalidate(grant,check))
                 batch = None
             else:
-                batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
+                batch = public_sdk.protected_read(verified_statement(
+                    grant, section, row, check, result, previous, reduction=reduction))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -954,7 +964,7 @@ class Provider:
         if check() != row or not fresh(result["observed"]):
             conflict()
         obligations = result.pop("_covered",False) if section=="funds" else None
-        if obligations:
+        if obligations and result["allowances"].covers:
             # A settled historical mandate is never a new spending permission.
             # An unsettled local debit must not disappear between the two provider reads.
             with connect() as db:
@@ -1010,10 +1020,10 @@ class Provider:
         return report
 
 
-async def verified_statement(grant, section, row, check, result, previous):
+async def verified_statement(grant, section, row, check, result, previous, *, reduction=False):
     if grant.owner:
         await public_sdk.revalidate(grant, check, authenticated=True)
-    checkpoint = await statement(grant, section, row, check, result, previous)
+    checkpoint = await statement(grant, section, row, check, result, previous, reduction=reduction)
     # Funds and the initial signer page end with authenticated reads. A page
     # served from a saved statement or a buffered remainder has no such proof.
     await public_sdk.revalidate(grant, check, authenticated=section in ("funds", "history"))
@@ -1034,10 +1044,10 @@ def reported_allowances(balance):
                       covering_cash=sum(amount >= balance.balance > 0 for amount in observed))
 
 
-def collateral_verified(funds):
-    """Every required spender must independently cover the cash in this observation."""
-    return bool(funds._obligations is True and funds.source and funds.closed_only is False and funds.allowances
-                and funds.allowances.covers and fresh(funds.observed))
+def collateral_verified(funds, *, reduction=False):
+    """A sale needs verified obligations. Its separate token approval comes from the worker."""
+    return bool(funds._obligations is True and funds.source and funds.closed_only is False
+                and (reduction or funds.allowances and funds.allowances.covers) and fresh(funds.observed))
 
 
 async def optional_fact(read, service, check):
@@ -1332,7 +1342,7 @@ async def current_obligations(grant, service, check, balance, pages, *, row, con
     return True
 
 
-async def statement(grant, section, row, check, result, previous, *, confirmed=None):
+async def statement(grant, section, row, check, result, previous, *, confirmed=None, reduction=False):
     wallet = grant.wallet
     if section == "funds":
         async with public_sdk.account_reader(check, grant) as service:
@@ -1341,8 +1351,8 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             result["allowances"] = reported_allowances(balance)
             pages = await optional_fact(public_sdk.wallet_orders, service, check)
             closed = await optional_fact(public_sdk.closed_only, service, check)
-            if (not grant.owner and closed is False and pages and result["allowances"].covers
-                    and fresh(result["observed"])):
+            observe = reduction or confirmed is not None or not balance.balance or result["allowances"].covers
+            if not grant.owner and closed is False and pages and observe and fresh(result["observed"]):
                 try:
                     covered = await optional_fact(
                         lambda reader:current_obligations(grant,reader,check,balance,pages,row=row,confirmed=confirmed),service,check)
@@ -1350,9 +1360,17 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
                     covered = False
                 keys = await public_sdk.require_existing(service,grant)
                 result["_covered"] = bool(covered and len(keys)==1)
+                if len(keys)!=1:
+                    result["coverage_hold"] = "multiple_keys"
+                elif not covered:
+                    result["coverage_hold"] = "obligations"
+                elif not result["allowances"].covers:
+                    result["coverage_hold"] = "approvals"
             elif pages is None or closed is None:
                 # A failed ancillary read cannot confirm continuing private authority.
                 await public_sdk.require_existing(service, grant)
+            elif not grant.owner and closed is False and not result["allowances"].covers:
+                result["coverage_hold"] = "approvals"
         result["closed_only"] = closed
         matched = page_commitments(pages or (), wallet, check, details=True)
         if matched is None or matched[0] > Decimal(result["balance"]):
@@ -1404,12 +1422,12 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             return checkpoint
 
 
-async def execution_balance(grant, row, check, markets):
+async def execution_balance(grant, row, check, markets, *, reductions=False):
     """The same complete wallet observation as Accounts, including signer coverage."""
     data = dict(observed=datetime.now(UTC).isoformat())
     confirmed = []
     await statement(grant,"funds",row,check,data,None,confirmed=confirmed)
-    if not data.get("_covered") or not data.get("source"):
+    if not data.get("source") or not data.get("_covered") and data.get("coverage_hold")!="multiple_keys":
         raise private_failure()
     assets = {market["asset"]:market["condition"] for market in markets}
     if not assets or len(assets)!=len(markets):
@@ -1420,6 +1438,14 @@ async def execution_balance(grant, row, check, markets):
     async with public_sdk.borrowed(public_sdk.public_client) as client:
         positions = await inventory(client,grant.wallet,check,assets)
     inventory_by_asset = {p.asset:Decimal(p.shares) for p in positions}
+    data["sell_approved"] = []
+    if reductions and data.get("_covered"):
+        async with public_sdk.account_reader(check,grant) as service:
+            for market in markets:
+                token = market["asset"]
+                if await optional_fact(lambda reader:public_sdk.sale_approved(
+                        reader,market,inventory_by_asset.get(token,Decimal(0))),service,check):
+                    data["sell_approved"].append(token)
     if any(inventory_by_asset.get(asset,Decimal(0))<Decimal(shares)
            for asset,shares in data["sell_commitments"].items()):
         raise private_failure()

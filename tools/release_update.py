@@ -25,15 +25,23 @@ SHA = r"[a-f0-9]{40}"
 IMAGE = r"sha256:[a-f0-9]{64}"
 SERVICES = ("app", "shadow-worker")
 UNIT_DIRECTORY = Path("/etc/systemd/system")
-# Only read control flags. An operator must resolve in-flight work before changing code.
-QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
+# The installed application issues the final receipt after replaying a flat wallet.
+# Any later journal entry invalidates it. Match release_request.maintenance_holds.
+IDLE = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
 AND NOT EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'pending' IS NOT NULL
 OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)
 AND NOT EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused)
 AND NOT EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld') OR reserve<>0)
-AND NOT EXISTS(SELECT FROM account_access WHERE NOT archived)
-AND NOT EXISTS(SELECT FROM execution_accounts WHERE policy->>'environment'='provider')"""
+AND NOT EXISTS(SELECT FROM execution_accounts a WHERE a.policy->>'environment'='provider'
+            AND NOT EXISTS(SELECT FROM execution_events e WHERE e.wallet=a.wallet
+                AND e.intent IS NULL AND e.evidence->>'kind'='flat'
+                AND e.evidence->>'mandate'=a.policy->>'reference'
+                AND e.evidence->>'revision'=a.revision::text
+                AND e.reference='flat:'||(e.evidence->>'after')
+                AND e.seq=(SELECT max(seq) FROM execution_events WHERE wallet=a.wallet)))"""
+QUIET = IDLE + """ AND NOT EXISTS(SELECT FROM account_access
+    WHERE NOT archived AND (evidence->>'status') IS DISTINCT FROM 'revoked')"""
 
 
 class UpdateError(Exception):

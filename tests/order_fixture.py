@@ -194,7 +194,7 @@ def monitor(after=""):
     return targets[-1][0] if len(targets)==16 else ""
 
 
-def local_node(approval, port, *, additional=()):
+def local_node(approval, port, *, additional=(), lifecycle=False):
     """Use production node decisions. Only the test can replace transport constructors."""
     from unittest.mock import patch
     from nautilus_trader.adapters import polymarket as p
@@ -205,8 +205,14 @@ def local_node(approval, port, *, additional=()):
     url = "http://127.0.0.1:" + str(port)
     routes = dict(base_url_http=url, base_url_data_api=url, base_url_gamma=url,
                   base_url_ws=url.replace("http", "ws"))
-    keys = SimpleNamespace(key=str(uuid4()), secret=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-                           passphrase=secrets.token_hex(12))
+    if lifecycle:
+        from tests.owner_lifecycle import KEYS, WALLET, SYNTHETIC
+        assert approval["wallet"]==WALLET and not approval.get("live")
+        keys,secret = KEYS,SYNTHETIC
+    else:
+        keys = SimpleNamespace(key=str(uuid4()), secret=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+                               passphrase=secrets.token_hex(12))
+        secret = secrets.token_hex(32)
     grant = SimpleNamespace(wallet=approval["wallet"], credentials=keys)
     quotes = [SimpleNamespace(**approval["order"]), *additional]
     expected = [f"{q.condition}-{q.asset}.POLYMARKET" for q in quotes]
@@ -226,7 +232,7 @@ def local_node(approval, port, *, additional=()):
     with (patch.object(p, "PolymarketInstrumentProviderConfig", scope),
           patch.object(p, "PolymarketDataClientConfig", routed(p.PolymarketDataClientConfig)),
           patch.object(p, "PolymarketExecutionClientConfig", routed(p.PolymarketExecutionClientConfig))):
-        node, instruments = execution_worker.native_node(grant, secrets.token_hex(32), quotes)
+        node, instruments = execution_worker.native_node(grant, secret, quotes)
     assert len(observed) == 2 and observed[0] is observed[1] and observed[0] is not None
     assert [str(i) for i in instruments.values()] == expected
     return node, instruments[quotes[0].asset]

@@ -216,6 +216,13 @@ class Venue(BaseHTTPRequestHandler):
             else:
                 making, taking = ("1", "2") if server.partial else ("5", "10")
                 server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,taking+".00","0.50")
+            if server.lifecycle:
+                # The account SDK later sees the same confirmed taker leg as the native stream.
+                server.fill["transaction_hash"] = "0x"+hashlib.sha256(server.trade.encode()).hexdigest()
+                if not server.sale:
+                    server.fill["maker_orders"] = [dict(order_id="0x"+"9"*64,maker_address="0x"+"9"*40,
+                        owner=str(uuid4()),asset_id="8090",outcome="Yes",side="SELL",price="0.50",
+                        matched_amount="10",fee_rate_bps="0")]
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
                 makingAmount=making,takingAmount=taking,transactionsHashes=[],tradeIDs=[server.trade])).encode()
             self.send_response(200)
@@ -234,6 +241,9 @@ class Venue(BaseHTTPRequestHandler):
 
 def run(identity, response, path, barrier=None):
     isolated()
+    lifecycle = response in ("owner-buy","owner-sale")
+    if lifecycle:
+        response = "S3" if response=="owner-sale" else "stream"
     from polysia import execution
     from tests import order_fixture
     from polysia.foundation import connect
@@ -243,11 +253,12 @@ def run(identity, response, path, barrier=None):
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.sale = response.split("-")[0] if response.startswith("S") else None
+        peer.lifecycle = lifecycle
         peer.partial = response == "partial-lost"
         interrupted = response == "interrupted" or response.endswith("-lost")
         peer.requests = []
         peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
-        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("eight","long") else response
+        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("capacity","long") else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         peer.order_responses, peer.fee_rates = [], set()
@@ -266,11 +277,16 @@ def run(identity, response, path, barrier=None):
         account = wallet_peer(actor,proof,mandate)
         account.venue = execution.ImmediateQuote.model_validate(
             {k:v for k,v in approval["venue"].items() if k != "signal"})
-        if account.grant.monitor:
+        if account.grant.monitor and not lifecycle:
             signal = execution.SourceTrade.model_validate(approval["venue"]["signal"])
             account.opportunity = lambda owner, draft: signal if (owner,draft)==(subject,approval["draft"]) else None
         if peer.sale:
             account.owned = "10"
+        if lifecycle:
+            from contextlib import ExitStack
+            from tests.owner_lifecycle import native_account
+            stack = ExitStack()
+            account = native_account(stack,subject)
         if response in ("accept","cut"):
             from tests.installed_orders import Connected, Controlled
             venue = Connected() if actor==Connected.actor else Controlled()
@@ -279,9 +295,9 @@ def run(identity, response, path, barrier=None):
         from types import SimpleNamespace
         from nautilus_trader.model import InstrumentId
         from polysia.errors import MatchConflict
-        peer.additional = [SimpleNamespace(asset=a, condition="0x"+str(i)*64, protocol="v2")
+        peer.additional = [SimpleNamespace(asset=a, condition=f"0x{i:064x}", protocol="v2")
                            for i, a in enumerate(account.grant.assets[1:], 2)]
-        node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional)
+        node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional,lifecycle=lifecycle)
         peer.refusal = None
         class OneInstruction(ImmediateOrders):
             def handoff(self,order):
@@ -337,7 +353,7 @@ def run(identity, response, path, barrier=None):
 
             def on_start(self):
                 for i, asset in enumerate(account.grant.assets, 1):
-                    expected = "0x"+str(i)*64+"-"+asset+".POLYMARKET"
+                    expected = (CONDITION if i==1 else f"0x{i:064x}")+"-"+asset+".POLYMARKET"
                     loaded = self.cache.instrument(InstrumentId.from_str(expected))
                     if loaded and str(loaded.id) == expected and loaded.info["market_version"] == "v2":
                         peer.loaded.append(asset)
@@ -355,7 +371,11 @@ def run(identity, response, path, barrier=None):
             finally:
                 peer.closed.set()
                 peer.shutdown()
-        unresolved = deliver(account,identity,send)
+        try:
+            unresolved = deliver(account,identity,send)
+        finally:
+            if lifecycle:
+                stack.close()
         # Publish one complete receipt to readers polling the isolated venue.
         completed = Path(path)
         pending = completed.with_suffix(".writing")
@@ -364,7 +384,8 @@ def run(identity, response, path, barrier=None):
                                           unresolved=unresolved, refusal=peer.refusal,
                                           intent=peer.identity, order_responses=peer.order_responses,
                                           loaded=peer.loaded, lookups=peer.lookups, outside_reads=peer.outside_reads,
-                                          fee_rates=sorted(peer.fee_rates))))
+                                          fee_rates=sorted(peer.fee_rates),
+                                          **({"fill":peer.fill} if lifecycle else {}))))
         pending.replace(completed)
 
 

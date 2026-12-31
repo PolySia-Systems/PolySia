@@ -30,6 +30,7 @@ export function possibleSecret(value: string) {
 }
 
 export class ReadError extends Error {
+  orderHold?: string
   diagnostic?: Diagnostic
   existingConnection?: string
   status?: number
@@ -52,6 +53,36 @@ export class ReadError extends Error {
 // A raw denial or conflict can conceal a private view. It never establishes
 // a verified command refusal, provider decision or other effect.
 export class UnverifiedScope extends ReadError {}
+
+// Only reviewed, account-independent denial messages can be displayed.
+const orderHolds = new Map([
+  [
+    "Keep an instruction for each planned exit.",
+    "Leave at least one instruction for each planned sale.",
+  ],
+  [
+    "The planned exit exceeds the per-order share limit.",
+    "Reduce the purchase so the planned sale fits the per-order share limit.",
+  ],
+  [
+    "The turnover limit cannot cover this buy and the planned exits.",
+    "Remaining turnover cannot cover this purchase and the planned sales.",
+  ],
+  [
+    "The fee allowance cannot cover this buy and the planned exits.",
+    "Remaining fees cannot cover this purchase and the planned sales.",
+  ],
+  [
+    "The expected purchase is below the minimum sale size.",
+    "The expected purchase is too small to sell at the current bid.",
+  ],
+  [
+    "Verify outcome inventory and sale approval",
+    "Check outcome shares and sell approval for this market.",
+  ],
+  ["Missing pUSD purchase approval", "Check the pUSD purchase approval for this account."],
+  ["Unverified position", "Outcome holdings or open sales differ from the account ledger."],
+])
 
 export function refused(error: unknown) {
   return error instanceof ReadError && error.definite
@@ -147,7 +178,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     authorize(request)
     return request
   })
-  client.interceptors.response.use((response) => {
+  client.interceptors.response.use(async (response) => {
     signal.throwIfAborted()
     const target = response.headers.get("X-PolySia-Installation")
     if (response.status === 403 && target && /^[a-f0-9]{32}$/.test(target)) {
@@ -158,8 +189,24 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     const reference = response.headers.get("X-PolySia-Reference")
     if (reference && /^[a-f0-9]{32}$/.test(reference)) hint = " Support reference " + reference
     if (privateRead && [401, 403, 409].includes(response.status)) {
+      const failure = new UnverifiedScope(
+        "Account access must be checked again." + hint,
+        response.status
+      )
+      if (operation === "orderReview" && response.status === 409 && reference) {
+        const body = await response.json().catch(() => undefined)
+        if (
+          responseCheck(409)?.(body) &&
+          body.diagnostic.reference === reference &&
+          body.diagnostic.scope === operation &&
+          body.diagnostic.reason === "rejected" &&
+          body.outcome === "refused"
+        )
+          failure.orderHold = orderHolds.get(body.error)
+        throw failure
+      }
       void response.body?.cancel()
-      throw new UnverifiedScope("Account access must be checked again." + hint, response.status)
+      throw failure
     }
     if (operation === "prepareBackup" && response.status === 200) {
       if (response.headers.get("content-type") !== "application/octet-stream") {

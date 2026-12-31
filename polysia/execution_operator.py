@@ -68,7 +68,8 @@ def preflight(selections):
                 label = f"{item.slug} outcome {item.outcome+1}"
                 try:
                     market = await public_books.immediate_market(
-                        client, item.slug, item.outcome, getattr(item, "asset", None), sources)
+                        client, item.slug, item.outcome, getattr(item, "asset", None), sources,
+                        bool(getattr(item,"when_open",False)))
                 except public_sdk.PolymarketError, TimeoutError, WorkspaceError, AttributeError:
                     sys.exit(f"{label} · Market data unavailable. Retry the whole selection later.")
                 except ValueError as error:
@@ -117,7 +118,8 @@ def guided(target, revision, profile):
     options = dict(wallet=wallet,**first,additional=additional,manual=manual,
         automatic=automatic,reductions=reductions,maximum=input("Shared maximum including fees (pUSD): ").strip(),
         per_order=input("Maximum per order (pUSD): ").strip(),fees=input("Total fee limit (pUSD): ").strip(),
-        entries=int(input("Total instruction limit (1 to 64): ")),minutes=int(input("Minutes (1 to 240): ")))
+        entries=int(input(f"Total instruction limit (1 to {orders.access.INSTRUCTION_LIMIT}): ")),
+        minutes=int(input(f"Minutes (1 to {orders.access.MAX_READ_HOURS*60}): ")))
     scope = host.Scope.model_validate(options)
     writer = host.writer_session(host.WRITER)
     orders.require(writer,"Writer unavailable")
@@ -148,7 +150,8 @@ def prepare(options, *, expected=None):
     print("The worker forgets the key on expiry or shutdown. An independent owner review is still required.")
     print(f"Wallet {scope.wallet} · manual {scope.manual} · automatic copy {scope.automatic} · sales {scope.reductions}")
     for instrument in (scope,*scope.additional):
-        print(f"{instrument.slug} · outcome {instrument.outcome+1} · asset {instrument.asset}")
+        policy = " · include when open after fresh checks" if instrument.when_open else ""
+        print(f"{instrument.slug} · outcome {instrument.outcome+1} · asset {instrument.asset}{policy}")
     print(f"Shared {scope.maximum} pUSD · each {scope.per_order} pUSD · fees {scope.fees} pUSD")
     print(f"Up to {scope.entries} instructions · up to {scope.minutes} minutes within this connection")
     if input("Type the wallet suffix to prepare this scope: ").strip()!=scope.wallet[-8:]:
@@ -160,7 +163,7 @@ def prepare(options, *, expected=None):
             warnings.simplefilter("error",getpass.GetPassWarning)
             key = getpass.getpass("Polymarket account private key: ")
         try:
-            channel.sendall(scope.model_dump_json().encode()+b"\n"+key.encode("ascii")+b"\n")
+            channel.sendall(scope.model_dump_json(exclude_none=True).encode()+b"\n"+key.encode("ascii")+b"\n")
         finally:
             del key
         if channel.recv(16)!=b"prepared":
@@ -187,10 +190,14 @@ def main():
         for field in ("manual","automatic","reductions"):
             parser.add_argument("--"+field,action="store_true")
         parser.add_argument("--also",nargs=3,action="append",default=[],metavar=("SLUG","OUTCOME","ASSET"),
-                            help="Include another exact outcome under the same wallet ceilings. Up to seven.")
+                            help="Include another exact outcome under the same wallet ceilings.")
+        parser.add_argument("--when-open",nargs=3,action="append",default=[],metavar=("SLUG","OUTCOME","ASSET"),
+                            help="Also allow a listed upcoming outcome once it qualifies for immediate orders.")
         values = vars(parser.parse_args(sys.argv[2:]))
         values["additional"] = [dict(slug=slug,outcome=int(outcome),asset=asset)
                                 for slug,outcome,asset in values.pop("also")]
+        values["additional"].extend(dict(slug=slug,outcome=int(outcome),asset=asset,when_open=True)
+                                    for slug,outcome,asset in values.pop("when_open"))
         return prepare(values)
     parser = argparse.ArgumentParser(description="Inspect or pause delegated entries. No trading rights.")
     parser.add_argument("action", choices=["inspect","pause"])

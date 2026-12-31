@@ -1,4 +1,6 @@
 """One expiring signer, one wallet, one native session under the existing supervisor."""
+import asyncio
+from concurrent.futures import Future
 from datetime import datetime
 import socket
 import time
@@ -66,28 +68,47 @@ def posted(wallet,confirmed):
     return debits
 
 
+def occurrences(batch):
+    for member,group in batch.items():
+        for signal in group if isinstance(group,list) else [group]:
+            yield member,signal
+
+
+def waiting(member,signal,reason):
+    return orders.WaitingCopy(member=member,asset=signal.asset,action=signal.id,
+                              side=signal.side,source_ms=signal.source_ms,reason=reason)
+
+
 def decide(peer,observed,paused):
-    """Redeliver only to the original immutable decision. One active lead per member and poll."""
+    """Keep distinct occurrences, but admit only one against this observed wallet."""
     subject, grant = peer.subject,peer.grant
     require(grant.monitor and peer.writer_session()==grant.monitor,"Inactive monitoring permission")
     candidates = {execution.copy_identity(subject,grant,k,s):(k,s)
-        for k,s in observed.signals.items() if k in grant.strategies and (s.side=="TICK" or s.complete)
+        for k,s in occurrences(observed.signals) if k in grant.strategies and (s.side=="TICK" or s.complete)
         and (not paused or s.side!="BUY") and grant.activation_ms<s.source_ms<=s.received_ms}
     if not candidates:
-        return
+        return []
     with connect() as db:
         keys = [prefix+i for i in candidates for prefix in ("approved:","skip:","refused:")]
         for reference, in db.execute("""SELECT reference FROM execution_events
                 WHERE wallet=%s AND reference=ANY(%s)""",(subject.wallet,keys)):
             candidates.pop(reference.partition(":")[2],None)
-    for draft,signal in sorted(candidates.values(),key=lambda item:(item[1].source_ms,item[0])):
+    def priority(item):
+        key,signal = item
+        return signal.side=="BUY",signal.source_ms,key,signal.asset,signal.id
+    holds = []
+    admitted = False
+    for draft,signal in sorted(candidates.values(),key=priority):
+        if admitted:
+            holds.append(waiting(draft,signal,"reprice"))
+            continue
         try:
             # Price the next member against the resulting wallet, never reserve
             # two automatic actions from one pre-fill observation.
-            if orders.follow(peer,draft,signal):
-                return
+            admitted = bool(orders.follow(peer,draft,signal))
         except (ValueError,WorkspaceError,psycopg.Error):
-            continue
+            holds.append(waiting(draft,signal,"wallet"))
+    return holds
 
 
 def trade_reference(grant,leader,row):
@@ -103,22 +124,22 @@ def protections(grant,lots,quote,prior):
     observations = {}
     for opening,lot in lots.items():
         approval = lot.approval
-        if (lot.pending or not lot.remaining or lot.asset!=quote.asset or approval["mandate"]!=grant.reference
+        if (lot.pending or not lot.remaining or lot.asset!=quote.asset or not execution.eligible_lot(grant,opening,lot)
                 or quote.book.source_ms<=lot.last_source or not strategy_policy.trigger(
                     approval["terms"].get("rules",{}),lot.cost,lot.purchased,D(quote.book.bid))):
             continue
         ref = execution.instance_stamp(grant.run,"protective-bid",opening,
                                        [quote.book.source_ms,quote.book.bid])
         if ref not in prior:
-            observations[approval["draft"]] = execution.SourceClock(
+            observations.setdefault(approval["draft"],[]).append(execution.SourceClock(
                 id=ref,side="TICK",leader=approval["venue"]["signal"]["leader"],asset=quote.asset,
                 condition=quote.condition,outcome_index=quote.outcome_index,clock="execution",
-                source_ms=quote.book.source_ms,received_ms=quote.book.received_ms)
+                source_ms=quote.book.source_ms,received_ms=quote.book.received_ms))
     return observations
 
 
-def next_trade(grant,draft,inventory,prior,cutoff,rows,paused):
-    """Choose from the complete window, including sales already handled in a prior poll."""
+def trades(grant,draft,inventory,prior,cutoff,rows,paused,*,held=None):
+    """Compare every occurrence with the complete window before selecting increases."""
     follow_sales = draft["policy"]==strategy_policy.EXIT_ON_LATER_SALE
     grouped = {}
     for row in rows:
@@ -139,32 +160,49 @@ def next_trade(grant,draft,inventory,prior,cutoff,rows,paused):
             continue
         if row["side"]=="BUY" and (paused or follow_sales and shadow_public.increase_superseded(row,rows)):
             continue
-        require(row.get("book") and not row.get("book_issue"),"Missing signal liquidity")
+        if not row.get("book") or row.get("book_issue"):
+            if held is not None:
+                held.append(orders.WaitingCopy(member=draft["id"],asset=row["asset"],action=ref,
+                        side=row["side"],source_ms=row["source_ms"],reason="price"))
+            continue
         data = dict(row,id=ref,complete=True,clock="recorded",book=dict(row["book"]))
-        return execution.SourceTrade.model_validate(data)
+        yield execution.SourceTrade.model_validate(data)
 
 
-async def signals(grant,terms,lots,prior,cutoff,*,paused):
+async def signals(grant,terms,lots,prior,floors,*,paused,failed,held):
     """Use public acquisition without importing any Shadow run, decision or authority."""
     results = {}
     async with sdk.borrowed(sdk.public_client) as client:
-        for key,draft in terms.items():
+        async def read_member(key,draft):
             inventory = {lot.asset:dict(condition=lot.approval["condition"],
                 outcome_index=lot.approval["venue"]["outcome_index"],size=stamp(lot.remaining),resolved=False)
-                for lot in lots.values() if lot.remaining and lot.approval["draft"]==key
-                and lot.approval["mandate"]==grant.reference}
+                for opening,lot in lots.items() if lot.remaining and lot.approval["draft"]==key
+                and execution.eligible_lot(grant,opening,lot)}
             config = dict(leader=draft["address"],policy=draft["policy"])
             def needs_book(event):
                 return (event["asset"] in grant.assets and (not paused or event["side"]!="BUY")
                         and trade_reference(grant,config["leader"],event) not in prior)
-            rows,clipped = await shadow_public.activity_rows(client,config,cutoff,inventory,needs_book=needs_book)
-            require(not clipped,"Incomplete leader window")
-            if trade := next_trade(grant,draft,inventory,prior,cutoff,rows,paused):
-                results[key] = trade
+            try:
+                rows,clipped = await shadow_public.activity_rows(client,config,floors[key],inventory,needs_book=needs_book)
+                require(not clipped,"Incomplete leader window")
+                actions = list(trades(grant,draft,inventory,prior,floors[key],rows,paused,held=held))
+                if actions:
+                    results[key] = actions
+            except (ValueError,sdk.PolymarketError,TimeoutError,ConnectionError):
+                failed.add(key)
+        keys = sorted(floors)
+        for offset in range(0,len(keys),2):
+            wave = [read_member(key,terms[key]) for key in keys[offset:offset+2]]
+            for result in await asyncio.gather(*wave,return_exceptions=True):
+                if isinstance(result,BaseException):
+                    raise result
     return results
 
 
 class Session:
+    readback = None
+    retry_after = 0
+
     def __init__(self,scope,owner,proof,provider):
         self.scope,self.owner,self.proof,self.provider = scope,owner,proof,provider
         self.limit = proof.limit
@@ -175,7 +213,7 @@ class Session:
         self.cutoff = self.last_poll = 0
         self.coverage = None
         self.last_recheck = None
-        self.continuity = {}
+        self.universe = {}
         self.grant = self.provider._grant(owner)
         self.subject = access.Subject(lifetime=proof.installation,session=owner.session,
                                       wallet=owner.wallet,revision=owner.revision)
@@ -220,21 +258,33 @@ class Session:
         self.check()
         limit = self.limit
         async with sdk.borrowed(sdk.public_client) as client:
-            markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional))
-        require([m["asset"] for m in markets]==limit.assets(),"Instrument scope changed")
-        data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,markets)
+            markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional),
+                                                         partial=bool(self.universe))
+        # Retain identities, never executable prices. Even a leg without a quote
+        # must remain in the shared inventory, settlement and approval check.
+        identities = {m["asset"]:{k:m[k] for k in ("asset","condition","outcome_index","neg_risk")}
+                      for m in markets}
+        if not self.universe:
+            require(list(identities)==limit.assets(),"Instrument scope changed")
+            self.universe = identities
+        require(len(identities)==len(markets) and all(self.universe.get(k)==v for k,v in identities.items()),
+                "Instrument identity changed")
+        data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,list(self.universe.values()),
+                                                              reductions=bool(limit.reductions))
         start = now()
         restriction = await public_http.restriction(None)
         require(not restriction["blocked"],"Restricted execution route")
         self.check()
         earlier = self.snapshot
-        quotes = [self.quote(market,start,new_signal,pending) for market in markets]
+        quotes = [self.quote(market,start,new_signal,pending) for market in markets
+                  if "book" in market and start<market["book"]["source_ms"]+execution.pricing.MAX_DELAY_MS]
         funds = data["source"]
         state = host.Observation(mandate=limit.mandate,route=limit.route,wallet=self.owner.wallet,
-            operation=self.owner.operation,revision=1,observed=data["observed"],complete=True,
+            operation=self.owner.operation,revision=1,observed=data["observed"],complete=bool(data.get("_covered")),
+            sell_approved=data["sell_approved"],
             permitted=True,closed_only=False,allowances=data["allowances"],cash=funds.cash,reserved=funds.reserved,
             usable=stamp(D(funds.cash)-D(funds.reserved)),orders=data["orders"],signals={},
-            quote=quotes[0],additional=quotes[1:],
+            quote=quotes[0] if quotes else None,additional=quotes[1:],
             holdings=[access.Holding(asset=p.asset,shares=p.shares) for p in positions],
             debited=posted(self.owner.wallet,trades))
         if earlier:
@@ -283,8 +333,24 @@ class Session:
     def reconcile(self,peer,identity):
         orders.reconcile(peer,self.subject,peer.grant.reference,identity,provider=self.provider,active=self.alive)
 
+    def read_pending(self,peer,identity):
+        """One readback at a time. No signer or order writer is passed to the reader."""
+        outcome = self.readback = Future()
+        def read():
+            try:
+                self.reconcile(peer,identity)
+            except Exception as error:
+                outcome.set_exception(error)
+            else:
+                outcome.set_result(None)
+        Thread(target=read,daemon=True).start()
+
     def refresh(self):
         self.check()
+        if self.readback and self.readback.done():
+            completed,self.readback = self.readback,None
+            self.retry_after = time.monotonic()+2
+            completed.result()
         with connect() as db:
             if not host.Host().bound(db,self.owner):
                 return False
@@ -300,11 +366,19 @@ class Session:
                 ORDER BY status='reserved', CASE WHEN status<>'reserved' THEN id<=%s::uuid END, id
                 LIMIT 1""",(self.owner.wallet,self.limit.writer,self.limit.mandate,self.last_recheck)).fetchone()
         peer = host.Host().receiver(self.subject)
-        if pending and pending[1]!="reserved":
-            self.last_recheck = pending[0]
-            self.snapshot = None
-            self.reconcile(peer,self.last_recheck)
-            self.stop.wait(2)
+        if self.readback or pending and pending[1]!="reserved":
+            self.snapshot = self.work = None
+            scanning = (not stopped and peer.grant.reference==self.limit.mandate
+                        and getattr(peer.grant,"monitor",None) and (not paused or "reduce" in peer.grant.actions))
+            if not self.readback and time.monotonic()>=self.retry_after:
+                self.last_recheck = pending[0]
+                if scanning:
+                    self.read_pending(peer,self.last_recheck)
+                else:
+                    self.reconcile(peer,self.last_recheck)
+                    self.stop.wait(2)
+            if scanning and now()-self.last_poll>=5000:
+                self.observe(peer,paused,settling=True)
             return True
         # A newly prepared session can finish readback for the same owner.
         # Never dispatch or monitor an old grant with the replacement writer.
@@ -326,39 +400,56 @@ class Session:
             self.work = peer,key,state
             return True
         if peer.grant.strategies and (not paused or "reduce" in peer.grant.actions):
-            if self.coverage and self.coverage.status=="gap":
-                return False
             if now()-self.last_poll>=5000:
                 self.observe(peer,paused)
             return True
         return False
 
     def scan(self,grant,terms,lots,prior,paused):
-        """Publish only complete, continuous all-leader observations for this writer."""
+        """Advance only complete member windows. A proven gap stays closed for this grant."""
         start = self.last_poll = now()
         if not self.coverage:
             self.cutoff = grant.activation_ms
+            self.windows = dict.fromkeys(terms,self.cutoff)
             self.coverage = orders.Monitoring(status="pending",since_ms=self.cutoff,
                 through_ms=None,last_signal_ms=None,attempted_ms=None)
-        if (self.coverage.status=="gap" or
-                shadow_public.continuity(self.continuity,self.cutoff,start,None)=="gap"):
-            self.coverage = self.coverage.model_copy(update={"status":"gap","attempted_ms":max(start,self.cutoff)})
+        require(terms.keys()==self.windows.keys(),"Monitoring membership changed")
+        delay = execution.pricing.MAX_DELAY_MS
+        issues = {key:"gap" for key,cutoff in self.windows.items()
+                  if self.coverage.held_members.get(key)=="gap" or not 0<=start-cutoff<=delay}
+        floors = {k:max(grant.activation_ms,v-delay) for k,v in self.windows.items() if k not in issues}
+        if not floors:
+            self.coverage = self.coverage.model_copy(update={"status":"gap","attempted_ms":max(start,self.cutoff),
+                                                              "held_members":issues,"waiting":[]})
             raise execution.Withheld("Leader coverage interrupted. New review required")
-        floor = max(grant.activation_ms,self.cutoff-execution.pricing.MAX_DELAY_MS)
+        failed,held = set(),[]
         try:
-            batch = sdk.protected_read(signals(grant,terms,lots,prior,floor,paused=paused))
-            require(start<=now()<=self.cutoff+execution.pricing.MAX_DELAY_MS,"Leader coverage expired")
+            batch = sdk.protected_read(signals(grant,terms,lots,prior,floors,paused=paused,failed=failed,held=held))
+            require(batch.keys()<=floors.keys(),"Unexpected leader")
         except Exception:
-            status = "gap" if now()-self.cutoff>execution.pricing.MAX_DELAY_MS else "interrupted"
-            self.coverage = self.coverage.model_copy(update={"status":status,"attempted_ms":start})
+            issues.update({k:"gap" if now()-self.windows[k]>delay else "interrupted" for k in floors})
+            self.coverage = self.coverage.model_copy(update={"status":"gap" if "gap" in issues.values() else "interrupted",
+                                                              "attempted_ms":start,"held_members":issues,"waiting":[]})
             raise
-        latest = max([self.coverage.last_signal_ms or 0]+[s.source_ms for s in batch.values()])
-        self.cutoff = start
-        self.coverage = orders.Monitoring(status="current",since_ms=grant.activation_ms,
-            through_ms=start,attempted_ms=start,last_signal_ms=latest or None)
+        finish = now()
+        for key in floors:
+            if finish<start or finish-self.windows[key]>delay:
+                issues[key] = "gap"
+            elif key in failed:
+                issues[key] = "interrupted"
+            else:
+                self.windows[key] = start
+        for key in issues:
+            batch.pop(key,None)
+        latest = max([self.coverage.last_signal_ms or 0]+[s.source_ms for _,s in occurrences(batch)])
+        self.cutoff = min(self.windows.values())
+        status = "gap" if "gap" in issues.values() else "interrupted" if issues else "current"
+        self.coverage = orders.Monitoring(status=status,since_ms=grant.activation_ms,
+            through_ms=self.cutoff if self.cutoff>grant.activation_ms or not issues else None,
+            attempted_ms=start,last_signal_ms=latest or None,held_members=issues,waiting=held)
         return batch
 
-    def observe(self,peer,paused):
+    def observe(self,peer,paused,*,settling=False):
         grant = peer.grant
         with connect() as db:
             entries,fills = execution.usage(db,self.owner.wallet)
@@ -369,9 +460,15 @@ class Session:
         prior.update(a["source_action"] for *_,a in entries)
         lots = execution.copy_lots(entries,fills)
         batch = self.scan(grant,terms,lots,prior,paused)
-        protected = any(lot.remaining and lot.approval["mandate"]==grant.reference and
+        def hold(reason):
+            return self.coverage.waiting+[waiting(k,s,reason) for k,s in occurrences(batch)]
+        if settling:
+            self.coverage.waiting = hold("settlement")
+            return
+        self.coverage.waiting = hold("wallet")
+        protected = any(lot.remaining and execution.eligible_lot(grant,opening,lot) and
                         {"stop_loss","take_profit"}.intersection(lot.approval["terms"].get("rules",{}))
-                        for lot in lots.values())
+                        for opening,lot in lots.items())
         if (batch or protected or not self.snapshot or not access.fresh(self.snapshot.observed)
                 or not self.snapshot.quote or any(now()+5000>=q.expires_ms for q in self.snapshot.quotes())):
             # The book must be observed after the leader action. Carrying a previous
@@ -379,13 +476,23 @@ class Session:
             state = sdk.protected_read(self.sample(new_signal=True))
         else:
             state = self.snapshot.model_copy(update={"signals":{}})
-        state.signals.update(batch)
+        holds = [w for w in self.coverage.waiting if w.reason=="price"]
+        quoted = {q.asset for q in state.quotes()}
+        self.coverage.missing_assets = sorted(set(grant.assets)-quoted)
+        for member,signal in occurrences(batch):
+            if signal.asset in quoted:
+                state.signals.setdefault(member,[]).append(signal)
+            else:
+                holds.append(waiting(member,signal,"price"))
         if protected:
             for quote in state.quotes():
-                state.signals.update(protections(grant,lots,quote,prior))
+                for member,tick in occurrences(protections(grant,lots,quote,prior)):
+                    if member not in self.coverage.held_members:
+                        state.signals.setdefault(member,[]).append(tick)
         self.snapshot = state
         if state.signals and grant.monitor:
-            decide(peer,state,paused)
+            holds.extend(decide(peer,state,paused))
+        self.coverage.waiting = holds
 
     @sdk.worker_connections()
     def watch(self):
@@ -436,7 +543,8 @@ def serve(console,writer,factory):
     import fcntl
     console.settimeout(45)
     with console.makefile("rb") as stream:
-        scope = host.Scope.model_validate_json(stream.readline(4096))
+        scope = host.Scope.model_validate_json(stream.readline(8192))
+        scope.check()
         secret = stream.readline(69).strip().decode("ascii")
     owner,proof = prepared(scope,writer)
     path = host.WRITER/owner.session
@@ -454,7 +562,13 @@ def serve(console,writer,factory):
             provider.remember(owner.session,datetime.fromisoformat(owner.expires),grant)
             session = Session(scope,owner,proof,provider)
             session.snapshot = sdk.protected_read(session.sample())
-            node,instrument = factory(grant,secret,session.snapshot.quotes())
+            quoted = {q.asset:q for q in session.snapshot.quotes()}
+            pending = {item.asset for item in scope.additional if item.when_open}
+            require(set(quoted)|pending==set(session.limit.assets())==set(session.universe),
+                    "Initial quote coverage incomplete")
+            instruments = [quoted.get(asset) or SimpleNamespace(**session.universe[asset],protocol="v2")
+                           for asset in session.limit.assets()]
+            node,instrument = factory(grant,secret,instruments)
             del secret
             session.run(server,console,node,instrument)
         finally:

@@ -198,11 +198,12 @@ class ShortlistReceipts(unittest.TestCase):
 
 class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_scope_keeps_order_and_drains_a_failed_or_cancelled_pair(self):
-        items = [SimpleNamespace(slug=str(i),outcome=0,asset=str(i)) for i in range(8)]
+        items = [SimpleNamespace(slug=str(i),outcome=0,asset=str(i)) for i in range(16)]
         active = set()
         calls = []
         started = asyncio.Event()
-        async def sample(client, slug, outcome, asset, sources):
+        async def sample(client, slug, outcome, asset, sources, when_open):
+            self.assertFalse(when_open)
             calls.append(asset)
             active.add(asset)
             if len(active)==2:

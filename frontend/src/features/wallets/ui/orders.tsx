@@ -28,6 +28,13 @@ function Terms({ order }: { order: OrderTerms }) {
           <>
             Signed sale {order.signed} shares · Fee up to {order.fee} pUSD · {order.exit_reason} ·
             Opening <code>{order.opening}</code>
+            {order.handover && (
+              <>
+                {" "}
+                · Handed over {order.handover.shares} shares from run{" "}
+                <bdi>{order.handover.run}</bdi>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -249,6 +256,7 @@ export function Orders({ subject }: { subject: Subject }) {
     unknown,
     retired,
     denied,
+    hold,
     book,
     review,
     commit,
@@ -292,14 +300,24 @@ export function Orders({ subject }: { subject: Subject }) {
     book.records.some((r) => !["closed", "withheld"].includes(r.status))
   const selected = asset || book.assets[0]
   const blocked = unavailable || book.paused
+  const remaining = new Map<string, bigint>()
+  for (const row of book.records) {
+    const key = row.opening ?? row.intent
+    for (const fill of row.fills) {
+      if (fill.kind === "settled") {
+        const change = exact(fill.quantity) * (row.opening ? -1n : 1n)
+        remaining.set(key, (remaining.get(key) ?? 0n) + change)
+      }
+    }
+  }
   const purchases = book.records.filter(
     (row) =>
-      row.mandate === book.mandate &&
+      (row.mandate === book.mandate || book.lots?.[row.intent]?.mandate === row.mandate) &&
       row.origin === "manual" &&
       row.asset === selected &&
       row.unit === "pUSD" &&
       row.status === "closed" &&
-      row.fills.some((fill) => fill.kind === "settled")
+      (remaining.get(row.intent) ?? 0n) > 0n
   )
   const saleAllowed = book.manual_sales && purchases.some((row) => row.intent === opening)
   const stop = (
@@ -329,15 +347,17 @@ export function Orders({ subject }: { subject: Subject }) {
           Account orders · {book.execution === "live" ? "Live · Real funds" : "No real funds"}
         </h2>
         <span className="text-warning font-semibold" role="status">
-          {book.stopped
-            ? "Account stopped"
-            : book.paused
-              ? "Account increases paused"
-              : book.ready
-                ? book.execution === "live"
-                  ? "Live · Permission active"
-                  : "Isolated execution · Live off"
-                : "Writer unavailable · Increases held"}
+          {book.receipt_only
+            ? "Previous session · Receipts only"
+            : book.stopped
+              ? "Account stopped"
+              : book.paused
+                ? "Account increases paused"
+                : book.ready
+                  ? book.execution === "live"
+                    ? "Live · Permission active"
+                    : "Isolated execution · Live off"
+                  : "Writer unavailable · Increases held"}
         </span>
       </div>
       <div>
@@ -352,7 +372,13 @@ export function Orders({ subject }: { subject: Subject }) {
           · Per order {book.per_order} · Fee limit {book.fee_limit}
         </p>
       </div>
-      {book.host_intervention && !book.stopped && (
+      {book.receipt_only && (
+        <Alert>
+          Check pending orders here. A missing venue order ID keeps the reservation on hold. Do not
+          resubmit. Review a new permission in Builder after settlement.
+        </Alert>
+      )}
+      {book.host_intervention && !book.stopped && !book.receipt_only && (
         <Collapsible>
           <CollapsibleTrigger>Pause from the host if this page is unavailable</CollapsibleTrigger>
           <CollapsibleContent>
@@ -406,20 +432,21 @@ export function Orders({ subject }: { subject: Subject }) {
       <p>
         Permission expiry · {time(book.expires_ms)}.{" "}
         {!book.stopped &&
+          !book.receipt_only &&
           "An account entry pause allows previously authorized exits. A leader or strategy pause also suspends its exits. A stop blocks all new decisions in scope. "}
         An order already committed for dispatch can still fill. No automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
           variant="outline"
-          disabled={busy || book.paused || book.stopped}
+          disabled={busy || book.paused || book.stopped || book.receipt_only}
           onClick={() => stop("account", "pause")}
         >
           Pause account increases
         </Button>
         <Button
           variant="outline"
-          disabled={busy || book.stopped}
+          disabled={busy || book.stopped || book.receipt_only}
           onClick={() => stop("account", "stop")}
         >
           Stop account
@@ -455,13 +482,13 @@ export function Orders({ subject }: { subject: Subject }) {
               {book.monitoring?.status === "gap" ? (
                 <p role="alert">
                   Monitoring gap since{" "}
-                  {time(book.monitoring.through_ms ?? book.monitoring.since_ms)}. No automatic
-                  catch-up. Check open orders, pause entries and review a new permission.
+                  {time(book.monitoring.through_ms ?? book.monitoring.since_ms)}. Affected leaders
+                  require a new review. Check outstanding orders before replacing the permission.
                 </p>
               ) : book.monitoring?.status === "interrupted" ? (
                 <p role="status">
-                  Leader check incomplete. Waiting for all feeds to catch up. Check the worker
-                  before relying on coverage.
+                  Leader check incomplete. Affected leaders are held pending a continuous reading.
+                  Other leaders still share the same wallet limits.
                 </p>
               ) : (
                 !book.monitoring?.through_ms && (
@@ -471,6 +498,30 @@ export function Orders({ subject }: { subject: Subject }) {
                   </p>
                 )
               )}
+              {Object.entries(book.monitoring?.held_members ?? {}).map(([key, status]) => (
+                <p key={key}>
+                  {book.members.find((m) => m.draft === key)?.name} · {status}
+                </p>
+              ))}
+              {book.monitoring?.missing_assets?.map((asset) => (
+                <p key={asset}>Asset {asset} · No current executable quote</p>
+              ))}
+              {book.monitoring?.waiting?.map((item) => (
+                <p key={item.member + item.action} className="wrap-anywhere">
+                  {book.members.find((m) => m.draft === item.member)?.name} ·{" "}
+                  {item.side === "TICK" ? "Protective exit" : item.side} · Asset {item.asset} ·{" "}
+                  {time(item.source_ms)} · Held for{" "}
+                  {
+                    {
+                      wallet: "a verified wallet",
+                      price: "a current quote",
+                      settlement: "settlement",
+                      reprice: "a fresh wallet and quote",
+                    }[item.reason]
+                  }{" "}
+                  · Action {item.action}
+                </p>
+              ))}
             </div>
           )}
           {book.skipped && (
@@ -502,7 +553,7 @@ export function Orders({ subject }: { subject: Subject }) {
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={busy || book.stopped || m.held}
+                  disabled={busy || book.stopped || book.receipt_only || m.held}
                   onClick={() => stop("member", "pause", m.draft)}
                 >
                   {m.held ? "Leader held" : "Pause leader"} · {m.name}
@@ -515,6 +566,7 @@ export function Orders({ subject }: { subject: Subject }) {
                         disabled={
                           busy ||
                           book.stopped ||
+                          book.receipt_only ||
                           book.members.every((x) => x.strategy_run !== m.strategy_run || x.held)
                         }
                         onClick={() => stop("strategy", "pause", null, m.strategy_run)}
@@ -523,7 +575,7 @@ export function Orders({ subject }: { subject: Subject }) {
                       </Button>
                       <Button
                         variant="outline"
-                        disabled={busy || book.stopped}
+                        disabled={busy || book.stopped || book.receipt_only}
                         onClick={() => stop("strategy", "stop", null, m.strategy_run)}
                       >
                         Stop strategy · {m.name}
@@ -536,14 +588,14 @@ export function Orders({ subject }: { subject: Subject }) {
           <div className="flex gap-2 flex-wrap">
             <Button
               variant="outline"
-              disabled={busy || book.stopped || allHeld}
+              disabled={busy || book.stopped || book.receipt_only || allHeld}
               onClick={() => stop("strategy", "pause")}
             >
               {book.members.some((m) => m.strategy_run) ? "Pause all strategies" : "Pause strategy"}
             </Button>
             <Button
               variant="outline"
-              disabled={busy || book.stopped}
+              disabled={busy || book.stopped || book.receipt_only}
               onClick={() => stop("strategy", "stop")}
             >
               {book.members.some((m) => m.strategy_run) ? "Stop all strategies" : "Stop strategy"}
@@ -637,8 +689,10 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       {review.error && (
         <Alert>
-          Review refused. Check the current signal, price and minimum size. The full debit including
-          fees must fit both available funds and remaining limits. No order sent.
+          Review refused.{" "}
+          {hold ??
+            "Check the current signal, price and minimum size. The full debit including fees must fit both available funds and remaining limits."}{" "}
+          No order sent.
         </Alert>
       )}
       {proposal && proposal.body.mandate === book.mandate && (
@@ -754,7 +808,7 @@ export function Orders({ subject }: { subject: Subject }) {
               Then check this intent again.
             </p>
           )}
-          {r.status === "reserved" && r.unit === "pUSD" && (
+          {!book.receipt_only && r.status === "reserved" && r.unit === "pUSD" && (
             <Button
               className="w-fit"
               variant="outline"
