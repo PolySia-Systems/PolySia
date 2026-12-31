@@ -858,6 +858,9 @@ class InstalledOwner(TestCase):
     def test_expired_connection_requires_a_fresh_review_and_preserves_receipts(self):
         self.automatic_run("renew")
 
+    def test_three_token_exits_require_fresh_wallet_evidence_between_sends(self):
+        self.automatic_run("tokens")
+
     def test_expired_connection_cannot_undo_a_terminal_stop(self):
         self.automatic_run("terminal")
 
@@ -897,6 +900,11 @@ class InstalledOwner(TestCase):
         save_selection(dict(address=leader,name="Fjord"))
         terms = dict(id=ref(),revision=0,name="Fjord",address=leader,
             budget_usd="10.01",entry_usd="1.52",policy="exit_on_later_sale")
+        improved_price = scenario in ("renew","successor")
+        if improved_price:
+            terms["entry_usd"] = "2.04"
+        if scenario=="tokens":
+            terms["budget_usd"] = "20.00"
         if scenario in ("queued","successor"):
             terms["rules"] = dict(version=1,scope="all",clock="recorded",stop_loss="10",sell_floor="0.35")
         draft = save_draft(terms)
@@ -904,6 +912,8 @@ class InstalledOwner(TestCase):
                       weight="100",leader=leader)
         plan = dict(subject=subject.model_dump(),maximum="10.00",fees="0.10",automatic=True,
                     reductions=True,members=[member])
+        if scenario=="tokens":
+            plan.update(maximum="20.00",fees="0.20")
         if scenario=="manual":
             del plan["automatic"]
             plan["members"] = []
@@ -913,10 +923,15 @@ class InstalledOwner(TestCase):
             limit = dict(mandate=ref(),run=ref(),route=ref(),generation=generation,asset="8090",
                 manual=True,automatic=True,reductions=True,writer=writer,host_intervention=True,
                 expires_ms=time_ns()//1_000_000+900000,entries=4,per_order="6.00")
+            if scenario=="renew" and generation==1:
+                limit["per_order"] = "4.00"
+            if scenario=="tokens":
+                limit.update(entries=6,additional=[dict(asset=token,slug="market-"+token,outcome=0)
+                    for token in ("8091","8092")])
             limit.update(changes)
             publish(".permission",dict(transport="disconnected",installation=self.lifetime,
                 release=orders.installed_release()["source_revision"],operation=row["operation"],signer=row["signer"],
-                wallet=A,session=row["session"],maximum="10.01",fees="0.10",limit=limit))
+                wallet=A,session=row["session"],maximum=terms["budget_usd"],fees=plan["fees"],limit=limit))
             return self.client.post("/api/allocation-review",json=plan).json()
         def confirm(review):
             body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["permission"]["mandate"])
@@ -936,26 +951,99 @@ class InstalledOwner(TestCase):
         peer = venue_host.receiver(subject)
         venue.publish("market")
         observed = json.loads((root/(row["session"]+".market")).read_text())
+        if improved_price:
+            observed["venue"]["fee_rate"] = "0.02"
         observation = dict(mandate=peer.grant.reference,route=peer.grant.route,wallet=A,operation=row["operation"],
             revision=1,observed=datetime.now(UTC).isoformat(),complete=True,permitted=True,closed_only=False,
             allowances=dict(reported=4,covering_cash=4),sell_approved=["8090"],
             cash="12",reserved="3",usable="9",orders=[dict(order_id="outside",asset="12",side="BUY",
                 price="0.50",original="8",matched="2")],holdings=[],debited=[],
             quote=observed["venue"],signals=observed["signals"])
+        attempts = []
         def dispatch(order,gate):
             gate.authorize(order,order["id"],order["size"],order["limit"])
+            attempts.append((order["side"],order["asset"]))
             taker = Decimal(order["size"])
             if order["side"]=="SELL":
                 taker *= Decimal(order["limit"])
-            venue.accept(order["id"],dict(wallet=A,signature=3,side=order["side"],token="8090",tif="FAK",
+            venue.accept(order["id"],dict(wallet=A,signature=3,side=order["side"],token=order["asset"],tif="FAK",
                 maker=int(Decimal(order["signed"]["amount"])*10**6),
-                taker=int(taker*10**6)),"accept",market_fees=True)
+                taker=int(taker*10**6)),"improved" if improved_price else "accept",market_fees=True)
         def settle(key):
             delivered = json.loads((root/(key+".venue")).read_text())
             for kind in ("native","report"):
                 (root/(key+"."+kind)).write_text(json.dumps(delivered[kind]))
             worker.readback()
             return delivered["report"]
+        if scenario=="tokens":
+            from polysia import execution_session
+            from unittest.mock import AsyncMock
+            assets = ["8090","8091","8092"]
+            holdings,debited = [],[]
+            sales = {}
+            cash = Decimal("12")
+            runner = execution_session.Session.__new__(execution_session.Session)
+            runner.owner,runner.coverage = subject,None
+            def sample(selected,unknown=(),*,complete=True):
+                market = venue.observation(peer,{draft["id"]:draft})
+                quotes,signals = [],[]
+                for index,asset in enumerate(assets,1):
+                    condition = "0x"+str(index)*64
+                    quotes.append(dict(market["venue"],asset=asset,condition=condition))
+                    if asset in selected:
+                        signal = market["signals"][draft["id"]]
+                        action = dict(signal,id=ref(),asset=asset,condition=condition,
+                                      market=dict(signal["market"],condition=condition))
+                        if len(debited)==3:
+                            action = sales.setdefault(asset,dict(action,side="SELL",price="0.49"))
+                        signals.append(action)
+                publish(".wallet",dict(observation,revision=len(attempts)+1,complete=complete,
+                    observed=datetime.now(UTC).isoformat(),cash=str(cash),usable=str(cash-3),
+                    quote=quotes[0],additional=quotes[1:],signals={draft["id"]:signals},
+                    holdings=holdings,debited=debited,sale_unknown=list(unknown),
+                    sell_approved=[t for t in assets if t not in unknown]))
+                receiver = venue_host.receiver(subject)
+                if not complete:
+                    with self.assertRaises(orders.Withheld):
+                        receiver.observe()
+                    self.assertFalse(desk.pending(writer=writer))
+                    return
+                state = receiver.observe()
+                runner.sample = AsyncMock(return_value=state.model_copy(update={"signals":{}}))
+                with patch.object(execution_session,"signals",return_value=state.signals):
+                    runner.observe(receiver,False)
+                self.assertEqual([w.asset for w in runner.coverage.waiting if w.reason=="sale"],list(unknown))
+                return receiver
+            def send(receiver,side,asset):
+                key, = desk.pending(writer=writer)
+                before = len(attempts)
+                desk.deliver(receiver,key,dispatch)
+                self.assertEqual(attempts[before:],[(side,asset)])
+                report = settle(key)
+                self.assertFalse(desk.pending(writer=writer))
+                return report
+            for asset in assets:
+                report = send(sample([asset]),"BUY",asset)
+                fill, = report["fills"]
+                holdings.append(dict(asset=asset,shares=fill["size"]))
+                debited.append(dict(venue_order=report["venue_order"],trade=fill["trade"],amount="1.5075"))
+                cash -= Decimal("1.5075")
+            sample(assets,complete=False)
+            # The SDK fixture maps a malformed token response and a 503 to this same hold.
+            for selected,unknown,token in ((assets,["8091"],"8090"),(assets[1:],["8091"],"8092"),
+                                           (["8091"],[],"8091")):
+                receiver = sample(selected,unknown)
+                if token=="8090":
+                    self.assertEqual([w.asset for w in runner.coverage.waiting if w.reason=="reprice"],["8092"])
+                fill, = send(receiver,"SELL",token)["fills"]
+                cash += Decimal(fill["size"])*Decimal(fill["price"])-Decimal(fill["fee"])
+                holdings.remove(next(h for h in holdings if h["asset"]==token))
+            worker.monitor()
+            self.assertFalse(desk.pending(writer=writer))
+            self.assertEqual(attempts,[("BUY",t) for t in assets]+[("SELL",t) for t in ("8090","8092","8091")])
+            self.assertEqual(len(list(root.glob("*.venue"))),6)
+            self.assertIsNone(desk.report(venue_host.receiver(subject),subject).exit_coverage)
+            return
         def manual(permission, snapshot, *, refuse=False, **instruction):
             publish(".wallet",snapshot)
             funds = orders.facts(venue_host.receiver(subject),subject)[0]
@@ -1069,6 +1157,14 @@ class InstalledOwner(TestCase):
                 pause(first,1)
                 self.assertNotIn("permission",offer(2))
             bought = settle(identity)
+            if improved_price:
+                improved, = bought["fills"]
+                self.assertEqual(tuple(Decimal(improved[k]) for k in ("price","size","fee")),
+                                 (Decimal(".40"),5,Decimal(".024")))
+                held = desk.report(venue_host.receiver(subject),subject).exit_coverage
+                self.assertEqual(held.holds,[orders.EXIT_HOLDS[1]] if scenario=="renew" else [])
+                self.assertEqual(Decimal(held.lots[identity]),5)
+                self.assertEqual(attempts,[("BUY","8090")])
             if scenario!="successor":
                 self.peer.fence = orders.restrict_connection
                 if scenario=="terminal":
@@ -1092,6 +1188,7 @@ class InstalledOwner(TestCase):
                 plan["exit_turnover"] = "10.01"
                 reviewed = offer(2,entries=5)
                 self.assertIn(identity,reviewed["replaces"]["lots"])
+                self.assertEqual(attempts,[("BUY","8090")])
                 second = confirm(reviewed)
                 self.assertNotIn("increase",venue_host.receiver(subject).grant.actions)
                 with self.assertRaises(orders.Withheld):
@@ -1121,18 +1218,20 @@ class InstalledOwner(TestCase):
                 self.assertFalse(orders.eligible_lot(grant.model_copy(update={"lots":forged}),identity,lot))
             venue.publish("market")
             latest = json.loads((root/(row["session"]+".market")).read_text())
+            latest["venue"]["fee_rate"] = "0.02"
             if scenario=="successor":
-                latest["venue"]["book"]["bid"] = "0.44"
+                latest["venue"]["book"]["bid"] = "0.36"
                 signal, = execution_session.protections(grant,lots,
                     orders.ImmediateQuote.model_validate(latest["venue"]),set())[draft["id"]]
                 event = signal.model_dump(exclude_unset=True)
             else:
                 event = latest["signals"][draft["id"]]|dict(side="SELL",price="0.49")
             match, = bought["fills"]
+            paid = Decimal(match["size"])*Decimal(match["price"])+Decimal(match["fee"])
             publish(".wallet",dict(observation,mandate=grant.reference,route=grant.route,operation=row["operation"],
-                observed=datetime.now(UTC).isoformat(),cash="10.4925",usable="7.4925",
+                observed=datetime.now(UTC).isoformat(),cash=str(12-paid),usable=str(9-paid),
                 holdings=[dict(asset="8090",shares=match["size"])],
-                debited=[dict(venue_order=bought["venue_order"],trade=match["trade"],amount="1.5075")],
+                debited=[dict(venue_order=bought["venue_order"],trade=match["trade"],amount=str(paid))],
                 quote=latest["venue"],signals={draft["id"]:event}))
             worker.monitor()
             sale, = desk.pending(writer=writer)
@@ -1145,6 +1244,8 @@ class InstalledOwner(TestCase):
             self.assertEqual((exit_order.opening,exit_order.status,exit_order.exit_reason,exit_order.handover),
                 (identity,"closed","stop loss" if scenario=="successor" else "later leader sale",grant.lots[identity]))
             self.assertEqual(len(list(root.glob("*.venue"))),2)
+            self.assertEqual(attempts,[("BUY","8090"),("SELL","8090")])
+            self.assertIsNone(current.exit_coverage)
             # Independent partial-fill projection, without changing the persisted receipt.
             with connect() as db:
                 entries,fills = orders.usage(db,A)

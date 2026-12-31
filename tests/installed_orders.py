@@ -422,10 +422,11 @@ def accept(identity, dimensions, response, *, market_fees=False):
             or D(dimensions["taker"])/10**6!=expected):
         raise ValueError("Unexpected physical order")
     venue, trade = "0x"+secrets.token_hex(32), ref()
-    price = D(order["limit"]) if sale else D("0.40") if response=="cut" else D("0.50")
+    price = D(order["limit"]) if sale else D("0.40") if response in ("cut","improved") else D("0.50")
     maker = D(dimensions["maker"])/10**6
     principal = maker*price if sale else maker
-    charge = principal*D("0.01")*(1-price) if market_fees or sale else principal/100
+    rate = D("0.02") if response=="improved" else D("0.01")
+    charge = principal*rate*(1-price) if market_fees or sale else principal/100
     size,fee = format(principal/price,"f"),format(charge.quantize(D(".00001")) if market_fees else charge,"f")
     match = dict(trade_id=trade,price=str(price),size=size,fee=fee)
     native = dict(intent=identity,review=review,wallet=approved["wallet"],grant_revision=approved["grant_revision"],
