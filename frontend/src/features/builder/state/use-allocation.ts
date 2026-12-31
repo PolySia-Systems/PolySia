@@ -64,9 +64,9 @@ function assess(
   }
 }
 
-export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
+export function useAllocation(saved: Saved | undefined, drafts: Saved[], suggested?: string) {
   const directory = useDirectory()
-  const [wallet, choose] = useState("")
+  const [wallet, choose] = useState(suggested ?? "")
   const [picks, select] = useState<Picked[]>(saved ? [{ saved, weight: "100" }] : [])
   const [cap, limit] = useState(saved?.budget_usd ?? "")
   const [fees, setFees] = useState("")
@@ -133,7 +133,11 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
           d.address === s.address
       )
   )
-  const scopeId = JSON.stringify(subject)
+  const candidate = scope?.signing.find(
+    (s) => s.wallet === row?.wallet && s.session === row?.session
+  )
+  const signing = useCurrent(candidate?.deadline) ? candidate : undefined
+  const scopeId = JSON.stringify([subject, signing?.writer, signing?.expires_ms])
   const [selectedLive, selectLive] = useState("")
   const capable = scope?.execution === "live"
   const live = capable && !!subject && selectedLive === scopeId
@@ -146,11 +150,20 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       ({ saved }) =>
         saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit
     )
-  const reason = changed
-    ? "Saved terms changed. Reopen the current drafts."
-    : row
-      ? assess(picks, row, cap, fees, automatic)
-      : undefined
+  const mismatch =
+    live &&
+    (!signing ||
+      (saved ? !signing.automatic : !signing.manual) ||
+      (reductions && !signing.reductions))
+  const reason = mismatch
+    ? "Use Connect for Live in Accounts and include the selected actions."
+    : live && saved && !automatic
+      ? "Choose automatic copy to review this leader."
+      : changed
+        ? "Saved terms changed. Reopen the current drafts."
+        : row
+          ? assess(picks, row, cap, fees, automatic)
+          : undefined
   const grouped = automatic && picks.some((pick) => pick.separate)
   let anchor = picks[0]?.saved.id
   const groups: Record<string, string> = {}
@@ -165,6 +178,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       ? {
           subject,
           ...(live ? { live: true as const } : {}),
+          ...(live && automatic && signing?.future ? { future: true as const } : {}),
           maximum: dollars(cap)!.value,
           fees,
           ...(automatic ? { automatic: true as const } : {}),
@@ -250,6 +264,8 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   return {
     directory,
     capable,
+    signing,
+    restriction: scope?.restriction,
     live,
     selectLive: (enabled: boolean) => edit(() => selectLive(enabled ? scopeId : "")),
     confirm,

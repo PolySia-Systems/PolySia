@@ -9,7 +9,7 @@ import psycopg
 
 from polysia import execution as orders
 from polysia.errors import WorkspaceError
-from polysia.foundation import connect, database_instance, live_profile, order_capability
+from polysia.foundation import connect, database_instance, order_capability
 
 
 def supervise(target, operation, *, revision=None, installation=None, pause=False):
@@ -86,94 +86,37 @@ def preflight(selections):
     return public_sdk.protected_read(resolve())
 
 
-def guided(target, revision, profile):
-    """A fixed action from the private launcher. No command, secret or grant comes from the browser."""
+def connect_owner():
+    """Forward one verified request and a single protected input over the supervisor channel."""
     from polysia import execution_host as host, execution_session as session
-    from polysia import execution_orders as desk
-    from polysia.foundation import installed_release
+    message = sys.stdin.buffer.readline(8193)
+    orders.require(message.endswith(b"\n") and len(message)<=8100,"Invalid connection")
+    request = host.SigningRequest.model_validate_json(message)
+    request.scope.check()
     with connect() as db:
-        orders.require(sys.stdin.isatty() and database_instance(db).replace("-","")==target
-                and revision==installed_release()["source_revision"]
-                and profile==("live" if live_profile() else "shadow") and order_capability(db)==live_profile(),
-                "Reopen the verified private connection")
-    print(f"Workspace {target[-8:]} · {profile.upper()} · prepare an offer only")
-    print("Use the wallet from Accounts. Never enter a key in a visible field.")
-    wallet = input("Trading wallet address: ").strip().lower()
-    def choose(prompt):
-        answer = input(prompt+" [yes/no]: ").strip().lower()
-        orders.require(answer in ("yes","no"),"Enter yes or no")
-        return answer=="yes"
-    manual = choose("Allow manual orders")
-    automatic = choose("Allow automatic copy")
-    reductions = choose("Allow sales of eligible purchases")
-    markets = []
-    while True:
-        slug = input("Market slug from Polymarket: ").strip()
-        outcome = int(input("Outcome (1 first, 2 second): "))-1
-        market = desk.MarketSelection(slug=slug,outcome=outcome)
-        markets.append(market)
-        if len(markets)==orders.access.SCOPE_LIMIT or not choose("Include another outcome"):
-            break
-    first, *additional = preflight(markets)
-    options = dict(wallet=wallet,**first,additional=additional,manual=manual,
-        automatic=automatic,reductions=reductions,maximum=input("Shared maximum including fees (pUSD): ").strip(),
-        per_order=input("Maximum per order (pUSD): ").strip(),fees=input("Total fee limit (pUSD): ").strip(),
-        entries=int(input(f"Total instruction limit (1 to {orders.access.INSTRUCTION_LIMIT}): ")),
-        minutes=int(input(f"Minutes (1 to {orders.access.MAX_READ_HOURS*60}): ")))
-    scope = host.Scope.model_validate(options)
-    writer = host.writer_session(host.WRITER)
-    orders.require(writer,"Writer unavailable")
-    owner,proof = session.prepared(scope,writer)
-    print(f"Owner {owner.signer} · worker {writer} · scope ends by {owner.expires}")
-    return prepare(options,expected=(owner,proof.limit.writer))
-
-
-def prepare(options, *, expected=None):
-    """Keep signing material inside the worker. A local offer cannot itself cause any submission."""
-    import getpass
-    import warnings
-    from polysia import execution_host as host
-    scope = host.Scope.model_validate(options)
-    scope.check()
-    with connect() as db:
-        orders.require(order_capability(db)==live_profile(),"Check the installed execution profile")
-    writer = host.writer_session(host.WRITER)
-    orders.require(sys.stdin.isatty() and writer, "A protected worker terminal is required")
-    if not expected:
-        preflight([scope, *scope.additional])
-    if expected:
-        from polysia import execution_session as session
-        orders.require(writer==expected[1] and session.prepared(scope,writer)[0]==expected[0],
-                       "Owner or worker changed")
-    print("LIVE · Orders can spend real funds." if live_profile() else "ISOLATED · No external orders.")
-    print("Private signing key controls funds. Existing owner only. No provider permission will be created.")
-    print("The worker forgets the key on expiry or shutdown. An independent owner review is still required.")
-    print(f"Wallet {scope.wallet} · manual {scope.manual} · automatic copy {scope.automatic} · sales {scope.reductions}")
-    for instrument in (scope,*scope.additional):
-        policy = " · include when open after fresh checks" if instrument.when_open else ""
-        print(f"{instrument.slug} · outcome {instrument.outcome+1} · asset {instrument.asset}{policy}")
-    print(f"Shared {scope.maximum} pUSD · each {scope.per_order} pUSD · fees {scope.fees} pUSD")
-    print(f"Up to {scope.entries} instructions · up to {scope.minutes} minutes within this connection")
-    if input("Type the wallet suffix to prepare this scope: ").strip()!=scope.wallet[-8:]:
-        sys.exit("Cancelled. No signing material requested.")
+        orders.require(request.lifetime==database_instance(db) and order_capability(db),
+                       "Check the installation")
+    scope = request.scope
+    preflight([] if isinstance(scope,host.FutureScope) else [scope,*scope.additional])
+    session.stage_signing(request)
     with socket.socket(socket.AF_UNIX) as channel:
         channel.settimeout(45)
-        channel.connect(host.control_address(writer))
-        with warnings.catch_warnings():
-            warnings.simplefilter("error",getpass.GetPassWarning)
-            key = getpass.getpass("Polymarket account private key: ")
-        try:
-            channel.sendall(scope.model_dump_json(exclude_none=True).encode()+b"\n"+key.encode("ascii")+b"\n")
-        finally:
-            del key
-        if channel.recv(16)!=b"prepared":
-            sys.exit("No verified offer. Inspect the worker and current account before trying again.")
-    print("Scope prepared. Review the matching account and limits in Builder. No order has been approved.")
+        channel.connect(host.control_address(request.writer))
+        channel.sendall(b"connect "+message)
+        with channel.makefile("rb") as stream:
+            orders.require(stream.readline(16)==b"ready\n","Request refused")
+            print("ready",flush=True)
+            data = sys.stdin.buffer.readline(69)
+            orders.require(data.endswith(b"\n") and len(data)<=68,"Invalid input")
+            channel.sendall(data)
+            del data
+            orders.require(stream.readline(16)==b"review\n","Check the owner Deposit Wallet and permission")
+            print("review",flush=True)
 
 
 def main():
-    if len(sys.argv)==5 and sys.argv[1]=="guide":
-        return guided(*sys.argv[2:])
+    if sys.argv[1:]==["connect"]:
+        return connect_owner()
     if sys.argv[1:]==["profile"]:
         with connect() as db:
             orders.require(not db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
@@ -181,24 +124,6 @@ def main():
                 OR reserve<>0 LIMIT 1""").fetchone(),"Stop and reconcile the earlier account first")
             print(database_instance(db))
         return
-    if sys.argv[1:2]==["prepare"]:
-        parser = argparse.ArgumentParser(description="Prepare one short-lived owner signing scope in the worker.")
-        for field in ("wallet","slug","asset","maximum","fees","per_order"):
-            parser.add_argument("--"+field.replace("_","-"),required=True)
-        for field in ("outcome","entries","minutes"):
-            parser.add_argument("--"+field,type=int,required=True)
-        for field in ("manual","automatic","reductions"):
-            parser.add_argument("--"+field,action="store_true")
-        parser.add_argument("--also",nargs=3,action="append",default=[],metavar=("SLUG","OUTCOME","ASSET"),
-                            help="Include another exact outcome under the same wallet ceilings.")
-        parser.add_argument("--when-open",nargs=3,action="append",default=[],metavar=("SLUG","OUTCOME","ASSET"),
-                            help="Also allow a listed upcoming outcome once it qualifies for immediate orders.")
-        values = vars(parser.parse_args(sys.argv[2:]))
-        values["additional"] = [dict(slug=slug,outcome=int(outcome),asset=asset)
-                                for slug,outcome,asset in values.pop("also")]
-        values["additional"].extend(dict(slug=slug,outcome=int(outcome),asset=asset,when_open=True)
-                                    for slug,outcome,asset in values.pop("when_open"))
-        return prepare(values)
     parser = argparse.ArgumentParser(description="Inspect or pause delegated entries. No trading rights.")
     parser.add_argument("action", choices=["inspect","pause"])
     parser.add_argument("--target", type=UUID, required=True, help="Mandate reference from Accounts.")

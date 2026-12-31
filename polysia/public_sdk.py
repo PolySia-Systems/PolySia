@@ -301,6 +301,13 @@ async def existing_owner(secret, check):
     return await existing_read(signer, wallet.lower(), check)
 
 
+def owner_read_grant(address, wallet, credentials):
+    """Reconstruct only L2 read access from the protected worker handoff."""
+    if wallet_kind(address,wallet)!="DEPOSIT_WALLET":
+        raise AccountRefused("The worker did not resolve an owner Deposit Wallet.")
+    return ReadGrant(address,wallet,auth.parse_api_key_creds(credentials))
+
+
 async def existing_session(secret, owner, check):
     signer = local_signer(secret)
     expiry, scope = await delegation(owner, signer.address, check)

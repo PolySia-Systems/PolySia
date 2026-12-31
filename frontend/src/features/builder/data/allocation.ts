@@ -83,6 +83,8 @@ function checked(body: AllocationRequest, data: AllocationReview) {
     data.decision !== (data.permission ? "review_required" : "disabled") ||
     (body.automatic && !body.members.length) ||
     (data.permission && data.permission.live !== body.live) ||
+    (data.permission && data.permission.future !== body.future) ||
+    (body.future && (!body.automatic || data.permission?.manual)) ||
     (data.permission && data.permission.automatic !== body.automatic) ||
     (body.reductions && body.members.length > 0 && !body.automatic) ||
     (data.permission && data.permission.reductions !== body.reductions) ||
@@ -102,9 +104,11 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   if (data.permission) {
     const perOrder = exact(data.permission.per_order)
     const assets = [
-      data.permission.asset,
+      ...(data.permission.asset ? [data.permission.asset] : []),
       ...(data.permission.additional ?? []).map((item) => item.asset),
     ]
+    if (body.future ? assets.length || data.permission.market : !data.permission.asset)
+      throw invalid()
     for (const [opening, lot] of Object.entries(data.replaces?.lots ?? {})) {
       if (
         !opening ||

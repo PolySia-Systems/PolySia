@@ -373,6 +373,52 @@ class InstalledOwner(TestCase):
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
 
+    def test_live_request_binds_selected_owner_and_has_no_spending_effect(self):
+        from types import SimpleNamespace
+        from polysia import execution_host as host
+        from polysia.api import accounts
+        from tests.account_peer import B
+
+        row = self.add(A)
+        writer = str(uuid4())
+        self.app.state.order_host = host.Host()
+        self.enterContext(patch.object(accounts,"order_capability",return_value=True))
+        self.enterContext(patch("polysia.foundation.live_profile",return_value=True))
+        self.enterContext(patch.object(host,"writer_session",return_value=writer))
+        options = dict(wallet=A,future=True,automatic=True,manual=False,maximum="8.00",fees="0.50",
+                       per_order="4.00",entries=2,minutes=15,reductions=True)
+        body = dict(lifetime=self.lifetime,operation=str(uuid4()),scope=options,replace=self.subject(row))
+        send = lambda plan: self.client.post("/api/live-connection",json=plan)
+        self.assertEqual(send(dict(body,scope=dict(options,wallet=B))).status_code,409)
+        self.assertEqual(send(dict(body,key="invalid")).status_code,400)
+        self.assertEqual(send(dict(body,scope=dict(options,minutes=61))).status_code,409)
+        response = send(body)
+        self.assertEqual(response.status_code,200)
+        ticket = response.json()
+        self.assertEqual(ticket.keys(),{"request","operation","expires_ms"})
+        self.assertEqual(ticket["operation"],body["operation"])
+        self.assertEqual(send(body).status_code,409)
+        cancel = lambda ticket: self.client.post("/api/cancel-live-connection",json=ticket)
+        self.assertEqual(cancel(dict(ticket,request=str(uuid4()))).status_code,409)
+        self.assertEqual(cancel(ticket).status_code,200)
+        self.assertEqual(cancel(ticket).status_code,409)
+        self.assertEqual(self.client.post("/api/finish-live-connection",json=ticket).status_code,409)
+        draft,terms = str(uuid4()),"b"*64
+        def preview():
+            return accounts.live_preview(self.peer,self.app.state.order_host,draft,terms)
+        self.assertEqual(preview(),dict(decision="disabled",account=None,blocker="signer"))
+        limit = SimpleNamespace(**options,writer=writer,live=True,expires_ms=int(datetime.now(UTC).timestamp()*1000)+60000)
+        with patch.object(host,"permission",return_value=SimpleNamespace(limit=limit,maximum="8.00",fees="0.50")):
+            directory = self.directory()
+            self.assertEqual(directory["accounts"],[row])
+            self.assertEqual(directory["signing"][0]["session"],row["session"])
+            self.assertEqual(preview()["decision"],"review_required")
+            self.assertEqual(preview()["account"],A)
+            limit.writer = str(uuid4())
+            self.assertEqual(preview()["blocker"],"signer")
+        with connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM execution_accounts WHERE owner_ref=%s",(self.peer.actor,)).fetchone())
+
     def test_notifier_witness_requires_the_same_process_and_exact_active_grants(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

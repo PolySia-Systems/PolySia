@@ -283,6 +283,47 @@ def install_selected(directory, env, image, *, lock=None):
     return 130
 
 
+def existing_owner(project, port, destination, volumes, candidate):
+    """Reopening the same verified release must not recreate services or change controls."""
+    import workspace
+    from ops import owner_contract, status
+
+    volume = volumes.get(project + "_update-state")
+    if not volume:
+        return False
+    state = Path(volume[1])
+    contract = owner_contract()
+    if not os.path.lexists(state / contract.OWNER_FILE):
+        raise workspace.InstallError("Unknown installation. Check the original owner setup before continuing.")
+    record = contract.installation_record(state)
+    workspace.require(record.get("role") in ("preparing","owner")
+                      and all(record.get(key) == candidate[key] for key in ("image","receipt","revision")),
+                      "Reopen the original verified candidate.")
+    if record["role"] == "preparing":
+        return False
+    binding = contract.installation_binding(state,candidate["revision"],os.environ)
+    services = {}
+    image = workspace.preflight(project,"reset",port,observed=services,directory=destination)
+    workspace.require(image == candidate["image"] and {"app","shadow-worker"} <= services.keys(),
+                      "The original application and worker must be present.")
+    pair = [services[name] for name in ("app","shadow-worker")]
+    if all("POLYSIA_LIVE_ENABLED=false" in service["Config"]["Env"] for service in pair):
+        return False
+    workspace.require(all("POLYSIA_LIVE_BINDING="+binding in service["Config"]["Env"]
+                          and "POLYSIA_LIVE_ENABLED=true" in service["Config"]["Env"] for service in pair),
+                      "Check the selected worker and installation.")
+    if not all(service["State"]["Running"] for service in pair):
+        from ops import compose
+        compose(project,"up","-d","--wait","--no-recreate","--no-build","--pull","never",
+                "app","shadow-worker",directory=destination)
+    observed = status(project,port,operational=True,handoff=True)
+    workspace.require(observed.get("ready") and observed.get("live_enabled")
+                      and observed.get("installation")==record["instance"].replace("-","")
+                      and observed.get("release",{}).get("source_revision")==candidate["revision"],
+                      "Check the original installation and worker in Operations.")
+    return True
+
+
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
@@ -327,16 +368,19 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
         print(file=sys.stderr, flush=True)
         env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
         with workspace.claim(project) as lock:
-            fresh = not any(workspace.inventory(project))
+            inventory = workspace.inventory(project)
+            owner = not owner_contract().fixture_environment(env)
+            candidate = dict(image=image, revision=revision, receipt=evidence_digest, fresh=not any(inventory))
+            if owner and existing_owner(project,port,destination,inventory[0],candidate):
+                return install_ready(project,port,directory=destination,owner=True)
             result = install_selected(destination, env, image, lock=lock)
             if result:
                 present("Retry", "Check status in the selected directory. After repair, reuse the same "
                         "approved archives, digest, directory, project and ports.", stream=sys.stderr)
                 return result
-            if not owner_contract().fixture_environment(env):
-                select_profile(project, port, ["live"], directory=destination,
-                               candidate=dict(image=image, revision=revision, receipt=evidence_digest, fresh=fresh))
-        return install_ready(project, port, directory=destination)
+            if owner:
+                select_profile(project, port, ["live"], directory=destination,candidate=candidate)
+        return install_ready(project, port, directory=destination,owner=owner)
 
 
 def prepare(bundle, evidence, evidence_digest, old, destination):

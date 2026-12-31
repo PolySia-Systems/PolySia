@@ -1914,6 +1914,126 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(files).toBe(count)
 })
 
+test("Live launcher request stays scoped through cancellation and a lost reply", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account, commands, state } = await accountFixture(page)
+  state.restored = true
+  state.book = "empty"
+  scope.accounts = []
+  Object.assign(scope, {
+    mode: "provider",
+    execution: "live",
+    restriction: "halted",
+    signing: [],
+    order_reviews: [],
+  })
+  const requests: string[] = []
+  const tickets = new Map<string, { request: string; operation: string; expires_ms: number }>()
+  await page.route("**/api/live-connection", (route) => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({
+      lifetime: scope.lifetime,
+      operation: expect.any(String),
+      hours: 1,
+      scope: {
+        future: true,
+        wallet: null,
+        automatic: true,
+        manual: false,
+        reductions: true,
+        maximum: "12",
+        per_order: "6",
+        fees: "1",
+        minutes: 30,
+        entries: 2,
+      },
+    })
+    requests.push(body.operation)
+    const ticket = {
+      request: crypto.randomUUID(),
+      operation: body.operation,
+      expires_ms: Date.now() + 90000,
+    }
+    tickets.set(body.operation, ticket)
+    return route.fulfill({ json: ticket })
+  })
+  await page.route("**/api/cancel-live-connection", (r) => {
+    const ticket = r.request().postDataJSON()
+    expect(ticket).toEqual(tickets.get(requests[0]))
+    tickets.delete(ticket.operation)
+    return r.fulfill({ json: ticket })
+  })
+  await page.route("**/api/finish-live-connection", (r) => {
+    const ticket = r.request().postDataJSON()
+    expect(ticket).toEqual(tickets.get(requests[1]))
+    tickets.delete(ticket.operation)
+    account.operation = ticket.operation
+    scope.accounts = [account]
+    Object.assign(scope, {
+      signing: [
+        {
+          wallet: account.wallet,
+          session: account.session,
+          writer: crypto.randomUUID(),
+          expires_ms: Date.parse(scope.verified_at) + 1800000,
+          future: true,
+          manual: false,
+          automatic: true,
+          reductions: true,
+          maximum: "12",
+          fees: "1",
+          per_order: "6",
+          entries: 2,
+        },
+      ],
+    })
+    return r.abort("connectionreset")
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").press("Enter")
+  const panel = page.getByRole("region", { name: "Live connection" })
+  await button(page, "Connect for Live").press("Enter")
+  for (const size of [360, 1280]) {
+    await page.setViewportSize({ width: size, height: 780 })
+    await expect(panel).toBeVisible()
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+  if (process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS)
+    await panel.screenshot({ path: test.info().outputPath("live-connection.png") })
+  async function request() {
+    for (const [name, value] of [
+      ["session-cap", "12"],
+      ["session-fees", "1"],
+      ["per-order", "6"],
+      ["minutes", "30"],
+      ["entries", "2"],
+    ])
+      await panel.locator('input[name="' + name + '"]').fill(value)
+    await panel.getByRole("checkbox").check()
+    await expect(panel.locator('input[type="password"]')).toHaveCount(0)
+    await button(page, "Request launcher connection").press("Enter")
+    await expect(panel).toContainText("Connect wallet")
+  }
+  await request()
+  await button(page, "Cancel request").click()
+  await expect(panel).toContainText("Request cancelled")
+  await request()
+  await button(page, "Finish connection").click()
+  await expect(panel).toContainText("Signer prepared")
+  await expect(panel).toContainText(account.wallet)
+  await expect(panel).toContainText(account.signer)
+  await expect(panel).toContainText("Review spending separately")
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(
+    requests[1]
+  )
+  expect(new Set(requests).size).toBe(2)
+  expect(tickets.size).toBe(0)
+  expect(commands).toHaveLength(0)
+})
+
 async function manualOrders(page: Page) {
   await setup(page)
   const { scope, account, state } = await accountFixture(page)

@@ -1,4 +1,4 @@
-# Disconnected Windows desktop, tunnel and Shadow server for connect.ps1.
+# Disconnected Windows desktop, tunnel and synthetic installation for connect.ps1.
 param([string] $Launcher)
 $ErrorActionPreference = 'Stop'
 $installationId = 'a' * 32
@@ -51,7 +51,7 @@ function Read-Health {
     $response | Add-Member ScriptMethod GetResponseStream {
         $json = @{application='polysia'; environment=$projectName; ready=(!$global:limited); core_ready=$true
             error="matching_unavailable"; matching="unavailable"
-            live_enabled=$false; mode='shadow'; release=@{source_revision='b' * 40}} | ConvertTo-Json
+            live_enabled=$true; mode='live'; release=@{source_revision='b' * 40}} | ConvertTo-Json
         return [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($json))
     }
     return $response
@@ -62,6 +62,26 @@ function Get-NetTCPConnection {
     param($State, $LocalAddress, $LocalPort, $ErrorAction)
     if ($global:busy) { return @{OwningProcess=111} }
     if ($LocalAddress) { return @{OwningProcess=731} }
+}
+function Start-PrivateTunnel($Options) {
+    $result = Start-Process -FilePath 'Receive-Remote' -ArgumentList $Options
+    $writer = [pscustomobject]@{}
+    $writer | Add-Member ScriptMethod WriteLine {
+        param($request)
+        if ($request -cnotmatch '^connect [a-f0-9]{32} [a-f0-9]{40}$') { throw 'Unexpected request' }
+        $global:launchEvents.Add($request)
+        $global:reply = 'ready'
+    }
+    $result | Add-Member NoteProperty StandardInput $writer
+    return $result
+}
+function Read-ConnectionReply { return $global:reply }
+function Write-WalletInput {
+    if ($global:reply -cne 'ready') { throw 'Unexpected input' }
+    $accepted = (Read-Choice) -eq 'Yes'
+    if ($accepted) { $global:launchEvents.Add('one protected input'); $global:reply = 'review' }
+    else { $global:launchEvents.Add('input cancelled'); $global:reply = 'held' }
+    return $accepted
 }
 function Start-Process {
     param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, [switch]$Wait)
@@ -123,8 +143,8 @@ function Check-Launch {
         'saved'   { 'Cancel' }
         'retry'   { 'Retry','OK','Retry','Cancel' }
         'changed' { 'Retry' }
-        'limited' { 'OK','Yes','Yes','OK','Cancel' }
-        'cancel'  { 'OK','Yes','No','Cancel' }
+        'limited' { 'OK','Yes','OK','Cancel' }
+        'cancel'  { 'OK','Yes','No','OK','Cancel' }
         'close'   { 'Cancel' }
     }
     foreach ($answer in $choices) { $global:answers.Enqueue($answer) }

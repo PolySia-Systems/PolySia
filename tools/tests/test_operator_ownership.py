@@ -108,6 +108,21 @@ class BatchInspection(unittest.TestCase):
             query.assert_not_called()
             launch.assert_not_called()
         binding = None
+        with patch.object(ops,"status",return_value=held), \
+                patch.object(workspace,"docker",side_effect=[instance,InterruptedError]) as query:
+            with self.assertRaises(InterruptedError):
+                ops.select_profile("polysia-dev","18765",["live"],directory=root,candidate=candidate)
+            first_hold = query.call_args_list[0].args[-1]
+            preparing = json.loads((root/OWNER_FILE).read_bytes())
+            self.assertEqual(preparing["role"],"preparing")
+            with self.assertRaises(ValueError):
+                installation_binding(root,REVISION,{})
+            candidate["fresh"] = False
+            with self.assertRaises(ops.InstallError):
+                ops.select_profile("polysia-dev","18765",["live"],directory=root,
+                                   candidate=dict(candidate,receipt=IMAGE))
+            self.assertEqual(query.call_count,2)
+            launch.assert_not_called()
         for project in ("polysia-dev","private"):
             initial = binding is None
             with patch.object(ops,"status",side_effect=[held,ready]), \
@@ -115,6 +130,8 @@ class BatchInspection(unittest.TestCase):
                 self.assertEqual(0,ops.select_profile(project,"18765",["live"],directory=root,candidate=candidate))
                 if initial:
                     self.assertIn("SET send_state='halted'",query.call_args_list[0].args[-1])
+                    self.assertEqual(first_hold,query.call_args_list[0].args[-1])
+                    self.assertEqual(json.loads((root/OWNER_FILE).read_bytes()),dict(preparing,role="owner"))
                     binding = installation_binding(root,REVISION,{})
                 self.assertIn("send_state FROM schema_metadata)='halted'",query.call_args.args[-1])
                 self.assertEqual(launch.call_args.kwargs["env"]["POLYSIA_LIVE_BINDING"],binding)
@@ -267,31 +284,37 @@ class OperatorOwnership(unittest.TestCase):
             self.assertEqual((env["POLYSIA_EXECUTION_MODE"],env["POLYSIA_LIVE_ENABLED"],
                               env["POLYSIA_LIVE_BINDING"]),("shadow","false",""))
 
-    def test_prepare_requires_disconnected_verified_worker_and_private_terminal(self):
-        worker = self.services["shadow-worker"]
-        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
-                patch.object(sys, "argv", ["ops", "execution", "prepare", "--help"]), \
-                patch.object(sys.stdin,"isatty",return_value=True) as private:
-            with self.assertRaisesRegex(ops.InstallError,"disconnected"):
-                ops.main()
-            worker["HostConfig"]["NetworkMode"] = "none"
-            private.return_value = False
-            with self.assertRaisesRegex(ops.InstallError,"private terminal"):
-                ops.main()
-            self.launch.assert_not_called()
-            private.return_value = True
-            self.assertEqual(0,ops.main())
-            self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
-                "python","-m","polysia.execution_operator","prepare","--help"])
-            self.launch.reset_mock()
-            with patch.object(sys,"argv",["ops","execution","guide","a"*32,"b"*40,"shadow"]):
-                self.assertEqual(0,ops.main())
-                self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
-                    "python","-m","polysia.execution_operator","guide","a"*32,"b"*40,"shadow"])
-            worker["Config"]["Env"].append("POLYSIA_LIVE_ENABLED=true")
-            with self.assertRaises(ops.InstallError):
-                ops.main()
-            self.launch.assert_called_once()
+    def test_connection_requires_same_verified_tunnel_and_current_worker(self):
+        target = "a"*32
+        request = f"connect {target} {REVISION}\n".encode()
+        with patch.dict(os.environ,{},clear=True), patch("subprocess.Popen") as launch, \
+                patch("subprocess.check_output") as pickup, patch("ops.status") as status:
+            status.return_value = dict(ready=True,live_enabled=True,installation=target,
+                                       release=dict(source_revision=REVISION))
+            def submit(data):
+                with patch.object(sys,"stdin") as source, redirect_stdout(StringIO()) as output:
+                    source.buffer = BytesIO(data)
+                    result = ops.connection_channel(PROJECT,"18765")
+                    return result,output.getvalue()
+            self.assertEqual(submit(b"invalid\n"),(1,""))
+            self.assertEqual(submit(request),(0,"held\n"))
+            for name in ("app","shadow-worker"):
+                self.services[name]["Config"]["Env"][-2:] = ["POLYSIA_EXECUTION_MODE=live",
+                    "POLYSIA_LIVE_ENABLED=true","POLYSIA_LIVE_BINDING="+"a"*36+"@"+"b"*64]
+            self.assertEqual(submit(request.replace(target.encode(),b"d"*32)),(0,"held\n"))
+            self.services["shadow-worker"]["HostConfig"]["NetworkMode"]="none"
+            self.assertEqual(submit(request),(0,"held\n"))
+            pickup.assert_not_called()
+            launch.assert_not_called()
+            self.services["shadow-worker"]["HostConfig"]["NetworkMode"]=PROJECT+"_default"
+            pickup.return_value = b"{}\n"
+            child = launch.return_value.__enter__.return_value
+            child.stdout.readline.side_effect = [b"ready\n",b"review\n"]
+            child.wait.return_value = 0
+            self.assertEqual(submit(request+b"2"*64+b"\n"),(0,"ready\nreview\n"))
+            self.assertEqual(launch.call_args.args[0],["docker","exec","-i","shadow-worker",
+                "python","-m","polysia.execution_operator","connect"])
+            self.assertEqual(child.stdin.write.call_count,2)
 
     def test_a_restarted_worker_cannot_resolve_without_recent_progress(self):
         import alerts

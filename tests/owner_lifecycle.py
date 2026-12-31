@@ -184,7 +184,7 @@ class Market:
         if not previous or previous[1]:
             retirement = previous[0]["reference"] if previous else "first"
             if self.offered!=retirement:
-                scope = host.Scope(wallet=WALLET,slug="synthetic",outcome=0,asset="8090",maximum="80.00",fees="2.00",
+                scope = host.FixedScope(wallet=WALLET,slug="synthetic",outcome=0,asset="8090",maximum="80.00",fees="2.00",
                     per_order="12.00",entries=12,minutes=15,manual=not previous,automatic=bool(previous),reductions=True)
                 _,proof = session.prepared(scope,writer)
                 publish(owner.session+".permission",proof.model_dump(exclude_unset=True))
@@ -330,7 +330,8 @@ def future_market():
     from tempfile import TemporaryDirectory
     from threading import Thread
     from polysia import foundation, public_books, shadow_public
-    from tests.account_peer import Peer
+    from polysia.api import accounts, owner as panel
+    from starlette.datastructures import Headers
     from tests.native_receiver import CONDITION, Venue, start_venue
 
     isolated()
@@ -348,20 +349,24 @@ def future_market():
         start_venue(exchange,None,"stream")
         stack.callback(exchange.shutdown)
         stack.callback(exchange.closed.set)
-        wallet = Peer()
-        wallet.actor = host.Host.actor
-        account = wallet.accounts[0]
-        account.signer,account.wallet,account.session = SIGNER.lower(),WALLET,ref()
+        wallet = access.Provider(fence=execution.restrict_connection)
+        stack.callback(wallet.close)
         with connect() as db:
             lifetime = foundation.database_instance(db)
             assert not db.execute("SELECT FROM account_access WHERE wallet=%s",(WALLET,)).fetchone()
-        owner = access.decide(wallet,access.Decision(lifetime=lifetime,session=account.session,
-            wallet=WALLET,revision=0,action="connect",operation=ref()))
+        target = lifetime.replace("-","")
+        login = panel.Owner(target,root/"panel")
+        _,code = panel.issue(login.directory)
+        signed = login.sign_in(panel.SignIn(installation=target,code=code),"127.0.0.1")
+        headers = Headers({"host":"127.0.0.1","authorization":"Bearer "+signed.bearer,"x-polysia-installation":target})
+        app = SimpleNamespace(state=SimpleNamespace(installed=True,owner=login,account_peer=wallet,order_host=host.Host()))
+        browser = SimpleNamespace(headers=headers,app=app,state=SimpleNamespace(owner_active=lambda:login.verify(headers,fresh=True)))
+        operation = ref()
         def cleanup():
             with connect() as db:
                 for table in ("execution_events","execution_intents","execution_accounts"):
                     db.execute("DELETE FROM "+table+" WHERE wallet=%s",(WALLET,))
-                db.execute("DELETE FROM account_access WHERE wallet=%s AND operation=%s",(WALLET,owner.operation))
+                db.execute("DELETE FROM account_access WHERE wallet=%s AND operation=%s",(WALLET,operation))
         stack.callback(cleanup)
         leader = "0x77888888"+ref().replace("-","")
         save_selection(dict(address=leader,name="Protected leader"))
@@ -371,9 +376,17 @@ def future_market():
         member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=leader)
         scope = host.FutureScope(wallet=WALLET,future=True,manual=False,automatic=True,reductions=False,
             maximum="12.00",fees="0.50",per_order="5.05",entries=2,minutes=5)
-        request = host.SigningRequest(action="connect",request=ref(),panel="e"*64,installation=lifetime,
-            release=release["source_revision"],writer=writer,session=owner.session,operation=owner.operation,
-            signer=owner.signer,scope=scope,expires_ms=session.now()+45000)
+        plan = host.ConnectionPlan(lifetime=lifetime,operation=operation,scope=scope)
+        with patch.object(accounts,"order_capability",return_value=True):
+            ticket = accounts.request_connection(browser,plan)
+        assert isinstance(ticket,accounts.ConnectionTicket)
+        request = host.SigningRequest.model_validate(panel.pickup(target,release["source_revision"],login.directory))
+        try:
+            panel.pickup(target,release["source_revision"],login.directory)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Replayed launcher pickup")
         session.stage_signing(request)
         message = request.model_dump_json().encode()
         local,remote = socket.socketpair()
@@ -414,7 +427,7 @@ def future_market():
             try:
                 assert not runner.universe and not exchange.lookups and not exchange.attempts
                 assert runner.grant.wallet==WALLET and runner.grant.address.lower()==SIGNER.lower()
-                assert local.recv(16)==b"prepared"
+                assert runner.owner.operation==operation
                 try:
                     session.take_signing(local,writer,message)
                 except FileNotFoundError:
@@ -485,12 +498,26 @@ def future_market():
         def factory(grant,secret,instruments,*,future):
             assert not instruments and future and secret==SYNTHETIC and grant.wallet==WALLET
             return order_fixture.routed_node(exchange.server_port,grant,secret,instruments,future=True)
+        connected = Future()
         def launcher():
-            local.sendall(b"connect "+message+b"\n")
-            if local.recv(6)==b"ready\n":
+            try:
+                local.sendall(b"connect "+message+b"\n")
+                assert local.recv(6)==b"ready\n"
                 local.sendall(SYNTHETIC.encode()+b"\n")
+                assert local.recv(7)==b"review\n"
+                receipt = accounts.finish_connection(browser,ticket)
+                assert isinstance(receipt,access.ConnectionReceipt) and receipt.account.wallet==WALLET
+                assert wallet._grant(receipt.account).address.lower()==SIGNER.lower()
+                from polysia import diagnostics
+                with diagnostics.operation("request","finishLiveConnection"):
+                    assert accounts.finish_connection(browser,ticket).status_code==409
+                assert all(SYNTHETIC.encode() not in path.read_bytes() for path in root.rglob("*") if path.is_file())
+                connected.set_result(True)
+            except BaseException as error:
+                connected.set_exception(error)
         Thread(target=launcher,daemon=True).start()
         session.serve(remote,writer,factory)
+        assert connected.result(timeout=1)
         result.result(timeout=1)
         assert len(exchange.attempts)==1
 

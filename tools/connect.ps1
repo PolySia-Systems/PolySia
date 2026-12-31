@@ -1,7 +1,6 @@
 # Establish a verified, private workspace tunnel. The desktop shortcut remembers only public identity.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
     [ValidatePattern('\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z')]
     [string] $Server,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,40}$')]
@@ -24,6 +23,17 @@ Add-Type -AssemblyName System.Windows.Forms
 $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
 $common = @('-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes',
     '-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3')
+$firstOpen = !$Server
+if ($firstOpen) {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $Server = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the verified SSH host or alias.', 'PolySia private connection').Trim()
+    if (!$Server) { return }
+    if ($Server -cnotmatch '\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z') {
+        [void][Windows.Forms.MessageBox]::Show('Check the verified host name.', 'PolySia connection unavailable')
+        return
+    }
+    $CreateShortcut = $true
+}
 $origin = "http://127.0.0.1:$Port"
 $release = if ($ReleaseDirectory) { $ReleaseDirectory } else { "/opt/$Project/current" }
 $operator = "$release/tools/ops.py"
@@ -94,13 +104,13 @@ function Get-WorkspaceIdentity {
             $state.application -ceq 'polysia' -and $state.environment -ceq $Project -and
             $state.live_enabled -is [bool] -and
             (($state.mode -ceq 'shadow' -and !$state.live_enabled) -or
-                ($state.mode -ceq 'live' -and $state.live_enabled)) -and
+                $state.mode -ceq 'live') -and
             $state.release.source_revision -cmatch '^[a-f0-9]{40}$') {
             if ($script:Revision -and ($script:Revision -cne $state.release.source_revision -or
                 $script:ProfileName -cne $state.mode)) { Stop-WorkspaceMismatch }
             $script:Revision = $state.release.source_revision
             $script:ProfileName = $state.mode
-            $script:CanPrepare = $ready
+            $script:CanPrepare = $ready -and $state.live_enabled
             return $response.Headers['X-PolySia-Installation']
         }
         throw 'Check the installation and its core services.'
@@ -175,6 +185,137 @@ function Save-WorkspaceShortcut {
     }
 }
 
+function Select-InstallArchive([string] $Title) {
+    $dialog = [Windows.Forms.OpenFileDialog]::new()
+    try {
+        $dialog.Title = $Title
+        $dialog.Filter = 'Original GitHub archive (*.zip)|*.zip'
+        if ($dialog.ShowDialog() -ne 'OK') { throw 'Cancelled' }
+        return $dialog.FileName
+    } finally { $dialog.Dispose() }
+}
+
+function Install-VerifiedWorkspace {
+    $script:Remedy = 'Choose the original candidate and receipt from the same successful run. Verify the receipt digest and trusted installation tools.'
+    $bundle = Select-InstallArchive 'Select the original candidate archive'
+    $receipt = Select-InstallArchive 'Select the original release receipt'
+    $digest = [Microsoft.VisualBasic.Interaction]::InputBox(
+        'Enter the independently verified SHA-256 of the receipt archive.', 'Verify release').Trim().ToLowerInvariant()
+    $digest = $digest -replace '^sha256:', ''
+    if ($digest -cnotmatch '\A[a-f0-9]{64}\z' -or
+        (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash -ine $digest) { throw 'Receipt differs' }
+    $scp = (Get-Command scp.exe -CommandType Application -ErrorAction Stop).Source
+    $base = Split-Path -Parent $PSScriptRoot
+    $tools = @('ops.py','release_supply.py','workspace.py','release_update.py')
+    $modules = @('__init__.py','lifetime.py')
+    foreach ($name in $tools) {
+        if (!(Test-Path -LiteralPath "$PSScriptRoot\$name" -PathType Leaf)) { throw 'Missing trusted tools' }
+    }
+    foreach ($name in $modules) {
+        if (!(Test-Path -LiteralPath "$base\polysia\$name" -PathType Leaf)) { throw 'Missing installer contract' }
+    }
+    $script:Remedy = 'Setup incomplete. Verify this SSH host and the selected files. Reopen Install and open with the same archives to continue.'
+    $scratch = & $ssh @common -o ClearAllForwardings=yes $Server 'umask 077 && mktemp -d /tmp/polysia-install.XXXXXXXXXXXX'
+    if ($LASTEXITCODE -ne 0 -or $scratch -isnot [string] -or $scratch -cnotmatch '\A/tmp/polysia-install\.[a-zA-Z0-9]{12}\z') {
+        throw 'Setup unavailable'
+    }
+    try {
+        $parent = $release.Substring(0,$release.LastIndexOf('/'))
+        & $ssh @common -o ClearAllForwardings=yes $Server "umask 077 && mkdir $scratch/tools $scratch/polysia && mkdir -p $parent"
+        if ($LASTEXITCODE) { throw 'Protected directory unavailable' }
+        $items = [ordered]@{'candidate.zip'=$bundle; 'receipt.zip'=$receipt}
+        foreach ($name in $tools) { $items["tools/$name"] = "$PSScriptRoot\$name" }
+        foreach ($name in $modules) { $items["polysia/$name"] = "$base\polysia\$name" }
+        foreach ($entry in $items.GetEnumerator()) {
+            & $scp -B @common -o ClearAllForwardings=yes $entry.Value "$($Server):$scratch/$($entry.Key)"
+            if ($LASTEXITCODE) { throw 'Transfer incomplete' }
+        }
+        $install = "env POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 -B $scratch/tools/ops.py install --candidate " +
+            "$scratch/candidate.zip $scratch/receipt.zip sha256:$digest $release"
+        & $ssh @common -o ClearAllForwardings=yes $Server $install *> $null
+        if ($LASTEXITCODE) { throw 'Installation incomplete' }
+    } finally {
+        & $ssh @common -o ClearAllForwardings=yes $Server "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' $scratch" *> $null
+    }
+}
+
+function Start-PrivateTunnel($Options) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $ssh
+    $start.Arguments = $Options -join ' '
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    if ($start.PSObject.Properties['StandardInputEncoding']) { $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Read-ConnectionReply {
+    $line = $tunnel.StandardOutput.ReadLineAsync()
+    if (!$line.Wait(30000)) { throw 'Worker reply expired' }
+    return $line.Result
+}
+
+function Write-WalletInput {
+    $form = [Windows.Forms.Form]::new()
+    $inputBox = [Windows.Forms.TextBox]::new()
+    try {
+        $form.Text = "Connect Deposit Wallet - $Server - $($target.Substring(24))"
+        $form.StartPosition = 'CenterScreen'
+        $form.FormBorderStyle = 'FixedDialog'
+        $form.ClientSize = [Drawing.Size]::new(480,182)
+        $label = [Windows.Forms.Label]::new()
+        $label.SetBounds(18,15,444,62)
+        $label.Text = 'Enter the owner private key for your existing Polymarket Deposit Wallet. Only the worker signs. Connecting does not approve any order. Never share this key in chat.'
+        $inputBox.SetBounds(18,80,444,26)
+        $inputBox.UseSystemPasswordChar = $true
+        $inputBox.AccessibleName = 'Deposit Wallet owner private key'
+        $cancel = [Windows.Forms.Button]::new()
+        $cancel.Text = '&Cancel'
+        $cancel.DialogResult = 'Cancel'
+        $cancel.SetBounds(235,126,104,34)
+        $submit = [Windows.Forms.Button]::new()
+        $submit.Text = '&Connect'
+        $submit.DialogResult = 'OK'
+        $submit.SetBounds(353,126,109,34)
+        $form.CancelButton = $cancel
+        $form.Controls.AddRange(@($label,$inputBox,$cancel,$submit))
+        $inputBox.TabIndex = 0
+        $valid = $form.ShowDialog() -eq 'OK' -and [regex]::IsMatch($inputBox.Text,'\A(?:0x)?[0-9a-fA-F]{64}\z')
+        if ($valid) {
+            Assert-PrivateConnection
+            $tunnel.StandardInput.WriteLine($inputBox.Text)
+        } else { $tunnel.StandardInput.WriteLine('') }
+    } finally {
+        $Matches = $null
+        $inputBox.Clear()
+        $form.Dispose()
+    }
+    return $valid
+}
+
+function Confirm-WalletConnection {
+    Assert-PrivateConnection
+    if (!$script:CanPrepare) {
+        [void][Windows.Forms.MessageBox]::Show('Check the installation and worker in Operations. No key requested.', 'Connection held')
+        return
+    }
+    $tunnel.StandardInput.WriteLine("connect $target $script:Revision")
+    if ((Read-ConnectionReply) -cne 'ready') {
+        [void][Windows.Forms.MessageBox]::Show('Start Connect for Live in Accounts. Check route eligibility and request expiry.', 'Connection held')
+        return
+    }
+    $valid = Write-WalletInput
+    $result = Read-ConnectionReply
+    $message = if ($valid -and $result -ceq 'review') {
+        'Return to Accounts and choose Finish connection. Verify the resolved wallet before approving a strategy.'
+    } else {
+        'No signing session confirmed. Cancel the request in Accounts. Check the owner key, Deposit Wallet and existing venue permission.'
+    }
+    [void][Windows.Forms.MessageBox]::Show($message,'PolySia wallet connection')
+}
+
 $tunnel = $null
 try {
     if ($Monitoring -and $Port -eq 65535) {
@@ -187,14 +328,21 @@ try {
         $script:Remedy = "Local port $Port is busy. Close the previous connection and retry."
         throw $script:Remedy
     }
+    if ($firstOpen) {
+        $choice = Show-ConnectionDialog "Private workspace on $Server" ([ordered]@{
+            OK = '&Open'; Yes = '&Install and open'; Cancel = '&Cancel'
+        })
+        if ($choice -eq 'Cancel') { return }
+        if ($choice -eq 'Yes') { Install-VerifiedWorkspace }
+    }
     $forward = "127.0.0.1:" + $Port + ":127.0.0.1:" + $Port
-    $argsList = $common + @('-NT','-o','ExitOnForwardFailure=yes','-L',$forward)
+    $argsList = $common + @('-T','-o','ExitOnForwardFailure=yes','-L',$forward)
     if ($Monitoring) {
         $monitorPort = $Port + 1
         $argsList += @('-L',"127.0.0.1:${monitorPort}:127.0.0.1:${monitorPort}")
     }
-    $argsList += $Server
-    $tunnel = Start-Process -FilePath $ssh -ArgumentList $argsList -PassThru -WindowStyle Hidden
+    $argsList += @($Server,'env',"POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3','-B',$operator,'execution','channel')
+    $tunnel = Start-PrivateTunnel $argsList
     for ($i=0; $i -lt 40 -and !$tunnel.HasExited; $i++) {
         $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
         if ($listener -and $listener.OwningProcess -eq $tunnel.Id) { break }
@@ -211,8 +359,8 @@ try {
             $Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
             $Installation -cnotmatch '\A[0-9a-f]{32}\z') { throw }
         $choice = [Windows.Forms.MessageBox]::Show(
-            "Cannot reach workspace $($Installation.Substring(24)) on $Server. Try starting its stopped Shadow services? " +
-            "This can resume supervised simulations. Live stays disabled. Choose No to leave services unchanged.",
+            "Cannot reach workspace $($Installation.Substring(24)) on $Server. Start its verified stopped services? " +
+            "A restart requires fresh signing permission. Supervised simulations can resume. Choose No to leave services unchanged.",
             'Recover private access', 'YesNo', 'Warning', 'Button2')
         if ($choice -ne 'Yes') { return }
         $command = "POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 -B $operator start --installation $Installation"
@@ -260,35 +408,10 @@ try {
         do {
             $answer = Show-ConnectionDialog (
                 "Workspace $($target.Substring(24)) / $script:ProfileName" + [Environment]::NewLine +
-                'Keep this window open. Sign out in the browser before disconnecting. Server work may continue.'
-            ) ([ordered]@{ Retry = '&New sign-in'; Cancel = '&Disconnect'; Yes = 'Advanced: &Prepare signing offer...' })
+                'Choose Connect wallet after requesting it in Accounts. Closing this window does not stop approved server work.'
+            ) ([ordered]@{ Retry = '&New sign-in'; Cancel = '&Disconnect'; Yes = '&Connect wallet' })
             if ($answer -eq 'Yes') {
-                $consent = [Windows.Forms.MessageBox]::Show(
-                    'Open the private signing guide for this workspace? Only continue with separate approval.',
-                    'Prepare signing offer', 'YesNo', 'Question', 'Button2')
-                if ($consent -ne 'Yes') { continue }
-                Assert-PrivateConnection
-                if ($Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
-                    $script:Revision -cnotmatch '\A[a-f0-9]{40}\z' -or $target -cnotmatch '\A[a-f0-9]{32}\z') {
-                    throw 'Verify the installation again.'
-                }
-                # Only this fixed operation can run. No browser input, keys or free-form remote commands.
-                if (!$script:CanPrepare) {
-                    [void][Windows.Forms.MessageBox]::Show(
-                        'Matching is unavailable. Use Accounts to inspect or stop orders. Check Operations before preparing an offer.',
-                        'PolySia signing unavailable')
-                    continue
-                }
-                $guide = $common + @('-tt','-o','ClearAllForwardings=yes',$Server,'env',
-                    "POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3','-B',$operator,
-                    'execution','guide',$target,$script:Revision,$script:ProfileName)
-                $result = Start-Process -FilePath $ssh -ArgumentList $guide -WindowStyle Normal -PassThru -Wait
-                $message = if ($result.ExitCode -eq 0) {
-                    'Offer prepared. Review the wallet, actions, expiry and limits in Builder. No order was authorized.'
-                } else {
-                    'Offer unconfirmed. Check Builder before trying again. Ask your host operator to check the selected installation and worker if unavailable.'
-                }
-                [void][Windows.Forms.MessageBox]::Show($message,'PolySia signing offer')
+                Confirm-WalletConnection
             }
         } while ($answer -eq 'Yes')
     } while ($answer -eq 'Retry')

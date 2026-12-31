@@ -176,12 +176,12 @@ class StoppedSource(TestCase):
         config = dict(wallet="0x"+"1"*40,slug="first",outcome=0,asset="8090",maximum="500",fees="2",
             per_order="4",entries=128,minutes=1440,manual=False,automatic=True,reductions=True,
             additional=[dict(slug=str(i)*80,outcome=0,asset=str(8090+i),when_open=True) for i in range(1,16)])
-        scope = host.Scope.model_validate(config)
+        scope = host.FixedScope.model_validate(config)
         scope.check()
         self.assertLess(len(scope.model_dump_json()),8192)
         for change in (dict(minutes=1441),dict(entries=129),dict(additional=config["additional"]*2)):
             with self.assertRaises(ValueError):
-                host.Scope.model_validate(config|change)
+                host.FixedScope.model_validate(config|change)
         grant = SimpleNamespace(entries=128,per_order="4",turnover="500",maximum="500",loss="500",
                                 account_usd=None,fees="2")
         entries = [(str(i),None,"closed",0,dict(order=dict(side="BUY"),max_fee="0.01")) for i in range(128)]

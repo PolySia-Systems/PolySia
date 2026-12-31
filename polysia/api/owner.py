@@ -72,6 +72,7 @@ def issue(directory=DIRECTORY, *, reset=False):
         if reset:
             state["generation"] = secrets.token_hex(16)
             state.pop("challenge", None)
+            state.pop("connection", None)
             return target
         code = secrets.token_hex(8)
         state["challenge"] = [digest(code), monotonic(), 5]
@@ -136,6 +137,24 @@ class Owner:
     def sign_out(self):
         issue(self.directory, reset=True)
         self.sessions.clear()
+
+    def panel(self,headers,operation):
+        if not self.verify(headers,fresh=True):
+            raise ValueError("Sign in again before connecting.")
+        return digest(operation+" "+headers["authorization"])
+
+
+def pickup(target,revision,directory=DIRECTORY):
+    """Only the fixed SSH operation may claim the pending request for local input."""
+    with locked(directory) as state:
+        entry = state.get("connection")
+        if (not entry or entry["claimed"] or state.get("installation")!=target
+                or entry["request"]["release"]!=revision
+                or entry["request"]["lifetime"].replace("-","")!=target
+                or entry["request"]["expires_ms"]<=time()*1000):
+            raise ValueError("Return to Accounts and request a new connection.")
+        entry["claimed"] = True
+        return entry["request"]
 
 
 class HostObservation(Strict):
@@ -265,6 +284,11 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--help"]:
         print("Protected console: issue | revoke | settings-check | settings-restore REVIEW. "
               "Check the installation and affected keys before restoring the preceding settings revision.")
+    elif len(sys.argv)==4 and sys.argv[1]=="pickup":
+        try:
+            print(json.dumps(pickup(*sys.argv[2:])))
+        except (ValueError,KeyError,OSError):
+            sys.exit("No pending connection. Start in Accounts.")
     elif sys.argv[1:] == ["observe"]:
         publish_host(json.loads(sys.stdin.buffer.read(1025)))
     elif sys.argv[1:] == ["revoke"]:

@@ -513,6 +513,7 @@ export function Orders({ subject }: { subject: Subject }) {
                   {time(item.source_ms)} · Held for{" "}
                   {
                     {
+                      market: "market eligibility or capacity",
                       wallet: "a verified wallet",
                       price: "a current quote",
                       settlement: "settlement",

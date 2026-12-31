@@ -14,12 +14,13 @@ import { useAllocation, type Saved } from "../state/use-allocation"
 
 type Props = {
   saved?: Saved
+  suggested?: string
   drafts: Saved[]
   reviewAccount: (wallet: string, anchor: string) => void
 }
 
 export function FundingReview(props: Props) {
-  const [opened, open] = useState(false)
+  const [opened, open] = useState(!!props.suggested)
   return (
     <section
       className="grid gap-3 border-t pt-3"
@@ -57,8 +58,8 @@ export function FundingReview(props: Props) {
   )
 }
 
-function Plan({ saved, drafts, reviewAccount }: Props) {
-  const s = useAllocation(saved, drafts)
+function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
+  const s = useAllocation(saved, drafts, suggested)
   const { directory, choices, row, picks, evidence } = s
   const offer = evidence?.receipt.permission
   const accepted = s.receipt?.accepted?.review
@@ -108,12 +109,25 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               ? "Live orders use real funds. Only the exact limits you confirm can apply."
               : "Planning only. No new permission. Use Shadow to simulate with virtual funds."}
           </p>
-          {s.live && (
+          {s.signing ? (
             <p>
-              In the private window, choose Advanced: Prepare signing offer and confirm only with
-              separate approval. Match the workspace, wallet, market and limits. Use the hidden
-              prompt there for the signing key. Return here to review the offer before confirming.
+              Signer prepared until {observationTime(s.signing.expires_ms, "UTC", true)} ·{" "}
+              {s.signing.maximum} pUSD including up to {s.signing.fees} in fees ·{" "}
+              {s.signing.per_order} per order · {s.signing.entries} entries.
             </p>
+          ) : (
+            <p>
+              In Accounts, choose Connect for Live. Enter the key only in your private launcher.
+            </p>
+          )}
+          {s.restriction && s.restriction !== "open" && (
+            <Alert>
+              {s.restriction === "halted"
+                ? "All sends are halted, including exits."
+                : "Entries paused. Approved exits can still run."}{" "}
+              Confirmation leaves this hold in place. Review all affected wallets separately in
+              Operations.
+            </Alert>
           )}
         </div>
       )}
@@ -151,6 +165,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {d.name} · Revision {d.revision}
               </strong>
               <WalletAddress address={d.address} />
+              <p>
+                Price {d.rules?.price_min ?? "0"}–{d.rules?.price_max ?? "1"} pUSD · Up to{" "}
+                {d.rules?.adverse_cents ?? "0"}¢ above trader and {d.rules?.slippage_cents ?? "0"}¢
+                above quote per share.
+              </p>
               {s.automatic && i > 0 && (
                 <Label className="min-h-target">
                   <Checkbox
@@ -221,8 +240,10 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           {saved && (
             <Label className="min-h-target">
               <Checkbox checked={s.automatic} onCheckedChange={s.monitor} />
-              Copy new signals automatically ·{" "}
-              {s.live ? "Live" : s.capable ? "Plan only" : "Isolated execution only"}
+              {s.live && s.signing?.future
+                ? "Copy new signals automatically in eligible future markets"
+                : "Copy new signals automatically"}{" "}
+              · {s.live ? "Live" : s.capable ? "Plan only" : "Isolated execution only"}
             </Label>
           )}
           {!saved && (
@@ -300,7 +321,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   No allocation reserved. No mandate or order created. A current host offer and an
                   available order worker are required.
                   {s.live &&
-                    " Check the private connection window. If unavailable, ask the host operator to verify the selected installation and worker."}
+                    " Check Connect for Live in Accounts and verify the worker in Operations."}
                 </p>
               )}
               <p>
@@ -317,7 +338,8 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 maximum fees · {original.per_order} pUSD per order · {original.entries} entries
               </p>
               <p>
-                Asset {original.asset} · {original.automatic && "Automatic copy · "}
+                {original.future ? "Eligible new leader markets" : "Asset " + original.asset} ·{" "}
+                {original.automatic && "Automatic copy · "}
                 {accepted.plan.members.length
                   ? original.manual
                     ? "Manual and copy"
@@ -456,8 +478,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                     Market {offer.market.slug} · Outcome {offer.market.outcome + 1}.{" "}
                   </span>
                 )}
-                Allow {saved ? (offer.manual ? "manual and copy" : "copy") : "manual"} buys of asset{" "}
-                {offer.asset} until {observationTime(offer.expires_ms, "UTC", true)}.
+                {offer.future
+                  ? "Allow copy buys in up to 16 new eligible outcomes under these saved rules"
+                  : "Allow " +
+                    (saved ? (offer.manual ? "manual and copy" : "copy") : "manual") +
+                    " buys of asset " +
+                    offer.asset}{" "}
+                until {observationTime(offer.expires_ms, "UTC", true)}.
               </p>
               {offer.additional?.map((item) => (
                 <p key={item.asset}>
@@ -501,7 +528,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 >
                   {offer.live
                     ? offer.automatic
-                      ? "Confirm Live automatic copy"
+                      ? "Confirm Live copy"
                       : "Confirm Live order mandate"
                     : offer.automatic
                       ? "Confirm automatic copy"

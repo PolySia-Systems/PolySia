@@ -39,6 +39,7 @@ services:
       PGDATABASE: polysia
       PGUSER: nobody
       POLYSIA_ENVIRONMENT_NAME: ${COMPOSE_PROJECT_NAME}
+      POLYSIA_FIXTURE: "${POLYSIA_TEST_PROJECT:+true}"
       # Only the protected host action binds a profile to this release and workspace.
       POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE-shadow}
       POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED-false}

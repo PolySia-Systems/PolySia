@@ -10,7 +10,8 @@ OWNER_FILE = "owner-installation.json"
 
 
 def fixture_environment(environment):
-    return "CI" in environment or any(key.startswith("POLYSIA_TEST_") for key in environment)
+    return ("CI" in environment or bool(environment.get("POLYSIA_FIXTURE"))
+            or any(key.startswith("POLYSIA_TEST_") for key in environment))
 
 
 def owner_binding(record, revision, environment):
@@ -28,7 +29,7 @@ def owner_binding(record, revision, environment):
     return record["instance"] + "@" + instance_stamp(record["instance"], "owner-installation", revision, record)
 
 
-def installation_binding(state, revision, environment):
+def installation_record(state):
     """Read only host-owned state outside the application database and its archives."""
     path = state / OWNER_FILE
     try:
@@ -37,9 +38,16 @@ def installation_binding(state, revision, environment):
                 or parent.st_uid or info.st_uid or (parent.st_mode | info.st_mode) & 0o022
                 or info.st_nlink != 1 or info.st_size > 1024):
             raise ValueError("Check the protected installation record.")
-        return owner_binding(json.loads(path.read_bytes()), revision, environment)
+        record = json.loads(path.read_bytes())
+        if not isinstance(record,dict):
+            raise ValueError("Invalid installation record.")
+        return record
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError("Reopen verified setup to check installation ownership.") from error
+
+
+def installation_binding(state, revision, environment):
+    return owner_binding(installation_record(state), revision, environment)
 
 
 def instance_stamp(instance, scope, target, facts):

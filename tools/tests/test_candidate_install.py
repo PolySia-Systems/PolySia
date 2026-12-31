@@ -852,6 +852,9 @@ function scp.exe {
             copy.parent.mkdir()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
+                            .replace("function Start-PrivateTunnel(", "function Unused-PrivateTunnel(")
+                            .replace("function Write-WalletInput {", "function Unused-WalletInput {")
+                            .replace("function Read-ConnectionReply {", "function Unused-ConnectionReply {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
                             .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
             pinned_name = "connect-" + supply.digest(copy)["sha256"] + ".ps1"
@@ -892,7 +895,8 @@ function scp.exe {
                 if mode in ("default", "last-pair"):
                     forward += f" -L 127.0.0.1:{port+1}:127.0.0.1:{port+1}"
                 alias = "other" if mode == "alias" else "fixture"
-                self.assertTrue(events[0].endswith(forward + " " + alias))
+                operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
+                self.assertTrue(events[0].endswith(forward + f" {alias} env {env} python3 -B {operator} execution channel"))
                 self.assertEqual(events[-1], "closed")
                 if mode == "edited":
                     self.assertEqual(len(events), 3)
@@ -937,8 +941,9 @@ function scp.exe {
                 elif mode not in ("wrong", "decline"):
                     expected.extend([observe, f"docker exec {project}-app-1 python -m polysia.api.owner issue",
                                      "open http://127.0.0.1:19821/"] * (3 if mode == "retry" else 1))
-                if mode in ("open", "recover"):
-                    expected.append(f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow")
+                if mode in ("open", "recover","cancel"):
+                    expected.append(f"connect {target} {'b'*40}")
+                    expected.append("input cancelled" if mode=="cancel" else "one protected input")
                 if mode == "changed":
                     self.assertIn("Stop and verify", events[-2])
                     expected.append(events[-2])

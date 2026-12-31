@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import datetime
+import json
 import os
 import socket
 import struct
@@ -673,14 +674,41 @@ def take_signing(console, writer, message):
         require(request==host.SigningRequest.model_validate_json(pending.read(8193))
                 and request.writer==writer and now()<request.expires_ms<=now()+90_000,
                 "Signing request changed or expired")
-        owner,proof = prepared(request.scope,writer)
-        require((request.installation,request.release,request.session,request.operation,request.signer)==
-                (proof.installation,proof.release,owner.session,owner.operation,owner.signer)
-                and request.scope.wallet==owner.wallet and request.expires_ms>now()
-                and os.path.samestat(path.stat(),os.fstat(pending.fileno())),
-                "Owner or installation changed")
+        with connect() as db:
+            require(database_instance(db)==request.lifetime and request.release==installed_release()["source_revision"]
+                    and writer==host.writer_session(host.WRITER) and request.expires_ms>now()
+                    and (not request.replace or request.replace.lifetime==request.lifetime
+                         and request.replace.wallet==request.scope.wallet and request.signer)
+                    and os.path.samestat(path.stat(),os.fstat(pending.fileno())),
+                    "Owner or installation changed")
+        request.scope.check()
         path.unlink()
-    return request,owner,proof
+    return request
+
+
+def grant_connection(server,console,request,grant,balance,current):
+    """The first exchange on this session socket is private to the initiating panel."""
+    server.settimeout(max(.001,(request.expires_ms-now())/1000))
+    console.sendall(b"review\n")
+    channel,_ = server.accept()
+    try:
+        # The app is in another PID namespace and has a read-only mount of this socket.
+        _, uid, _ = struct.unpack("3i",channel.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+        require(uid==os.geteuid(),"Different workspace peer")
+        channel.settimeout(8)
+        with channel.makefile("rb") as stream:
+            require(stream.readline(128)==f"read {request.request} {request.panel}\n".encode(),
+                    "Different panel")
+            current()
+            keys = grant.credentials
+            channel.sendall(json.dumps(dict(address=grant.address,wallet=grant.wallet,balance=balance.balance,
+                credentials=dict(apiKey=keys.key,secret=keys.secret,passphrase=keys.passphrase))).encode()+b"\n")
+            require(stream.readline(16)==b"connected\n","Read access not confirmed")
+        current()
+        return channel
+    except BaseException:
+        channel.close()
+        raise
 
 
 def serve(console,writer,factory):
@@ -688,49 +716,50 @@ def serve(console,writer,factory):
     console.settimeout(45)
     with console.makefile("rb") as stream:
         message = stream.readline(8193)
-        require(len(message)<=8192 and message.endswith(b"\n"),"Invalid signing request")
-        request = None
-        if message.startswith(b"connect "):
-            request,owner,proof = take_signing(console,writer,message[8:])
-            scope = request.scope
-            console.settimeout(max(.001,min(45,(request.expires_ms-now())/1000)))
-            console.sendall(b"ready\n")
-        else:
-            require(not host.live_profile(),"Use a protected connection request")
-            scope = host.Scope.model_validate_json(message)
-            owner,proof = prepared(scope,writer)
+        require(len(message)<=8192 and message.startswith(b"connect ") and message.endswith(b"\n"),
+                "Invalid signing request")
+        request = take_signing(console,writer,message[8:])
+        console.settimeout(max(.001,min(45,(request.expires_ms-now())/1000)))
+        console.sendall(b"ready\n")
         raw = stream.readline(69)
         require(len(raw)<=68 and raw.endswith(b"\n"),"Invalid signing input")
         secret = raw.rstrip(b"\r\n").decode("ascii")
         del raw
-    path = host.WRITER/owner.session
-    require(execution.canonical_id(owner.session),"Unknown session")
-    with (host.WRITER/("scope-"+owner.wallet)).open("a") as fence, socket.socket(socket.AF_UNIX) as server:
+
+    def current():
+        require(host.writer_session(host.WRITER)==writer and now()<request.expires_ms,
+                "Expired request or detached writer")
+    current()
+    grant,balance = sdk.protected_read(sdk.existing_owner(secret,current))
+    require((not request.signer or grant.address.lower()==request.signer)
+            and (not request.scope.wallet or grant.wallet==request.scope.wallet), "Wrong signer or wallet")
+    scope = request.scope.model_copy(update={"wallet":grant.wallet})
+    path = host.WRITER/request.session
+    require(execution.canonical_id(request.session),"Unknown session")
+    with (host.WRITER/("scope-"+grant.wallet)).open("a") as fence, socket.socket(socket.AF_UNIX) as server:
         fcntl.flock(fence,fcntl.LOCK_EX | fcntl.LOCK_NB)
-        path.unlink(missing_ok=True)
         server.bind(str(path))
         server.listen(4)
         provider = access.Provider()
         try:
-            def current():
-                require(host.writer_session(host.WRITER)==writer and (not request or now()<request.expires_ms),
-                        "Expired request or detached writer")
-            current()
-            grant,_ = sdk.protected_read(sdk.existing_owner(secret,current))
-            require(grant.address.lower()==owner.signer and grant.wallet==owner.wallet, "Wrong signer or wallet")
-            provider.remember(owner.session,datetime.fromisoformat(owner.expires),grant)
-            session = Session(scope,owner,proof,provider)
-            session.snapshot = sdk.protected_read(session.sample())
-            quoted = {q.asset:q for q in session.snapshot.quotes()}
-            pending = {item.asset for item in getattr(scope,"additional",[]) if item.when_open}
-            require(set(quoted)|pending==set(session.limit.assets())==set(session.universe),
-                    "Initial quote coverage incomplete")
-            instruments = [quoted.get(asset) or SimpleNamespace(**session.universe[asset],protocol="v2")
-                           for asset in session.limit.assets()]
-            current()
-            node,instrument = factory(grant,secret,instruments,**({"future":True} if request else {}))
-            del secret
-            session.run(server,console,node,instrument)
+            with grant_connection(server,console,request,grant,balance,current) as panel:
+                owner,proof = prepared(scope,writer)
+                require((owner.signer,owner.wallet,owner.session,owner.operation,proof.installation,proof.release)==
+                        (grant.address.lower(),grant.wallet,request.session,request.operation,request.lifetime,request.release),
+                        "Different owner connection")
+                provider.remember(owner.session,datetime.fromisoformat(owner.expires),grant)
+                session = Session(scope,owner,proof,provider)
+                session.snapshot = sdk.protected_read(session.sample())
+                quoted = {q.asset:q for q in session.snapshot.quotes()}
+                pending = {item.asset for item in getattr(scope,"additional",[]) if item.when_open}
+                require(set(quoted)|pending==set(session.limit.assets())==set(session.universe),
+                        "Initial quote coverage incomplete")
+                instruments = [quoted.get(asset) or SimpleNamespace(**session.universe[asset],protocol="v2")
+                               for asset in session.limit.assets()]
+                current()
+                node,instrument = factory(grant,secret,instruments,future=isinstance(scope,host.FutureScope))
+                del secret
+                session.run(server,panel,node,instrument)
         finally:
             provider.close()
             path.unlink(missing_ok=True)

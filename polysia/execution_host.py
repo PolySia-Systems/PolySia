@@ -65,27 +65,13 @@ class Ceilings(Strict):
 
 
 class FutureScope(Ceilings):
+    wallet: Address | None = None
     future: Literal[True]
     manual: Literal[False]
     automatic: Literal[True]
 
 
-class SigningRequest(Strict):
-    """Public request facts only. No account credentials or panel bearer."""
-    action: Literal["connect"]
-    request: Identifier
-    panel: ObservationId
-    installation: Identifier
-    release: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
-    writer: Identifier
-    session: Identifier
-    operation: Identifier
-    signer: Address
-    scope: FutureScope
-    expires_ms: int
-
-
-class Scope(orders.Instrument, Ceilings):
+class FixedScope(orders.Instrument, Ceilings):
     additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
 
     def check(self):
@@ -95,6 +81,69 @@ class Scope(orders.Instrument, Ceilings):
                 and len({item.asset for item in instruments})==len(instruments)
                 and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
                 and all(execution.token_id(item.asset) for item in instruments),"Check instrument selection")
+
+
+class ConnectionPlan(Strict):
+    lifetime: Identifier
+    operation: Identifier
+    scope: FutureScope | FixedScope
+    replace: access.Subject | None = None
+    hours: Annotated[int,Field(ge=1,le=access.MAX_READ_HOURS)] = 1
+
+
+class SigningRequest(ConnectionPlan):
+    """Public request facts only. No account credentials or panel bearer."""
+    action: Literal["connect"]
+    request: Identifier
+    panel: ObservationId
+    release: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    writer: Identifier
+    session: Identifier
+    signer: Address | None
+    expires_ms: int
+
+
+def cancel_connection(request):
+    """Interrupt the initial session rendezvous if the worker has reached it."""
+    require(execution.canonical_id(request.session),"Unknown session")
+    try:
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(.25)
+            channel.connect(str(WRITER/request.session))
+            channel.sendall(b"cancel\n")
+    except OSError:
+        pass
+
+
+def publish_connection(request, provider, active, authorize):
+    """Receive one read grant over the private session socket. Never receive a signing key."""
+    from polysia import public_sdk
+    def check():
+        require(active() and writer_session(WRITER)==request.writer
+                and time.time_ns()//1_000_000 < request.expires_ms
+                and request.release==installed_release()["source_revision"], "Expired connection")
+
+    check()
+    require(execution.canonical_id(request.session),"Unknown session")
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.settimeout(4)
+        channel.connect(str(WRITER/request.session))
+        channel.sendall(f"read {request.request} {request.panel}\n".encode())
+        with channel.makefile("rb") as stream:
+            data = json.loads(stream.readline(4097),object_pairs_hook=unique_pairs)
+        grant = public_sdk.owner_read_grant(data["address"],data["wallet"],data["credentials"])
+        require((not request.scope.wallet or grant.wallet==request.scope.wallet)
+                and (not request.signer or grant.address.lower()==request.signer)
+                and type(data["balance"]) is int and 0<=data["balance"]<10**20,"Different account")
+        receipt = provider.accept(request,grant,SimpleNamespace(balance=data["balance"]),active,check,
+                                  authorize=authorize,session=request.session)
+        channel.settimeout(24)
+        channel.sendall(b"connected\n")
+        with channel.makefile("rb") as stream:
+            require(stream.read(8)==b"prepared","Signing unavailable")
+        proof = permission(receipt.account, request.lifetime)
+        require(proof.limit.writer==request.writer,"Worker changed")
+        return receipt
 
 
 class Permission(Strict):

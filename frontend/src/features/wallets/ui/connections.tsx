@@ -10,6 +10,8 @@ import {
 } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
 import { Card } from "@/components/ui/card"
 import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
@@ -30,6 +32,220 @@ import { Orders, receiptId } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
+function LiveConnection({ connection }: { connection: Connection }) {
+  const { row, busy, ticket, canFinish, resolveSigner, prepared, notice } = connection
+  const [open, show] = useState(false)
+  const [mode, choose] = useState<"future" | "fixed" | "manual">("future")
+  const [sales, allow] = useState(false)
+  const unavailable =
+    row && (row.delegation || row.paused || !["readable", "expired"].includes(row.status))
+  return (
+    <section aria-label="Live connection" className="grid gap-2 p-4 border-b wrap-anywhere">
+      {notice && <p role="status">{notice}</p>}
+      {prepared && row && (
+        <>
+          <strong>Signer prepared until {observationTime(prepared.expires_ms, "UTC", true)}</strong>
+          <p>
+            Deposit Wallet <bdi>{row.wallet}</bdi> · Owner signer <bdi>{row.signer}</bdi>
+          </p>
+          <p>
+            {prepared.future
+              ? "Eligible new leader markets"
+              : prepared.manual
+                ? "Manual orders"
+                : "Selected markets"}{" "}
+            · {prepared.maximum} pUSD including up to {prepared.fees} in fees · {prepared.per_order}{" "}
+            per order · {prepared.entries} entries.
+          </p>
+          <p>
+            Check active mandates in Orders. Closing the browser or signing out leaves approved
+            copying running until its deadline.
+          </p>
+        </>
+      )}
+      {ticket ? (
+        <div className="grid gap-2">
+          {canFinish ? (
+            <p role="status">
+              Choose Connect wallet in your private Windows launcher. Enter the owner key there
+              once. When it confirms, finish here by{" "}
+              {observationTime(ticket.expires_ms, "UTC", true)}.
+            </p>
+          ) : (
+            <Alert>Request expired or wallet changed. Cancel and check the intended account.</Alert>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy || !canFinish} onClick={() => void resolveSigner(false)}>
+              Finish connection
+            </Button>
+            <Button disabled={busy} variant="outline" onClick={() => void resolveSigner(true)}>
+              Cancel request
+            </Button>
+          </div>
+        </div>
+      ) : unavailable ? (
+        <p>
+          Live requires direct owner access. Check this wallet and resume read access or select an
+          eligible Deposit Wallet.
+        </p>
+      ) : (
+        <>
+          <Button
+            className="justify-self-start"
+            variant={prepared ? "outline" : "default"}
+            aria-expanded={open}
+            disabled={busy}
+            onClick={() => show(!open)}
+          >
+            {open
+              ? "Close connection settings"
+              : prepared
+                ? "Renew Live connection"
+                : "Connect for Live"}
+          </Button>
+          {open && (
+            <form
+              className="grid gap-3 max-w-2xl"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const form = new FormData(event.currentTarget)
+                const read = (name: string) => String(form.get(name) ?? "").trim()
+                const wallet = row?.wallet ?? read("expected-wallet").toLowerCase()
+                const limits = {
+                  maximum: read("session-cap"),
+                  fees: read("session-fees"),
+                  per_order: read("per-order"),
+                  entries: Number(read("entries")),
+                  minutes: Number(read("minutes")),
+                  reductions: sales,
+                }
+                void connection.requestSigner(
+                  mode === "future"
+                    ? {
+                        ...limits,
+                        wallet: wallet || null,
+                        future: true,
+                        automatic: true,
+                        manual: false,
+                      }
+                    : {
+                        ...limits,
+                        wallet,
+                        automatic: mode === "fixed",
+                        manual: mode === "manual",
+                        asset: read("asset"),
+                        slug: read("slug"),
+                        outcome: read("outcome") === "1" ? 0 : 1,
+                      }
+                )
+              }}
+            >
+              <p>
+                Use the private key for the owner of an existing Polymarket Deposit Wallet only in
+                the Windows launcher. This creates no venue permissions and moves no funds.
+              </p>
+              {row ? (
+                <p>
+                  Reconnect <bdi>{row.wallet}</bdi> with signer <bdi>{row.signer}</bdi>. This ends
+                  the previous session. Resolve outstanding orders first. Copying needs a fresh
+                  review.
+                </p>
+              ) : (
+                <InputField
+                  name="expected-wallet"
+                  label={
+                    mode === "future" ? "Expected Deposit Wallet · optional" : "Deposit Wallet"
+                  }
+                  required={mode !== "future"}
+                  pattern="0x[0-9a-fA-F]{40}"
+                />
+              )}
+              <Segments
+                label="Signing scope"
+                value={mode}
+                options={{
+                  future: "New eligible markets",
+                  fixed: "Fixed market",
+                  manual: "Manual only",
+                }}
+                onChange={choose}
+              />
+              {mode !== "future" && (
+                <div className="grid gap-2">
+                  <InputField name="slug" label="Market slug" required maxLength={160} />
+                  <InputField
+                    name="outcome"
+                    type="number"
+                    label="Outcome number"
+                    min={1}
+                    max={2}
+                    required
+                  />
+                  <InputField
+                    name="asset"
+                    label="Outcome token ID"
+                    required
+                    inputMode="numeric"
+                    pattern="[0-9]+"
+                  />
+                </div>
+              )}
+              <div className="grid gap-3 @min-[38rem]:grid-cols-2">
+                <InputField
+                  name="session-cap"
+                  label="Total including fees · pUSD"
+                  inputMode="decimal"
+                  required
+                />
+                <InputField
+                  name="session-fees"
+                  label="Fee ceiling · pUSD"
+                  inputMode="decimal"
+                  required
+                />
+                <InputField
+                  name="per-order"
+                  label="Per order · pUSD"
+                  inputMode="decimal"
+                  required
+                />
+                <InputField
+                  name="entries"
+                  label="Maximum entries"
+                  type="number"
+                  min={1}
+                  max={128}
+                  required
+                />
+                <InputField
+                  name="minutes"
+                  label="Signing time · minutes"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  required
+                  description="Read access lasts for this duration rounded up to whole hours."
+                />
+              </div>
+              <Label className="min-h-target">
+                <Checkbox checked={sales} onCheckedChange={allow} />
+                Include sales of settled purchases within these limits
+              </Label>
+              <p>
+                Signing limits authorize zero spending. Review the resolved wallet and confirm the
+                exact strategy or manual permission in Builder.
+              </p>
+              <Button className="justify-self-start" disabled={busy} type="submit">
+                Request launcher connection
+              </Button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 function ExistingAccount({ connection, adding }: { connection: Connection; adding: boolean }) {
   const { row, busy, enroll, issue } = connection
   const [form, show] = useState<"add" | "replace" | "session" | null>(adding ? "add" : null)
@@ -1003,19 +1219,22 @@ export function Connections({
           {scope.mode === "provider" && (!row || adding) && (
             <p className="px-4 py-2 text-sm">
               {scope.execution === "live"
-                ? "Live profile · Connect an existing Deposit Wallet for read access. Review a separate signing permission in Builder before trading."
+                ? "Connect for Live prepares signing and account reads together. Read-only access is optional."
                 : scope.execution === "isolated"
                   ? "Isolated profile · Connect a test Deposit Wallet, then review a test permission in Builder. Live is off."
                   : scope.execution === "unavailable"
                     ? "Order service unavailable. Connect an existing Deposit Wallet for read access and check Operations."
-                    : "Shadow profile · Connect an existing Deposit Wallet for read access. A host operator must prepare the trading profile before order review."}
+                    : "Live unavailable. Check the verified installation in Operations. Private reading is independent."}
             </p>
           )}
-          {scope.mode === "provider" && (
+          {scope.mode === "provider" && (scope.execution === "live" || connection.ticket) && (
+            <LiveConnection key={row?.session ?? "new-live"} connection={connection} />
+          )}
+          {scope.mode === "provider" && !connection.ticket && (
             <ExistingAccount
               key={row?.session ?? "add"}
               connection={connection}
-              adding={adding && !wallet}
+              adding={adding && !wallet && scope.execution !== "live"}
             />
           )}
           <div

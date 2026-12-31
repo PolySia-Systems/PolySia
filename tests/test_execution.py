@@ -319,7 +319,7 @@ class SignedOrder(TestCase):
             with self.assertRaises(ValueError):
                 foundation.live_profile()
 
-    def test_both_operator_paths_require_complete_scope_before_key(self):
+    def test_protected_connection_requires_complete_scope_before_key(self):
         from datetime import UTC, datetime
         from types import SimpleNamespace as Record
         from unittest.mock import AsyncMock, MagicMock, patch
@@ -363,47 +363,50 @@ class SignedOrder(TestCase):
         route = replace(public_http, "restriction", return_value={"blocked": False})
         replace(operator, "connect")
         replace(operator, "database_instance", return_value=target)
-        replace(operator, "live_profile", return_value=False)
-        replace(operator, "order_capability", return_value=False)
-        replace(operator, "socket")
-        replace(operator.sys.stdin, "isatty", return_value=True)
+        capable = replace(operator, "order_capability", return_value=True)
         replace(foundation, "installed_release", return_value=dict(source_revision=revision))
         replace(host, "writer_session", return_value=writer)
-        replace(session, "prepared", return_value=(Record(signer="owner", expires="soon"),
-                                                   Record(limit=Record(writer=writer))))
-        prompt = self.enterContext(patch("getpass.getpass", side_effect=EOFError))
+        prompt = replace(session,"stage_signing",side_effect=EOFError)
         self.enterContext(patch("builtins.print"))
-        def run_path(guided):
-            answers = [wallet, "yes", "no", "no", "first", "1", "yes", "second", "2", "no",
-                       "10", "5", "1", "2", "5"] if guided else []
-            with patch("builtins.input", side_effect=[*answers, wallet[-8:]]):
-                if guided:
-                    operator.guided(target.replace("-", ""), revision, "shadow")
-                else:
-                    operator.prepare(settings)
-        for guided in (True, False):
-            for rebate in (0, "0.15", D(".20")):
-                for market in sources.values():
-                    market.trading.fee_schedule.rebate_rate = rebate
-                prompt.reset_mock()
-                client.get_market.reset_mock()
-                rates.clear()
-                with self.assertRaises(EOFError):
-                    run_path(guided)
-                prompt.assert_called_once()
-                self.assertEqual(client.get_market.await_count, 2)
-                self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
-                                 [D(".084000"), D(".084000")])
+        def run_path():
+            from io import BytesIO
+            selected = host.FixedScope.model_validate(settings)
+            self.assertEqual(selected.additional[0].asset,"8093")
+            ticket = host.SigningRequest(action="connect",lifetime=target,session=ref(),operation=ref(),
+                scope=selected,request=ref(),signer=None,release=revision,writer=writer,panel="e"*64,expires_ms=START)
+            with patch.object(operator.sys,"stdin") as source:
+                source.buffer = BytesIO(ticket.model_dump_json().encode()+b"\n")
+                with self.assertRaises((EOFError,SystemExit)) as caught:
+                    operator.connect_owner()
+                self.assertEqual(source.buffer.read(),b"")
+                raise caught.exception
+        capable.return_value = False
+        with self.assertRaisesRegex(ValueError,"installation"):
+            run_path()
+        prompt.assert_not_called()
+        capable.return_value = True
+        for rebate in (0, "0.15", D(".20")):
+            for market in sources.values():
+                market.trading.fee_schedule.rebate_rate = rebate
             prompt.reset_mock()
-            sources["second"].trading.fee_schedule.rate = None
-            with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
-                run_path(guided)
-            prompt.assert_not_called()
-            self.assertEqual(sources["first"].trading.fee_schedule.rate, D(".07"))
-            sources["second"].trading.fee_schedule.rate = D(".07")
+            client.get_market.reset_mock()
+            rates.clear()
             with self.assertRaises(EOFError):
-                run_path(guided)
+                run_path()
             prompt.assert_called_once()
+            self.assertEqual(client.get_market.await_count, 2)
+            self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
+                             [D(".084000"), D(".084000")])
+        prompt.reset_mock()
+        sources["second"].trading.fee_schedule.rate = None
+        with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
+            run_path()
+        prompt.assert_not_called()
+        self.assertEqual(sources["first"].trading.fee_schedule.rate, D(".07"))
+        sources["second"].trading.fee_schedule.rate = D(".07")
+        with self.assertRaises(EOFError):
+            run_path()
+        prompt.assert_called_once()
         self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
         # Opposite outcomes share terms only inside one selection. Each leg
         # needs its own book and each subsequent sample must re-read the terms.
@@ -439,7 +442,7 @@ class SignedOrder(TestCase):
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
-            run_path(False)
+            run_path()
         prompt.assert_not_called()
         market, book = sources["first"], books["8090"]
         for owner, field, invalid in ((market, "version", "v1"), (market.state, "closed", True),

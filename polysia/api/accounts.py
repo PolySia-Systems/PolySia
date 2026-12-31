@@ -1,12 +1,17 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
 from functools import partial
+from time import time_ns
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access, execution, execution_orders as orders
 from polysia.api.boundary import ERRORS, Operation, operation, owner_commit, problem
 from polysia.errors import WorkspaceError
-from polysia.foundation import connect
+from polysia.foundation import connect, database_instance, installed_release, order_capability
+from polysia import execution_host as host
+from polysia.api.owner import locked
+from polysia.value_types import Identifier, Strict
 
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Accounts", "Browser"])
@@ -35,6 +40,87 @@ def authorized(request):
     return peer
 
 
+class ConnectionTicket(Strict):
+    request: Identifier
+    operation: Identifier
+    expires_ms: int
+
+
+def connection_peer(request):
+    peer = authorized(request)
+    if (not request.app.state.installed or not isinstance(peer,access.Provider)
+            or not isinstance(getattr(request.app.state,"order_host",None),host.Host)):
+        raise HTTPException(403)
+    return peer
+
+
+@router.post("/live-connection", **operation("requestLiveConnection","save",response_model=ConnectionTicket))
+def request_connection(request: Request, body: host.ConnectionPlan):
+    peer = connection_peer(request)
+    owner = request.app.state.owner
+    try:
+        body.scope.check()
+        with connect() as db:
+            writer = host.writer_session(host.WRITER)
+            execution.require(writer and order_capability(db) and body.lifetime==database_instance(db)
+                              and body.scope.minutes<=60*body.hours, "Check the installation and duration")
+            signer = None
+            if body.replace:
+                row = access.selected(peer,db,body.replace)
+                execution.require(not row.paused and not row.delegation and body.scope.wallet==row.wallet
+                                  and row.status in ("readable","expired"),"Check the original owner")
+                signer = row.signer
+        with locked(owner.directory) as state:
+            now = time_ns()//1_000_000
+            prior = state.get("connection")
+            if prior and prior["request"]["expires_ms"]>now:
+                return problem(409,"Finish or cancel the pending connection in Accounts.")
+            ticket = ConnectionTicket(request=str(uuid4()),operation=body.operation,expires_ms=now+90_000)
+            pending = host.SigningRequest(**body.model_dump(exclude_unset=True),action="connect",writer=writer,
+                signer=signer,panel=owner.panel(request.headers,body.operation),release=installed_release()["source_revision"],
+                request=ticket.request,session=str(uuid4()),expires_ms=ticket.expires_ms)
+            state["connection"] = dict(request=pending.model_dump(exclude_unset=True),claimed=False)
+            return ticket
+    except ValueError:
+        return problem(409,"Check the installation, wallet, signing limits and current worker.")
+
+
+def take_connection(request,body,*,cancel=False):
+    owner = request.app.state.owner
+    with locked(owner.directory) as state:
+        entry = state.get("connection")
+        execution.require(entry and (cancel or entry["claimed"]),"No current connection")
+        pending = host.SigningRequest.model_validate(entry["request"])
+        execution.require((pending.request,pending.operation,pending.expires_ms)==
+                          (body.request,body.operation,body.expires_ms)
+                          and owner.panel(request.headers,body.operation)==pending.panel,"Different panel")
+        state.pop("connection")
+        return pending
+
+
+@router.post("/cancel-live-connection", **operation("cancelLiveConnection","save",response_model=ConnectionTicket))
+def cancel_connection(request: Request,body: ConnectionTicket):
+    connection_peer(request)
+    try:
+        host.cancel_connection(take_connection(request,body,cancel=True))
+        return body
+    except ValueError:
+        return problem(409,"The connection request changed or expired.")
+
+
+@router.post("/finish-live-connection", **operation("finishLiveConnection","save",response_model=access.ConnectionReceipt))
+def finish_connection(request: Request,body: ConnectionTicket):
+    provider = connection_peer(request)
+    try:
+        pending = take_connection(request,body)
+        return host.publish_connection(pending,provider,request.state.owner_active,
+                                       partial(owner_commit,request,fresh=True))
+    except access.ExistingConnection as error:
+        return problem(409,"Select the existing wallet and connect again.",existing_connection=error.operation)
+    except (ValueError,OSError,KeyError):
+        return problem(409,"Signing unconfirmed. Check account access and the private launcher before reconnecting.")
+
+
 @router.get("/order-attention", **operation("orderAttention", response_model=access.OrderAttention))
 def order_attention(request: Request):
     peer = authorized(request)
@@ -48,26 +134,42 @@ def order_attention(request: Request):
 def connections(request: Request):
     if getattr(request.app.state, "account_peer", None) is None:
         return problem(403, "Private account reads are unavailable.", "account_unsupported")
-    peer = authorized(request)
+    return connection_evidence(authorized(request), getattr(request.app.state, "order_host", None))
+
+
+def connection_evidence(peer, venue):
     with connect() as db:
         directory = access.directory(peer, db)
         if isinstance(peer, access.Provider):
             peer.obligations(db, directory)
-        if venue := getattr(request.app.state, "order_host", None):
-            from polysia import execution_host
-            from polysia.foundation import live_profile, order_capability
-            if isinstance(venue,execution_host.Host):
-                writer = execution_host.writer_session(execution_host.WRITER)
+        if venue:
+            from polysia.foundation import live_profile
+            if isinstance(venue, host.Host):
+                writer = host.writer_session(host.WRITER)
                 directory.execution = ("live" if writer and order_capability(db) else "unavailable") if live_profile() else (
                     "isolated" if writer else "disabled")
+            if directory.execution=="live":
+                directory.restriction = execution.send_control(db).state
+                directory.signing = []
             directory.order_reviews = []
             directory.receipt_only = []
             for row in directory.accounts:
                 if row.status!="readable" or row.paused:
                     continue
+                if directory.execution=="live" and not row.delegation:
+                    try:
+                        proof = host.permission(row, directory.lifetime)
+                    except ValueError:
+                        proof = None
+                    if proof and proof.limit.live and proof.limit.writer==writer:
+                        limit = proof.limit
+                        directory.signing.append(access.SigningStatus(wallet=row.wallet,session=row.session,
+                            writer=writer,expires_ms=limit.expires_ms,future=bool(limit.future),
+                            manual=limit.manual,automatic=bool(limit.automatic),reductions=bool(limit.reductions),
+                            maximum=proof.maximum,fees=proof.fees,per_order=limit.per_order,entries=limit.entries))
                 if venue.bound(db,row):
                     directory.order_reviews.append(row.wallet)
-                elif isinstance(venue,execution_host.Host) and venue.receipts(db,row):
+                elif isinstance(venue,host.Host) and venue.receipts(db,row):
                     directory.receipt_only.append(row.wallet)
                     directory.order_reviews.append(row.wallet)
         return directory
@@ -185,20 +287,41 @@ def confirm_allocation(request: Request, body: orders.ConfirmAllocation):
         return problem(409,"Verify this account, the active order worker and the current allocation.")
 
 
-def eligible_wallet(provider, venue, draft, terms):
+def live_preview(provider, venue, draft, terms):
+    """Report available review paths only. Confirmation resolves the exact policy again."""
+    disabled = dict(decision="disabled",account=None)
+    if not provider or not venue:
+        return disabled
+    directory = connection_evidence(provider,venue)
+    if directory.execution in ("disabled","unavailable"):
+        return dict(disabled,blocker="installation")
+    live = directory.execution=="live"
+    prepared = {s.wallet:s for s in directory.signing if s.automatic}
+    matches = []
     with connect() as db:
-        directory = access.directory(provider,db)
-        matches = []
         for row in directory.accounts:
-            if row.status!="readable" or row.paused or not venue.bound(db,row):
+            if (row.wallet not in directory.order_reviews or row.wallet in directory.receipt_only
+                    or live and row.wallet not in prepared):
                 continue
             subject = access.Subject(lifetime=directory.lifetime,session=row.session,
                                      wallet=row.wallet,revision=row.revision)
-            peer = venue.receiver(subject)
-            state, _, grant = execution.immediate_state(db,peer,subject)
-            if not state[2] and not state[4] and grant.strategies.get(draft)==terms:
-                matches.append(row.wallet)
-        return matches[0] if len(matches)==1 else None
+            try:
+                peer = venue.receiver(subject)
+                state, _, grant = execution.immediate_state(db,peer,subject)
+                if (not state[2] and not state[4] and grant.strategies.get(draft)==terms
+                        and grant.expires_ms>time_ns()//1_000_000
+                        and (not live or grant.monitor==prepared[row.wallet].writer)):
+                    matches.append(row.wallet)
+            except ValueError:
+                continue
+    hold = dict(blocker=directory.restriction) if directory.restriction in ("halted","entries_paused") else {}
+    if len(matches)==1:
+        return dict(account=matches[0],decision="review_existing",**hold)
+    if not live:
+        return disabled
+    if len(prepared)==1:
+        return dict(account=next(iter(prepared)),decision="review_required",**hold)
+    return dict(disabled,blocker="selection" if prepared else "signer" if directory.accounts else "account")
 
 
 def order_operation(request, body, operation):
