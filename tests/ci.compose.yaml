@@ -13,3 +13,5 @@ services:
       HYPOTHESIS_STORAGE_DIRECTORY: /tmp/hypothesis
     volumes:
       - ./tests:/app/tests:ro
+      - ./tools/ops.py:/app/tools/ops.py:ro
+      - ./tools/workspace.py:/app/tools/workspace.py:ro
