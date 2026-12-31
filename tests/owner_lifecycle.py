@@ -449,6 +449,15 @@ def future_market():
                 market = venue.observation(peer,{draft["id"]:draft})
                 row = dict(market["signals"][draft["id"]],slug="synthetic",transaction="0x"+"7"*64,
                            book=market["venue"]["book"])
+                async def missing(_,config,floor,inventory,*,needs_book):
+                    return [dict(row,asset=str(9000+i),slug="missing-"+str(i),
+                                 transaction="0x"+format(100+i,"064x")) for i in range(access.SCOPE_LIMIT)],False
+                with (patch.object(shadow_public,"activity_rows",missing),
+                      patch.object(public_books,"public_read",side_effect=TimeoutError) as failed):
+                    runner.observe(peer,False)
+                assert failed.await_count==access.SCOPE_LIMIT and not runner.universe and not runner.selections
+                assert len(runner.coverage.waiting)==access.SCOPE_LIMIT and not exchange.attempts
+                assert all(w.reason=="market" for w in runner.coverage.waiting)
                 async def activity(_,config,floor,inventory,*,needs_book):
                     assert config["leader"]==leader and needs_book(row)
                     outside = dict(row,leader="0x"+"f"*40,asset="8091",outcome_index=1)

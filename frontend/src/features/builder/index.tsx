@@ -193,6 +193,24 @@ export default function Builder({
       )}
       <Workbench
         state={state}
+        liveReview={
+          state.receipt && (
+            <Button
+              className="my-2"
+              disabled={
+                state.busy ||
+                action.busy ||
+                !!action.stage ||
+                !!state.readError ||
+                state.different ||
+                state.dirty
+              }
+              onClick={(event) => focus.review(event.currentTarget, state.receipt!, true)}
+            >
+              Review Live copy
+            </Button>
+          )
+        }
         timing={
           active &&
           state.input.address && (

@@ -25,6 +25,7 @@ type Stage =
 export function useActivation() {
   const client = useQueryClient()
   const [stage, set] = useState<Stage>()
+  const [funding, selectFunding] = useState<string>()
   const prepare = useAction(async ({ saved, live }: { saved: Saved; live: boolean }) => {
     const proposal = await describe(edit(saved))
     if (!proposal.activation_review || proposal.terms_id !== saved.terms_id)
@@ -94,9 +95,12 @@ export function useActivation() {
   })
   return {
     stage,
+    funding,
+    selectFunding,
     busy: prepare.isPending || commit.isPending,
     error: prepare.error ?? commit.error,
     review: (saved: Saved, live = false) => {
+      selectFunding(undefined)
       commit.clear()
       return prepare.run({ saved, live })
     },

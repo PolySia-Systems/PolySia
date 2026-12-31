@@ -1085,7 +1085,19 @@ class InstalledOwner(TestCase):
                 if scenario=="terminal":
                     self.assertNotIn("permission",offer(2))
                     return
-            second = confirm(offer(2))
+            if scenario=="renew":
+                # A higher sales limit needs a separate exit-only review. All previous
+                # decisions stay consumed and copied buys must be blocked.
+                self.assertNotIn("permission", offer(2,entries=5))
+                plan["exit_turnover"] = "10.01"
+                reviewed = offer(2,entries=5)
+                self.assertIn(identity,reviewed["replaces"]["lots"])
+                second = confirm(reviewed)
+                self.assertNotIn("increase",venue_host.receiver(subject).grant.actions)
+                with self.assertRaises(orders.Withheld):
+                    orders.check_action(venue_host.receiver(subject).grant,None,False,False)
+            else:
+                second = confirm(offer(2))
             self.assertNotEqual(first["mandate"],second["mandate"])
             worker.monitor()
             self.assertFalse(desk.pending(writer=writer))
@@ -1094,6 +1106,8 @@ class InstalledOwner(TestCase):
             self.assertEqual((earlier.status,earlier.mandate),("closed",first["mandate"]))
             self.assertEqual(Decimal(current.committed),Decimal(earlier.fills[0].cost))
             self.assertGreater(Decimal(earlier.fills[0].fee),0)
+            self.assertFalse(current.exit_coverage.holds)
+            self.assertEqual(Decimal(current.exit_coverage.lots[identity]),Decimal(bought["fills"][0]["size"]))
             from polysia import execution_session
             peer = venue_host.receiver(subject)
             grant = peer.grant
@@ -2013,6 +2027,8 @@ class InstalledOwner(TestCase):
                 offset = int(query.get("cursor",0))
                 offsets.append(offset)
                 total = 800 if mode=="eight" else 801
+                if mode.startswith("leg-"):
+                    total = 3
                 last = min(total,offset+100)
                 position = dict(proxy_wallet=wallet,condition_id=market,title="Market",outcome="Yes",
                     current_size="2",avg_price="0.5",entry_cost_usdc="1",entry_fees_usdc="0.01",
@@ -2021,6 +2037,8 @@ class InstalledOwner(TestCase):
                     percent_realized_pnl="0",status="OPEN",redeemable=False,mergeable=False,
                     negative_risk=False,archived=False,verified=True)
                 data = [position|dict(token_id="12" if i==total-1 else str(1000+i)) for i in range(offset,last)]
+                if mode=="leg-incomplete":
+                    return httpx.Response(200,json=dict(data=data,pagination=dict(has_more=True,next_cursor=None)))
                 if offset==800 and mode=="duplicate":
                     data[0]["token_id"] = "1000"
                 return httpx.Response(200,json=dict(data=data,pagination=dict(
@@ -2095,6 +2113,13 @@ class InstalledOwner(TestCase):
                 return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=100,count=len(rows)))
             offers = [order|dict(id="changed" if updated else "order",
                 signer_address=A if mode=="foreign" else signer.address)]
+            if mode.startswith("leg-") and path=="/balance-allowance" and request.url.params.get("token_id"):
+                if request.url.params["token_id"]=="1001":
+                    if mode=="leg-malformed":
+                        return httpx.Response(200,json={"balance":{}})
+                    if mode in ("leg-401","leg-503"):
+                        return httpx.Response(int(mode[4:]),json={"error":"unavailable"})
+                return httpx.Response(200,json=dict(balance="2000000",allowances={config.exchange_v3:"2000000"}))
             if mode in ("zero","one","missing-sale","two-keys"):
                 offers = []
                 if path=="/auth/api-keys" and mode=="two-keys":
@@ -2188,6 +2213,21 @@ class InstalledOwner(TestCase):
             def sample():
                 return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
                     [dict(asset="12",condition=market)]))
+            tokens = ["1000","1001","12"]
+            def three():
+                return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
+                    [dict(asset=asset,condition=market,neg_risk=False) for asset in tokens],reductions=True))
+            for mode in ("leg-malformed","leg-current","leg-503"):
+                data,holdings,_ = three()
+                self.assertEqual({p.asset:p.shares for p in holdings},dict.fromkeys(tokens,"2"))
+                self.assertEqual(data["sell_approved"],tokens if mode=="leg-current" else ["1000","12"])
+                self.assertEqual(data["sale_unknown"],[] if mode=="leg-current" else ["1001"])
+            mode = "leg-401"
+            with self.assertRaises(account_access.RequestRejectedError):
+                three()
+            mode = "leg-incomplete"
+            with self.assertRaises((WorkspaceError,account_access.UnexpectedResponseError)):
+                three()
             for count in (16,17,512,513):
                 mode = "rest-"+str(count)
                 visits.clear()

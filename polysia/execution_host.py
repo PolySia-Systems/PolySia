@@ -180,6 +180,7 @@ class Observation(Strict):
     closed_only: bool
     allowances: access.Allowances
     sell_approved: list[Asset] = Field(default_factory=list)
+    sale_unknown: list[Asset] = Field(default_factory=list)
     cash: access.Money
     usable: access.Money
     reserved: access.Money
@@ -235,13 +236,13 @@ class Host:
         try:
             proof = permission(row,plan.subject.lifetime)
             if (plan.live is proof.limit.live and plan.future is proof.limit.future and bool(plan.live)==live_profile()
-                    and D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
+                    and max(D(plan.maximum),D(plan.exit_turnover or 0))<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
                     and (proof.limit.automatic if plan.automatic else proof.limit.manual)
                     and (not plan.reductions or proof.limit.reductions)
                     and (not plan.automatic or plan.members)):
                 return proof.limit.model_copy(update={"automatic":plan.automatic,"reductions":plan.reductions,
                     "manual":proof.limit.manual and not plan.members,
-                    "per_order":min(proof.limit.per_order,plan.maximum,key=D)})
+                    "per_order":min(proof.limit.per_order,plan.exit_turnover or plan.maximum,key=D)})
         except ValueError:
             pass
         return None
@@ -310,7 +311,7 @@ class Receiver:
                          limit.expires_ms,limit.assets())==
                         (grant.reference,grant.run,grant.generation,grant.route,grant.entries,
                          grant.expires_ms,grant.assets)
-                    and D(grant.maximum)<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
+                    and max(D(grant.maximum),D(grant.turnover))<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
                     and D(grant.per_order)<=D(limit.per_order))
         except ValueError:
             return False
@@ -328,7 +329,8 @@ class Receiver:
                 and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
                 and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
                 and set(proof.held_members)<=grant.strategies.keys()
-                and (grant.future or set(proof.missing_assets)<=set(grant.assets))
+                and len(set(proof.missing_assets+proof.sale_unknown))<=access.SCOPE_LIMIT
+                and (grant.future or set(proof.missing_assets+proof.sale_unknown)<=set(grant.assets))
                 and all(o.member in grant.strategies and (grant.future or o.asset in grant.assets)
                         and proof.since_ms<o.source_ms<=now for o in proof.waiting)
                 and (proof.status!="current" or proof.through_ms is not None),
@@ -351,7 +353,8 @@ class Receiver:
     def account_snapshot(self,subject):
         r = self.observe()
         return execution.CashSnapshot(subject=self.subject,revision=r.revision,complete=r.complete,debited=r.debited,
-                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved)
+                                      buy_approved=r.allowances.covers,sell_approved=r.sell_approved,
+                                      sale_unknown=r.sale_unknown)
 
     def balance(self,row,check):
         check()

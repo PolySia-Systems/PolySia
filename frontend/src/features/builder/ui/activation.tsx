@@ -41,6 +41,7 @@ export function ActivationReview({
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
   const stale =
     editor.readError ||
+    (step.kind === "live" && editor.input.id === saved.id && editor.dirty) ||
     !current ||
     !sameDraftInput(current, saved) ||
     current.terms_id !== saved.terms_id
@@ -153,7 +154,8 @@ export function ActivationReview({
         </div>
         <FundingReview
           key={saved.id + saved.terms_id}
-          suggested={preview?.account ?? undefined}
+          suggested={action.funding ?? preview?.account ?? undefined}
+          selectFunding={action.selectFunding}
           saved={saved}
           drafts={editor.drafts}
           reviewAccount={reviewAccount}

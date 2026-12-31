@@ -272,17 +272,25 @@ export function Orders({ subject }: { subject: Subject }) {
     )
   const busy = commit.isPending
   const allHeld = book.members.every((member) => member.held)
+  const halted = book.restriction === "halted"
+  const increasesHeld =
+    book.paused ||
+    book.restriction === "entries_paused" ||
+    !!book.exit_turnover ||
+    !!book.exit_coverage?.holds.length
   const copyStatus = book.stopped
     ? "Automatic copy stopped. No new entries or exits. Check earlier orders for late fills."
-    : !book.ready
-      ? "Automatic copy unavailable. Check the original worker and permission."
-      : allHeld
-        ? "All leaders held. No new copy entries or exits."
-        : book.paused
-          ? "Entries paused. Only eligible exits under the original rules may run."
-          : book.observed && book.monitoring?.status === "current"
-            ? "This worker can process eligible signals with the browser closed."
-            : "Automatic copy requires a current wallet and signal snapshot."
+    : halted
+      ? "Installation halted. All sends including exits are blocked. Review in Operations."
+      : !book.ready
+        ? "Automatic copy unavailable. Check the original worker and permission."
+        : allHeld
+          ? "All leaders held. No new copy entries or exits."
+          : increasesHeld
+            ? "Entries paused. Only eligible exits under the original rules may run."
+            : book.observed && book.monitoring?.status === "current"
+              ? "This worker can process eligible signals with the browser closed."
+              : "Automatic copy requires a current wallet and signal snapshot."
   const waiting = unknown && !book.records.some((r) => r.intent === unknown)
   const incomplete = !!waiting || unknown === null
   const wallet = (
@@ -294,12 +302,13 @@ export function Orders({ subject }: { subject: Subject }) {
     busy ||
     unknown === null ||
     !book.ready ||
+    halted ||
     book.stopped ||
     review.isPending ||
     !!waiting ||
     book.records.some((r) => !["closed", "withheld"].includes(r.status))
   const selected = asset || book.assets[0]
-  const blocked = unavailable || book.paused
+  const blocked = unavailable || increasesHeld
   const remaining = new Map<string, bigint>()
   for (const row of book.records) {
     const key = row.opening ?? row.intent
@@ -372,6 +381,33 @@ export function Orders({ subject }: { subject: Subject }) {
           · Per order {book.per_order} · Fee limit {book.fee_limit}
         </p>
       </div>
+      {book.exit_turnover && (
+        <strong>Exits only · {book.exit_turnover} pUSD cumulative turnover. No new buys.</strong>
+      )}
+      {book.exit_coverage && (
+        <section aria-label="Exit coverage" className="grid gap-2 wrap-anywhere">
+          <h3>Exit coverage</h3>
+          {Object.entries(book.exit_coverage.lots).map(([id, shares]) => (
+            <p key={id}>
+              {shares} shares remaining · Purchase {id}
+            </p>
+          ))}
+          <p>
+            For one full sale per purchase at recorded fee rates, allow at least{" "}
+            {book.exit_coverage.per_order} pUSD per order, {book.exit_coverage.turnover} pUSD
+            cumulative turnover, {book.exit_coverage.fees} pUSD in fees and{" "}
+            {book.exit_coverage.entries} orders including earlier usage. Prices and liquidity can
+            change.
+          </p>
+          {!!book.exit_coverage.holds.length && (
+            <Alert>
+              Increases held. {book.exit_coverage.holds.join(" ")}{" "}
+              {!book.stopped &&
+                "Pause entries and renew in Accounts. Review exits only in Builder with the original strategy and enough room for the remaining shares. No skipped signal will replay."}
+            </Alert>
+          )}
+        </section>
+      )}
       {book.receipt_only && (
         <Alert>
           Check pending orders here. A missing venue order ID keeps the reservation on hold. Do not
@@ -409,6 +445,9 @@ export function Orders({ subject }: { subject: Subject }) {
               maximum: book.maximum,
               feeLimit: book.fee_limit,
               perOrder: book.per_order,
+              exitCoverage: book.exit_coverage ?? null,
+              exitTurnover: book.exit_turnover ?? null,
+              restriction: book.restriction ?? null,
               lastSkipped: book.skipped ?? null,
               observed: book.observed ?? null,
               workerReady: book.ready,
@@ -503,6 +542,11 @@ export function Orders({ subject }: { subject: Subject }) {
                   {book.members.find((m) => m.draft === key)?.name} · {status}
                 </p>
               ))}
+              {book.monitoring?.sale_unknown?.map((asset) => (
+                <p key={asset}>
+                  Asset {asset} · Sale approval unknown. Wait for a fresh observation.
+                </p>
+              ))}
               {book.monitoring?.missing_assets?.map((asset) => (
                 <p key={asset}>Asset {asset} · No current executable quote</p>
               ))}
@@ -514,6 +558,7 @@ export function Orders({ subject }: { subject: Subject }) {
                   {
                     {
                       market: "market eligibility or capacity",
+                      sale: "fresh sale approval for this token",
                       wallet: "a verified wallet",
                       price: "a current quote",
                       settlement: "settlement",
@@ -670,7 +715,11 @@ export function Orders({ subject }: { subject: Subject }) {
             />
             <Button
               disabled={
-                unavailable || (opening ? !saleAllowed : book.paused) || !size || !price || !maximum
+                unavailable ||
+                (opening ? !saleAllowed : increasesHeld) ||
+                !size ||
+                !price ||
+                !maximum
               }
               onClick={() =>
                 review.run({

@@ -16,9 +16,11 @@ import type { BuilderState } from "../state/use-builder"
 export function DraftEditor({
   state: s,
   timing,
+  liveReview,
 }: {
   state: BuilderState
   timing?: React.ReactNode
+  liveReview?: React.ReactNode
 }) {
   const { input, current, proposal, receipt } = s
   const saved = s.selected?.budget_review
@@ -361,6 +363,7 @@ export function DraftEditor({
                 <p className="mt-1">
                   <code>{receipt.id}</code>
                 </p>
+                {liveReview}
                 <Collapsible>
                   <CollapsibleTrigger>Current explanation of saved terms</CollapsibleTrigger>
                   <CollapsibleContent>

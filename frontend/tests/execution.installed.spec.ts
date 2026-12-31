@@ -597,14 +597,42 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(desk()).toContainText(account)
     await page.getByLabel("Nominal shares").fill("10")
     await page.getByLabel("Limit per share").fill("0.50")
+    const decisions: { nominal: string; limit: string; maximum: string; status?: number }[] = []
+    let approvals = 0
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/order-approve")) approvals++
+      if (!request.url().endsWith("/api/order-review")) return
+      const { nominal, limit, maximum } = request.postDataJSON().instruction
+      const decision = { nominal, limit, maximum }
+      decisions.push(decision)
+      void request
+        .response()
+        .then((response) => Object.assign(decision, { status: response?.status() }))
+    })
     await page.getByLabel("Maximum debit in pUSD").fill("5.00")
     await button("Review manual buy").click()
-    await expect(desk()).toContainText("Review refused")
-    expect(read("attempts")).toBeNull()
+    try {
+      await expect(desk()).toContainText("Review refused")
+    } finally {
+      const attempts = read("attempts")
+      const visible = (await desk().textContent())?.includes("Review refused")
+      console.log(
+        "Manual debit boundary",
+        JSON.stringify({ decisions, approvals, attempts: attempts?.length ?? 0, visible })
+      )
+      expect(attempts).toBeNull()
+    }
+    expect(decisions).toEqual([{ nominal: "10", limit: "0.50", maximum: "5.00", status: 409 }])
+    expect(approvals).toBe(0)
     await page.getByLabel("Maximum debit in pUSD").fill("5.05")
     await button("Review manual buy").click()
+    await expect(button("Approve order")).toBeEnabled()
+    expect(decisions[1]).toEqual({ nominal: "10", limit: "0.50", maximum: "5.05", status: 200 })
+    expect(read("attempts")).toBeNull()
     await button("Approve order").click()
     await settled(1, 1)
+    expect(approvals).toBe(1)
+    expect(decisions).toHaveLength(2)
     await expect(desk()).toContainText("Cost 5.025000 pUSD", { timeout: 12000 })
     expect(read("custody").holdings).toEqual([{ asset: "8090", shares: "10" }])
     await page.getByRole("combobox", { name: "Manual instruction" }).click()

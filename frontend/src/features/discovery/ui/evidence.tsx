@@ -297,12 +297,12 @@ export function TraderDetails({
         {tryBuy && (
           <Button
             id={"try-" + row.address}
-            aria-label="Try in Builder"
+            aria-label="Copy in Builder"
             aria-describedby={"target-" + row.address}
             className="flex-wrap gap-y-0 gap-x-1 px-1.5"
             onClick={tryBuy}
           >
-            Try in Builder <ArrowUpRight aria-hidden className="@max-[22rem]:hidden" />
+            Copy in Builder <ArrowUpRight aria-hidden className="@max-[22rem]:hidden" />
             <span
               id={"target-" + row.address}
               className={identityAbove ? "text-caption min-w-0" : "sr-only"}

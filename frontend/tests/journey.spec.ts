@@ -151,7 +151,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await page.goto("/")
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole("button", { name: /Inspect Quasar/ }).click()
-  const tryBuy = button("Try in Builder")
+  const tryBuy = button("Copy in Builder")
   await tryBuy.press("Enter")
   await expect(button("Review ranking to save")).toBeVisible()
   await page.goBack()

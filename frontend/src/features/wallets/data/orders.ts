@@ -83,6 +83,20 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
       (data.execution === "isolated" || data.execution === "live") &&
       new Set(data.records.map((r) => r.intent)).size === data.records.length
   )
+  if (data.future)
+    verify(data.automatic && !data.manual && data.members.length && data.assets.length <= 16)
+  const inScope = (asset: string) =>
+    data.assets.includes(asset) || (data.future && /^\d+$/.test(asset))
+  if (data.exit_coverage) {
+    for (const [opening, shares] of Object.entries(data.exit_coverage.lots)) {
+      verify(
+        exact(shares) > 0n &&
+          data.records.some(
+            (r) => r.intent === opening && r.unit === "pUSD" && r.status === "closed"
+          )
+      )
+    }
+  }
   if (data.members.length) {
     const scan = data.monitoring
     if (scan)
@@ -91,11 +105,11 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
           Object.keys(scan.held_members ?? {}).every((key) =>
             data.members.some((m) => m.draft === key)
           ) &&
-          (scan.missing_assets ?? []).every((asset) => data.assets.includes(asset)) &&
+          [...(scan.missing_assets ?? []), ...(scan.sale_unknown ?? [])].every(inScope) &&
           (scan.waiting ?? []).every(
             (item) =>
               data.members.some((m) => m.draft === item.member) &&
-              data.assets.includes(item.asset) &&
+              inScope(item.asset) &&
               scan.since_ms < item.source_ms &&
               item.source_ms < data.expires_ms
           ) &&

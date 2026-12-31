@@ -15,6 +15,7 @@ import { useAllocation, type Saved } from "../state/use-allocation"
 type Props = {
   saved?: Saved
   suggested?: string
+  selectFunding?: (wallet: string) => void
   drafts: Saved[]
   reviewAccount: (wallet: string, anchor: string) => void
 }
@@ -58,7 +59,7 @@ export function FundingReview(props: Props) {
   )
 }
 
-function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
+function Plan({ saved, drafts, reviewAccount, suggested, selectFunding }: Props) {
   const s = useAllocation(saved, drafts, suggested)
   const { directory, choices, row, picks, evidence } = s
   const offer = evidence?.receipt.permission
@@ -90,7 +91,10 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
         value={s.wallet}
         placeholder="Choose a wallet"
         options={Object.fromEntries(choices.map((a) => [a.wallet, a.label + " · " + a.wallet]))}
-        onChange={s.choose}
+        onChange={(wallet) => {
+          selectFunding?.(wallet)
+          s.choose(wallet)
+        }}
       />
       {s.wallet && !row && (
         <Alert>Access changed or expired. Check Accounts before continuing.</Alert>
@@ -159,6 +163,29 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
               onChange={(e) => s.charge(e.target.value)}
             />
           </div>
+          {s.canReduce && (
+            <div className="grid gap-2">
+              <Label className="min-h-target">
+                <Checkbox checked={s.corrective} onCheckedChange={s.exitOnly} />
+                Review exits only
+              </Label>
+              {s.corrective && (
+                <>
+                  <p>
+                    Keep the original spending cap. Include earlier usage and the remaining shares
+                    in the new turnover limit. Only listed purchases can be reduced. No new buys.
+                  </p>
+                  <InputField
+                    name="exit-turnover"
+                    label="Cumulative turnover including exits · pUSD"
+                    inputMode="decimal"
+                    value={s.turnover}
+                    onChange={(e) => s.changeTurnover(e.target.value)}
+                  />
+                </>
+              )}
+            </div>
+          )}
           {picks.map(({ saved: d, weight }, i) => (
             <div key={d.id} className="grid gap-2 border-l-2 pl-3">
               <strong>
@@ -318,8 +345,8 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
               </p>
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
-                  No allocation reserved. No mandate or order created. A current host offer and an
-                  available order worker are required.
+                  No allocation reserved. No mandate or order created. Check the prepared scope,
+                  available order worker and remaining limits.
                   {s.live &&
                     " Check Connect for Live in Accounts and verify the worker in Operations."}
                 </p>
@@ -334,6 +361,11 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
               <strong>Order mandate accepted · {original.live ? "Live" : "Live off"}</strong>
               <WalletAddress address={row.wallet} />
               <p>
+                {accepted.plan.exit_turnover && (
+                  <strong>
+                    Exits only · {accepted.plan.exit_turnover} pUSD cumulative turnover ·{" "}
+                  </strong>
+                )}
                 Original decision · {accepted.plan.maximum} pUSD total · {accepted.plan.fees} pUSD
                 maximum fees · {original.per_order} pUSD per order · {original.entries} entries
               </p>
@@ -472,18 +504,36 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
               <strong>
                 Wallet <bdi>{row.wallet}</bdi>
               </strong>
+              {picks.map(({ saved: d }) => (
+                <p key={d.id}>
+                  {d.name} · r{d.revision} · <bdi>{d.address}</bdi>
+                </p>
+              ))}
+              {s.restriction === "halted" && (
+                <Alert>
+                  All sends remain halted, including exits. Review resume separately in Operations
+                  for all wallets.
+                </Alert>
+              )}
+              {s.restriction === "entries_paused" && (
+                <Alert>Entries remain paused. Eligible exits may run.</Alert>
+              )}
               <p>
                 {offer.market && (
                   <span>
                     Market {offer.market.slug} · Outcome {offer.market.outcome + 1}.{" "}
                   </span>
                 )}
-                {offer.future
-                  ? "Allow copy buys in up to 16 new eligible outcomes under these saved rules"
-                  : "Allow " +
-                    (saved ? (offer.manual ? "manual and copy" : "copy") : "manual") +
-                    " buys of asset " +
-                    offer.asset}{" "}
+                {s.corrective
+                  ? "Only reduce the listed purchases. No buys. Total turnover including earlier usage up to " +
+                    evidence.receipt.plan.exit_turnover +
+                    " pUSD"
+                  : offer.future
+                    ? "Allow copy buys in up to 16 new eligible outcomes under these saved rules"
+                    : "Allow " +
+                      (saved ? (offer.manual ? "manual and copy" : "copy") : "manual") +
+                      " buys of asset " +
+                      offer.asset}{" "}
                 until {observationTime(offer.expires_ms, "UTC", true)}.
               </p>
               {offer.additional?.map((item) => (
@@ -503,9 +553,11 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
                 {evidence.receipt.plan.fees} pUSD in fees.
               </p>
               <p>
-                {offer.automatic
-                  ? "After confirmation, this worker can copy new signals without asking again, even with the browser closed. A new worker cannot continue this permission."
-                  : "Each order needs your approval in Accounts. An approved order can run after you leave."}{" "}
+                {offer.automatic && s.corrective
+                  ? "Only fresh eligible exit signals can trigger a sale while you are away."
+                  : offer.automatic
+                    ? "After confirmation, this worker can copy new signals without asking again, even with the browser closed. A new worker cannot continue this permission."
+                    : "Each order needs your approval in Accounts. An approved order can run after you leave."}{" "}
                 Stop new entries in Accounts. Filled positions stay open.
               </p>
               {s.attempted ? (
@@ -526,15 +578,19 @@ function Plan({ saved, drafts, reviewAccount, suggested }: Props) {
                   disabled={s.confirm.isPending || !s.canConfirm}
                   onClick={() => void s.confirm.run(evidence.receipt)}
                 >
-                  {offer.live
-                    ? offer.automatic
-                      ? "Confirm Live copy"
-                      : "Confirm Live order mandate"
-                    : offer.automatic
-                      ? "Confirm automatic copy"
-                      : evidence.receipt.replaces
-                        ? "Replace previous mandate"
-                        : "Confirm order mandate"}
+                  {s.corrective
+                    ? offer.live
+                      ? "Confirm Live exits only"
+                      : "Confirm exits only"
+                    : offer.live
+                      ? offer.automatic
+                        ? "Confirm Live copy"
+                        : "Confirm Live order mandate"
+                      : offer.automatic
+                        ? "Confirm automatic copy"
+                        : evidence.receipt.replaces
+                          ? "Replace previous mandate"
+                          : "Confirm order mandate"}
                 </Button>
               ) : (
                 <Alert>

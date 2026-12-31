@@ -292,8 +292,19 @@ class Session:
         limit = self.limit
         future = getattr(limit, "future", False)
         selections = tuple(item for item,_ in self.selections.values()) if future else (self.scope,*self.scope.additional)
-        async with sdk.borrowed(sdk.public_client) as client:
-            markets = await public_books.immediate_scope(client,selections,partial=bool(future or self.universe))
+        try:
+            async with sdk.borrowed(sdk.public_client) as client:
+                markets = await public_books.immediate_scope(client,selections,partial=bool(future or self.universe))
+            self.record_markets(markets,future)
+        finally:
+            # Only verified identities consume a slot beyond this sample. Retain
+            # every proven market even if its book or a shared read disappears.
+            if future:
+                self.selections = {k:v for k,v in self.selections.items() if k in self.universe}
+        return await self.wallet(markets,future,new_signal,pending)
+
+    def record_markets(self,markets,future):
+        limit = self.limit
         # Retain identities, never executable prices. Even a leg without a quote
         # must remain in the shared inventory, settlement and approval check.
         identities = {m["asset"]:{k:m[k] for k in ("asset","condition","outcome_index","neg_risk")}
@@ -309,6 +320,9 @@ class Session:
             self.universe = identities
         require(len(identities)==len(markets) and all(self.universe.get(k)==v for k,v in identities.items()),
                 "Instrument identity changed")
+
+    async def wallet(self,markets,future,new_signal,pending):
+        limit = self.limit
         data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,list(self.universe.values()),
             reductions=bool(limit.reductions),**({"awaiting_first":True} if future and not self.universe else {}))
         start = now()
@@ -321,7 +335,7 @@ class Session:
         funds = data["source"]
         state = host.Observation(mandate=limit.mandate,route=limit.route,wallet=self.owner.wallet,
             operation=self.owner.operation,revision=1,observed=data["observed"],complete=bool(data.get("_covered")),
-            sell_approved=data["sell_approved"],
+            sell_approved=data["sell_approved"],sale_unknown=data.get("sale_unknown",[]),
             permitted=True,closed_only=False,allowances=data["allowances"],cash=funds.cash,reserved=funds.reserved,
             usable=stamp(D(funds.cash)-D(funds.reserved)),orders=data["orders"],signals={},
             quote=quotes[0] if quotes else None,additional=quotes[1:],
@@ -535,6 +549,18 @@ class Session:
                 (self.owner.wallet,grant.reference))}
         prior.update(a["source_action"] for *_,a in entries)
         lots = execution.copy_lots(entries,fills)
+        if getattr(grant,"future",False) and grant.lots:
+            for opening,lot in lots.items():
+                if not lot.remaining or opening not in grant.lots or lot.asset in self.selections:
+                    continue
+                require(execution.eligible_lot(grant,opening,lot) and len(self.selections)<access.SCOPE_LIMIT,
+                        "Check transferred market authority")
+                venue = lot.approval["venue"]
+                identity = {k:venue[k] for k in ("asset","condition","outcome_index","neg_risk")}
+                self.selections[lot.asset] = (orders.Instrument(asset=lot.asset,slug=venue["signal"]["slug"],
+                    outcome=identity["outcome_index"]),identity["condition"])
+                self.universe[lot.asset] = identity
+        paused = paused or "increase" not in grant.actions
         batch = self.scan(grant,terms,lots,prior,paused)
         def hold(reason):
             return self.coverage.waiting+[waiting(k,s,reason) for k,s in occurrences(batch)]
@@ -544,7 +570,8 @@ class Session:
         self.coverage.waiting = hold("wallet")
         future = getattr(grant, "future", False)
         if future:
-            for member,signal in occurrences(batch):
+            # Give a fresh occurrence a chance before retrying unavailable candidates.
+            for member,signal in sorted(occurrences(batch),key=lambda item:-item[1].source_ms):
                 if signal.side=="BUY" and signal.asset not in self.selections:
                     try:
                         self.select(grant,terms[member],signal)
@@ -562,10 +589,14 @@ class Session:
             state = self.snapshot.model_copy(update={"signals":{},"admissions":[]})
         holds = [w for w in self.coverage.waiting if w.reason in ("price","market")]
         quoted = {q.asset for q in state.quotes()}
+        self.coverage.sale_unknown = state.sale_unknown
         self.coverage.missing_assets = sorted(set(self.selections if future else grant.assets)-quoted)
         def include(member,signal):
+            if signal.asset in state.sale_unknown:
+                holds.append(waiting(member,signal,"sale"))
+                return
             if signal.asset not in quoted:
-                holds.append(waiting(member,signal,"price"))
+                holds.append(waiting(member,signal,"market" if future and signal.asset not in self.universe else "price"))
                 return
             if future:
                 try:
@@ -737,12 +768,22 @@ def serve(console,writer,factory):
     path = host.WRITER/request.session
     require(execution.canonical_id(request.session),"Unknown session")
     with (host.WRITER/("scope-"+grant.wallet)).open("a") as fence, socket.socket(socket.AF_UNIX) as server:
-        fcntl.flock(fence,fcntl.LOCK_EX | fcntl.LOCK_NB)
         server.bind(str(path))
         server.listen(4)
         provider = access.Provider()
         try:
             with grant_connection(server,console,request,grant,balance,current) as panel:
+                # The read grant commit fenced the previous session under the admission lock.
+                # Wait for the retiring native node to drain before creating another writer.
+                until = time.monotonic()+8
+                while True:
+                    current()
+                    try:
+                        fcntl.flock(fence,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        require(request.replace and time.monotonic()<until,"Previous writer still active")
+                        time.sleep(.1)
                 owner,proof = prepared(scope,writer)
                 require((owner.signer,owner.wallet,owner.session,owner.operation,proof.installation,proof.release)==
                         (grant.address.lower(),grant.wallet,request.session,request.operation,request.lifetime,request.release),

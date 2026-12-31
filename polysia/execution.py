@@ -153,6 +153,7 @@ class CashSnapshot(Strict):
     complete: bool
     buy_approved: bool = False
     sell_approved: list[Asset] = Field(default_factory=list)
+    sale_unknown: list[Asset] = Field(default_factory=list)
     debited: Annotated[list[PostedDebit],Field(max_length=8192)]
 
 
@@ -311,7 +312,8 @@ def successor_scope(prior,session,history,fills,*,manual,automatic,reductions,st
 
 
 def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_generation, fees, entries,
-                           *, assets, per_order, manual, automatic, reductions, strategies, weights, groups):
+                           *, assets, per_order, manual, automatic, reductions, strategies, weights, groups,
+                           future=False, exit_turnover=None):
     """Only a quiescent, owner-paused or expired run can retire. The wallet ledger stays cumulative."""
     revision, policy_data, paused, generation, stopped = position(db,peer,subject,lock=True)
     if stopped or policy_data.get("environment")!="provider":
@@ -327,14 +329,20 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
             or D(maximum)>D(prior.maximum)):
         return None
     history, fills = usage(db,row.wallet)
+    corrective = exit_turnover is not None
+    if corrective and (not reductions or "reduce" not in prior.actions or D(exit_turnover)<=0):
+        return None
+    if "increase" not in prior.actions and not corrective:
+        return None
     if history or prior.session!=row.session:
-        if (len(history)>=entries or entries>prior.entries or D(fees)>D(prior.fees)
-                or D(per_order)>D(prior.per_order) or not set(assets)<=set(prior.assets)
+        if (len(history)>=entries or not corrective and (entries>prior.entries or D(fees)>D(prior.fees)
+                or D(per_order)>D(prior.per_order)) or bool(future)!=bool(prior.future)
+                or not set(assets)<=set(prior.assets)
                 or any(state!="closed" or reserve
                        or a.get("environment")!="provider" for _,_,state,reserve,a in history)
                 or not successor_scope(prior,row.session,history,fills,manual=manual,automatic=automatic,
                        reductions=reductions,strategies=strategies,weights=weights,groups=groups)
-                or turnover(history,fills)>=D(maximum)
+                or turnover(history,fills)>=D(exit_turnover or maximum)
                 or sum(D(a["max_fee"]) for *_,a in history)>D(fees)):
             return None
     # A member or host hold must not be bypassed by granting a different run.
@@ -356,11 +364,12 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     if original==prior.reference:
         verify_ledger(db,subject,row,prior,history,None)
         lots = settled_lots(history,fills) if reductions else {}
-        if any(lot.asset not in assets for lot in lots.values()):
+        if (corrective and not lots or not future and any(lot.asset not in assets for lot in lots.values())
+                or future and len({lot.asset for lot in lots.values()})>access.SCOPE_LIMIT):
             return None
         if lots:
             try:
-                handover_capacity(history,fills,lots,entries,per_order,maximum,fees)
+                handover_capacity(history,fills,lots,entries,per_order,exit_turnover or maximum,fees)
             except Withheld:
                 return None
         return dict(mandate=prior.reference,revision=revision,
@@ -407,7 +416,8 @@ def provision(peer,subject,*,verify=None,replaces=None,authorize=nullcontext):
                                       grant.run,grant.generation,grant.fees,grant.entries,
                                       assets=grant.assets,per_order=grant.per_order,manual=grant.manual,
                                       automatic=bool(grant.monitor),reductions="reduce" in grant.actions,strategies=grant.strategies,
-                                      weights=grant.weights,groups=grant.groups)==replaces,
+                                      weights=grant.weights,groups=grant.groups,future=grant.future,
+                                      exit_turnover=grant.turnover if "increase" not in grant.actions else None)==replaces,
                     "Previous authority or exposure changed")
             revision, previous, _, _, _ = position(db,peer,subject)
             if previous.get("account_usd") is not None:
@@ -522,55 +532,104 @@ EXIT_HOLDS = (
     "Verify outcome inventory and sale approval",
     "Missing pUSD purchase approval",
     "Unverified position",
+    "Token sale evidence unavailable. Check again with a fresh observation.",
+    "The remaining quantity is below sale precision or minimum.",
 )
 
 
-def handover_capacity(history,fills,lots,entries,per_order,maximum,fees):
-    remaining = entries-len(history)
-    remaining_fees = D(fees)-sum((D(a["max_fee"]) for *_,a in history),D(0))
-    rates = {}
+class ExitCoverage(Strict):
+    """Cumulative minima for one full reduction per opening at the observed fee rates."""
+    lots: dict[Identifier,access.Money]
+    entries: int
+    per_order: access.Money
+    turnover: access.Money
+    fees: access.Money
+    holds: list[str]
+
+
+def reduction_needs(history,fills,amounts,*,extra=None):
+    """Use actual settled quantities. An unfilled cash order supplies only an estimate."""
+    rates,minimums = {},{}
     for key,_,_,_,a in history:
-        if a["order"]["side"]=="BUY":
+        order = a["order"]
+        if order["side"]=="BUY":
             opening = a.get("position_id") or key
-            rates[opening] = max(rates.get(opening,D(0)),D(a["order"]["fee_rate"]))
-    check_reductions({key:D(lot.shares) for key,lot in lots.items()},rates,
-                     remaining,per_order,D(maximum)-turnover(history,fills),remaining_fees)
+            rates[opening] = max(rates.get(opening,D(0)),D(order["fee_rate"]))
+            minimums[opening] = max(minimums.get(opening,D(0)),D(order["minimum"]))
+    used = turnover(history,fills)
+    fees = sum((D(a["max_fee"]) for *_,a in history),D(0))
+    if extra:
+        order = extra["order"]
+        opening = extra.get("position_id") or order["id"]
+        estimate = D(order["signed"]["amount"])/D(order["book"]["ask"])
+        require(estimate>=D(order["minimum"]) and estimate*D(order["book"]["bid"])>=D(extra["venue"]["cash_min"]),
+                EXIT_HOLDS[4])
+        amounts = dict(amounts)
+        amounts[opening] = amounts.get(opening,D(0))+estimate.quantize(pricing.CENT,rounding="ROUND_CEILING")
+        rates[opening] = max(rates.get(opening,D(0)),D(order["fee_rate"]))
+        minimums[opening] = D(order["minimum"])
+        used += D(extra["reserve"])
+        fees += D(extra["max_fee"])
+    fees += sum(maximum_fee(v,None,rates[k],True) for k,v in amounts.items())
+    invalid = any(v<minimums[k] or v!=v.quantize(pricing.CENT) for k,v in amounts.items())
+    return len(history)+len(amounts)+bool(extra),max(amounts.values(),default=D(0)),used+sum(amounts.values()),fees,invalid
 
 
-def check_reductions(amounts,rates,remaining,per_order,turnover_left,fee_left):
-    require(len(amounts)<=remaining,EXIT_HOLDS[0])
-    require(all(v<=D(per_order) for v in amounts.values()),EXIT_HOLDS[1])
-    require(sum(amounts.values())<=turnover_left,EXIT_HOLDS[2])
-    require(sum(maximum_fee(v,None,rates[k],True) for k,v in amounts.items())<=fee_left,EXIT_HOLDS[3])
+def reduction_holds(needs,entries,per_order,turnover_limit,fees):
+    count,size,turnover_needed,fee_needed,invalid = needs
+    checks = (count>entries,size>D(per_order),turnover_needed>D(turnover_limit),fee_needed>D(fees))
+    return [EXIT_HOLDS[i] for i,held in enumerate(checks) if held]+([EXIT_HOLDS[9]] if invalid else [])
+
+
+def handover_capacity(history,fills,lots,entries,per_order,maximum,fees):
+    needs = reduction_needs(history,fills,{key:D(lot.shares) for key,lot in lots.items()})
+    for reason in reduction_holds(needs,entries,per_order,maximum,fees):
+        raise Withheld(reason)
+
+
+def planned_sale(a):
+    return (a["origin"]=="manual" or a["terms"]["policy"]==policy.EXIT_ON_LATER_SALE
+            or policy.protective(a["terms"].get("rules",{})))
+
+
+def planned_amounts(entries,fills):
+    lots = settled_lots(entries,fills)
+    return {key:D(lots[key].shares) for key,_,_,_,a in entries if key in lots and planned_sale(a)}
+
+
+def exit_coverage(grant,entries,fills):
+    if "reduce" not in grant.actions or any(s!="closed" or r for _,_,s,r,_ in entries):
+        return None
+    amounts = planned_amounts(entries,fills)
+    if not amounts:
+        return None
+    needs = reduction_needs(entries,fills,amounts)
+    return ExitCoverage(lots={k:stamp(v) for k,v in amounts.items()},entries=needs[0],
+        per_order=stamp(needs[1]),turnover=stamp(needs[2]),fees=stamp(needs[3]),
+        holds=reduction_holds(needs,grant.entries,grant.per_order,grant.turnover,grant.fees))
 
 
 def exit_capacity(grant,entries,fills,room,approved):
-    """Reserve room for reductions at the known quote. Fills, fees and future bids can change."""
+    """Check settled deficits before any increase. The ask cannot bound shares on a cash buy."""
     if "reduce" not in grant.actions or approved["order"]["side"]!="BUY":
         return
-    amounts, rates = {}, {}
-    for key,_,status,_,a in [*entries,(approved["order"]["id"],None,"reserved",0,approved)]:
-        order = a["order"]
-        opening = sale_opening(a) or a.get("position_id") or key
-        if order["side"]=="SELL":
-            quantity = -sum((D(f["quantity"]) for f in fills.get(key,{}).values() if f["kind"]=="settled"),D(0))
-        else:
-            if a["origin"]=="copy" and a["terms"]["policy"]!=policy.EXIT_ON_LATER_SALE and not policy.protective(
-                    a["terms"].get("rules",{})):
+    require(all(status=="closed" and not reserve for _,_,status,reserve,_ in entries),
+            "Reconcile prior orders before adding exposure")
+    amounts = planned_amounts(entries,fills)
+    fees = room.fee+sum((D(a["max_fee"]) for *_,a in entries),D(0))
+    for extra in (None,approved):
+        if not extra and not amounts:
+            continue
+        if extra and not planned_sale(extra):
+            # Even a hold-to-resolution entry consumes authority shared with other exits.
+            if not amounts:
                 continue
-            rates[opening] = max(rates.get(opening,D(0)),D(order["fee_rate"]))
-            if status=="reserved":
-                quantity = D(order["signed"]["amount"])/D(order["book"]["ask"])
-                require(quantity>=D(order["minimum"]) and quantity*D(order["book"]["bid"])>=D(a["venue"]["cash_min"]),
-                        EXIT_HOLDS[4])
-                quantity = quantity.quantize(pricing.CENT,rounding="ROUND_CEILING")
-            else:
-                quantity = sum((D(f["quantity"]) for f in fills.get(key,{}).values() if f["kind"]=="settled"),D(0))
-        amounts[opening] = amounts.get(opening,D(0))+quantity
-    open_lots = {k:v for k,v in amounts.items() if v>0}
-    check_reductions(open_lots,rates,room.remaining-1,grant.per_order,
-                     D(grant.turnover)-turnover(entries,fills)-D(approved["reserve"]),
-                     room.fee-D(approved["max_fee"]))
+            count,size,cost,fee,invalid = reduction_needs(entries,fills,amounts)
+            needs = count+1,size,cost+D(extra["reserve"]),fee+D(extra["max_fee"]),invalid
+        else:
+            needs = reduction_needs(entries,fills,amounts,extra=extra)
+        for reason in reduction_holds(needs,room.remaining+len(entries),grant.per_order,grant.turnover,fees):
+            raise Withheld(reason)
 
 
 @dataclass
@@ -1388,6 +1447,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     if not sale:
         require(snapshot.buy_approved, "Missing pUSD purchase approval")
     if sale or "reduce" in grant.actions:
+        require(asset not in snapshot.sale_unknown, EXIT_HOLDS[8])
         require(asset in snapshot.sell_approved, "Verify outcome inventory and sale approval")
     entries, fills = usage(db, subject.wallet)
     others = [r for r in entries if not prior or r[0] != identity]
@@ -1434,7 +1494,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         signal = instruction.signal.model_dump(exclude_unset=True)
         if grant.future:
             admission = grant.admission(key,signal,venue)
-            require(peer.admitted(admission) and len({asset} | {a["order"]["asset"] for *_,a in others
+            require(peer.admitted(admission) and len({asset} | {l.asset for l in (grant.lots or {}).values()}
+                    | {a["order"]["asset"] for *_,a in others
                     if a["mandate"]==grant.reference}) <= access.SCOPE_LIMIT, "Native instrument not admitted")
             fields["admission"] = admission
         require((signal.get("complete") is True or signal["side"]=="TICK") and signal["leader"] == draft["address"]

@@ -645,7 +645,7 @@ class SignedOrder(TestCase):
         from unittest.mock import AsyncMock, patch
         from polysia import execution_session as session
         key,leader = ref(),"0x"+"7"*40
-        grant = Record(run=ref(),reference=ref(),actions=["reduce"],monitor=ref(),strategies={key:ref()},
+        grant = Record(run=ref(),reference=ref(),actions=["increase","reduce"],monitor=ref(),strategies={key:ref()},
                        activation_ms=START,assets=["8090","8091","8092"])
         subject = Record(lifetime=ref(),wallet="0x"+"4"*40)
         peer = Record(subject=subject,grant=grant,writer_session=lambda:grant.monitor)
@@ -668,7 +668,7 @@ class SignedOrder(TestCase):
             for ordered in (quotes,quotes[::-1]):
                 for refused in (False,True):
                     other = Record(asset="8092",book=Record(bid="0.49"))
-                    runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*ordered,other],signals={}))
+                    runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*ordered,other],signals={},sale_unknown=[]))
                     follow.reset_mock()
                     follow.side_effect = [None,"accepted"] if refused else ["accepted"]
                     runner.observe(peer,False)
@@ -678,6 +678,14 @@ class SignedOrder(TestCase):
                     self.assertEqual([h.asset for h in runner.coverage.waiting],
                                      ["8092"] if refused else ["8091","8092"])
                     self.assertTrue(all(h.reason=="reprice" for h in runner.coverage.waiting))
+            # The first protection lacks its token proof. The other may act once.
+            for missing,expected in ((["8090"],"8091"),([],"8090")):
+                runner.sample = AsyncMock(return_value=Record(quotes=lambda:[*quotes,other],signals={},sale_unknown=missing))
+                follow.reset_mock()
+                follow.side_effect = ["accepted"]
+                runner.observe(peer,False)
+                self.assertEqual([call.args[2].asset for call in follow.call_args_list],[expected])
+                self.assertEqual([h.asset for h in runner.coverage.waiting if h.reason=="sale"],missing)
 
     def test_batch_selects_authorized_sale_before_a_paused_or_superseded_buy(self):
         from types import SimpleNamespace

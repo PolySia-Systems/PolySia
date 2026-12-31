@@ -1192,6 +1192,11 @@
             "title": "Automatic",
             "type": "boolean"
           },
+          "exit_turnover": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Exit Turnover",
+            "type": "string"
+          },
           "fees": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Fees",
@@ -6090,6 +6095,59 @@
         "title": "ExistingAccount",
         "type": "object"
       },
+      "ExitCoverage": {
+        "additionalProperties": false,
+        "description": "Cumulative minima for one full reduction per opening at the observed fee rates.",
+        "properties": {
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "fees": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fees",
+            "type": "string"
+          },
+          "holds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "lots": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Lots",
+            "type": "object"
+          },
+          "per_order": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Per Order",
+            "type": "string"
+          },
+          "turnover": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Turnover",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lots",
+          "entries",
+          "per_order",
+          "turnover",
+          "fees",
+          "holds"
+        ],
+        "title": "ExitCoverage",
+        "type": "object"
+      },
       "Fill": {
         "additionalProperties": false,
         "properties": {
@@ -8361,6 +8419,14 @@
             "title": "Missing Assets",
             "type": "array"
           },
+          "sale_unknown": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "title": "Sale Unknown",
+            "type": "array"
+          },
           "since_ms": {
             "title": "Since Ms",
             "type": "integer"
@@ -8920,6 +8986,14 @@
             "title": "Execution",
             "type": "string"
           },
+          "exit_coverage": {
+            "$ref": "#/components/schemas/ExitCoverage"
+          },
+          "exit_turnover": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Exit Turnover",
+            "type": "string"
+          },
           "expires_ms": {
             "title": "Expires Ms",
             "type": "integer"
@@ -8928,6 +9002,11 @@
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Fee Limit",
             "type": "string"
+          },
+          "future": {
+            "const": true,
+            "title": "Future",
+            "type": "boolean"
           },
           "host_intervention": {
             "title": "Host Intervention",
@@ -9026,6 +9105,15 @@
           "refused_intent": {
             "format": "uuid",
             "title": "Refused Intent",
+            "type": "string"
+          },
+          "restriction": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "Restriction",
             "type": "string"
           },
           "revision": {
@@ -18520,7 +18608,8 @@
               "price",
               "settlement",
               "reprice",
-              "market"
+              "market",
+              "sale"
             ],
             "title": "Reason",
             "type": "string"

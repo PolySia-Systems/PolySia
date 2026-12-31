@@ -102,6 +102,11 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   }
   if (used + exact(data.residue) !== cap) throw invalid()
   if (data.permission) {
+    if (
+      body.exit_turnover !== undefined &&
+      (!body.reductions || !Object.keys(data.replaces?.lots ?? {}).length)
+    )
+      throw invalid()
     const perOrder = exact(data.permission.per_order)
     const assets = [
       ...(data.permission.asset ? [data.permission.asset] : []),
@@ -113,7 +118,7 @@ function checked(body: AllocationRequest, data: AllocationReview) {
       if (
         !opening ||
         !body.reductions ||
-        !assets.includes(lot.asset) ||
+        (!body.future && !assets.includes(lot.asset)) ||
         !lot.mandate ||
         !lot.run ||
         lot.mandate === data.permission.mandate ||
@@ -123,7 +128,12 @@ function checked(body: AllocationRequest, data: AllocationReview) {
         throw invalid()
     }
     if (new Set(assets).size !== assets.length || assets.length > 16) throw invalid()
-    if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
+    if (
+      perOrder <= 0n ||
+      perOrder > exact(body.exit_turnover ?? body.maximum) ||
+      data.permission.expires_ms <= 0
+    )
+      throw invalid()
   }
   return data
 }

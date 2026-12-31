@@ -1061,11 +1061,11 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   })
   await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
   await expect(page.locator("main [data-slot=card]").first()).toHaveCSS("border-radius", "0px")
-  await expect(button(page, "Try in Builder")).toHaveCSS("background-color", "rgb(0, 114, 86)")
+  await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", "rgb(0, 114, 86)")
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveCSS("border-radius", "0px")
   await probe.evaluate((node) => (node as Element).remove())
   await expect.poll(styles).toEqual(before)
-  await expect(button(page, "Try in Builder")).toHaveCSS("background-color", before[0][0])
+  await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", before[0][0])
   await expect(page.locator("main [data-slot=card]").first()).not.toHaveCSS("border-radius", "0px")
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
   await button(page, "Inspect Quasar").focus()
@@ -1195,7 +1195,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(preview).toContainText("236,334.83 USDC")
   await button(page, "Inspect Lyra").click()
   await expect(preview).toHaveCount(0)
-  const launch = button(page, "Try in Builder")
+  const launch = button(page, "Copy in Builder")
   const pair = button(page, "Compare 2 selected traders")
   await expect(launch).toHaveAccessibleDescription("Lyra · 0x7cd4…47e7")
   for (const action of [launch, pair]) {
@@ -1441,7 +1441,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Refresh rankings").click()
   await expect(leaders).toContainText("meridian.eth")
   await expect(table(page).locator('tr[aria-current="true"]')).toContainText("Northstar")
-  await expect(button(page, "Try in Builder")).toHaveAttribute("id", "try-" + a.address)
+  await expect(button(page, "Copy in Builder")).toHaveAttribute("id", "try-" + a.address)
   await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).toContainText(/14:32.*Earlier snapshot.*14:37/)
@@ -1510,7 +1510,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Refresh rankings").click()
   await expect(north).toHaveCount(0)
   await expect(page.getByText(/inspected wallet is no longer/)).toContainText(a.address)
-  await expect(button(page, "Try in Builder")).toHaveCount(0)
+  await expect(button(page, "Copy in Builder")).toHaveCount(0)
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog).toContainText("Observed at different times")
@@ -1711,7 +1711,7 @@ test.describe("constrained layouts", () => {
             reply === "error" ? button(page, "Retry") : page.getByText("No traders in this ranking")
           ).toBeVisible()
           await expect(table(page)).toHaveCount(0)
-          await expect(button(page, "Try in Builder")).toHaveCount(0)
+          await expect(button(page, "Copy in Builder")).toHaveCount(0)
         }
         expect(
           await by.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point),
@@ -1852,7 +1852,7 @@ test.describe("constrained layouts", () => {
     try {
       await expect(details).toContainText("−123,456,789.12345678")
       await expect(details).toContainText("Stale evidence")
-      await expect(button(page, "Try in Builder")).toHaveCount(0)
+      await expect(button(page, "Copy in Builder")).toHaveCount(0)
     } finally {
       await page.mouse.up()
     }
@@ -1912,7 +1912,7 @@ test.describe("constrained layouts", () => {
     await expect(dialog).toContainText(exact)
     await expect(dialog).toContainText("USDC")
     await expect(dialog).toContainText("Stale evidence")
-    await expect(button(page, "Try in Builder")).toHaveCount(0)
+    await expect(button(page, "Copy in Builder")).toHaveCount(0)
   })
   test("same-position activation, full address, denied copy and comparison limit", async ({
     page,
@@ -1967,7 +1967,7 @@ test.describe("constrained layouts", () => {
       if (r.method() !== "GET" && !r.url().endsWith("/api/entry-example")) writes.push(r.url())
     })
     await page.route("**/api/entry-example", (r) => r.continue())
-    const trigger = button(page, "Try in Builder")
+    const trigger = button(page, "Copy in Builder")
     const anchorId = await trigger.getAttribute("id")
     expect(anchorId).toBe("try-" + source.rows[2].address)
     await expect(page.locator("#" + anchorId)).toHaveCount(1)
@@ -3711,7 +3711,7 @@ async function checkFrozenPair(
   await button(page, "Check again").click()
   await expect(page.getByText(/buyer records withheld/)).toBeVisible()
   await expect(boxes).toHaveCount(frame.buyers.length + ranked.rows.length - 2)
-  await expect(button(page, "Try in Builder")).toHaveCount(0)
+  await expect(button(page, "Copy in Builder")).toHaveCount(0)
   // Same wallet, new sample. An earlier selection must never replace the inspected evidence.
   await page.route(
     "**/api/explore-wallet?*",

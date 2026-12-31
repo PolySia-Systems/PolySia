@@ -1464,13 +1464,23 @@ async def execution_balance(grant, row, check, markets, *, reductions=False, awa
         positions = await inventory(client,grant.wallet,check,assets)
     inventory_by_asset = {p.asset:Decimal(p.shares) for p in positions}
     data["sell_approved"] = []
+    data["sale_unknown"] = []
     if reductions and data.get("_covered"):
         async with public_sdk.account_reader(check,grant) as service:
             for market in markets:
                 token = market["asset"]
-                if await optional_fact(lambda reader:public_sdk.sale_approved(
-                        reader,market,inventory_by_asset.get(token,Decimal(0))),service,check):
+                # This request identifies exactly one token. Shared inventory and
+                # authentication failures still invalidate the whole observation.
+                try:
+                    approved = await optional_fact(lambda reader:public_sdk.sale_approved(
+                        reader,market,inventory_by_asset.get(token,Decimal(0))),service,check)
+                except UnexpectedResponseError:
+                    check()
+                    approved = None
+                if approved is True:
                     data["sell_approved"].append(token)
+                elif approved is None:
+                    data["sale_unknown"].append(token)
     if any(inventory_by_asset.get(asset,Decimal(0))<Decimal(shares)
            for asset,shares in data["sell_commitments"].items()):
         raise private_failure()

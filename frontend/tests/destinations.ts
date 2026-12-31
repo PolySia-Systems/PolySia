@@ -317,6 +317,9 @@ export async function accountFixture(page: Page) {
               observed,
             }
           : null,
+        ...(funds && scope.mode === "provider" && book === "empty"
+          ? { closed_only: false, allowances: { reported: 4, covering_cash: 4 } }
+          : {}),
         balance: funds ? "150.00" : null,
         available: funds ? (book === "buys" ? "126.20" : "150.00") : null,
         sell_commitments: funds ? (book === "sells" ? { "1": "17" } : {}) : null,

@@ -207,6 +207,35 @@ class StoppedSource(TestCase):
                 ("fees","0.059999","fee"),("turnover","6.039999","turnover")):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError,reason):
                 verify(**{field:value})
+        # A cash order may settle at a better price. Check each constraint in isolation
+        # on the actual closed quantity and on review of the successor.
+        identity = str(uuid4())
+        buy.update(mandate=str(uuid4()),run=str(uuid4()))
+        buy["order"].update(id=identity,asset="12")
+        history = [(identity,None,"closed",Decimal(0),buy)]
+        fills = {identity:{"first":dict(kind="settled",side="BUY",quantity="3",price="0.40",cost="1.2144"),
+                           "second":dict(kind="settled",side="BUY",quantity="2",price="0.40",cost="0.8096")}}
+        for policy in ("manual","copied","protective"):
+            purchase = deepcopy(buy)
+            if policy!="manual":
+                purchase.update(origin="copy",terms=dict(policy="exit_on_later_sale" if policy=="copied"
+                    else "hold_to_resolution",rules={"stop_loss":"10"}))
+            history[0] = identity,None,"closed",Decimal(0),purchase
+            original = dict(actions=["increase","reduce"],per_order="6",turnover="20",fees="1",entries=4)
+            lots = execution.settled_lots(history,fills)
+            for field,value,index in (("per_order","4",1),("turnover","6.04",2),("fees","0.06",3),("entries",1,0)):
+                grant = SimpleNamespace(**(original|{field:value}))
+                coverage = execution.exit_coverage(grant,history,fills)
+                self.assertEqual(coverage.holds,[execution.EXIT_HOLDS[index]])
+                self.assertEqual(coverage.lots,{identity:"5"})
+                self.assertEqual((Decimal(coverage.turnover),Decimal(coverage.fees)),(Decimal("7.024"),Decimal(".065")))
+                with self.assertRaises(execution.Withheld):
+                    execution.handover_capacity(history,fills,lots,grant.entries,grant.per_order,grant.turnover,grant.fees)
+                with self.assertRaises(execution.Withheld):
+                    execution.exit_capacity(grant,history,fills,
+                        SimpleNamespace(remaining=grant.entries-1,fee=Decimal(grant.fees)-Decimal(".04")),buy)
+            self.assertFalse(execution.exit_coverage(SimpleNamespace(**original),history,fills).holds)
+            execution.handover_capacity(history,fills,lots,2,"5","7.024","0.065")
         buy["order"]["book"]["ask"] = "0.40"
         with self.assertRaisesRegex(ValueError,"per-order"):
             verify()
