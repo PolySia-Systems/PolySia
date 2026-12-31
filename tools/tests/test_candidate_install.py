@@ -59,8 +59,10 @@ class CandidateHandoff(unittest.TestCase):
             result = manager.start()
             self.addCleanup(manager.stop)
             return result
-        for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
+        for target in ("ops.check_host", "workspace.local_docker"):
             mocked(target)
+        self.lock = mocked("workspace.claim").return_value.__enter__.return_value
+        self.lock.fileno.return_value = 19
         mocked("ops.launcher_identity", return_value="9"*32)
         mocked("workspace.inventory",return_value=({},set(),None))
         self.owner = mocked("ops.select_profile")
@@ -95,6 +97,9 @@ class CandidateHandoff(unittest.TestCase):
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
         command = [sys.executable, "-B", str(self.destination/"tools/ops.py"), "install", "--image-id", IMAGE]
         self.assertEqual(self.load.call_args.args[0], command)
+        child = self.load.call_args.kwargs
+        self.assertEqual(child["pass_fds"], (self.lock.fileno(),))
+        self.assertEqual(child["env"]["POLYSIA_INSTALL_LOCK"], str(self.lock.fileno()))
         self.owner.assert_called_once_with(PROJECT,"19200",["live"],directory=self.destination,
             candidate=dict(image=IMAGE,revision=REVISION,receipt=self.proof_digest,fresh=True))
         self.assertEqual(self.install(), 0)
@@ -322,7 +327,9 @@ class CandidateHandoff(unittest.TestCase):
                              for name in ("db", "app", "shadow-worker")})
             return IMAGE
 
-        def retry(args, *, cwd, env):
+        def retry(args, *, cwd, env, pass_fds):
+            self.assertEqual(pass_fds, ())
+            self.assertNotIn("POLYSIA_INSTALL_LOCK", env)
             with patch.dict(os.environ, env, clear=True), patch("ops.check_install", return_value=REVISION), \
                     patch("workspace.preflight", side_effect=selected), patch("ops.compose", return_value="nobody"), \
                     patch("ops.status", return_value=dict(ready=True, release={"source_revision": REVISION})), \
