@@ -128,8 +128,15 @@ class ImmediateOrders(QuoteOrders):
     def normalized_market(self, intent):
         if self.final is None or "result" in intent or intent.get("time_in_force") != "IOC":
             raise MatchConflict("Missing current final admission")
-        expected = intent["condition"] + "-" + intent["asset"] + ".POLYMARKET"
         verified = self.cache.instrument(self.instrument.id)
+        expected, minimum = self.verify_market(verified, intent)
+        if Decimal(intent["limit"]) % Decimal(intent["tick"]) or minimum > Decimal(intent["size"]):
+            raise MatchConflict("Invalid price or size for the current market")
+        return expected, Quantity.from_decimal_dp(Decimal(intent["size"]), verified.size_precision)
+
+    @staticmethod
+    def verify_market(verified, intent):
+        expected = intent["condition"] + "-" + intent["asset"] + ".POLYMARKET"
         info = (verified.info or {}) if verified else {}
         fees = info.get("fee_schedule") or {}
         try:
@@ -146,12 +153,11 @@ class ImmediateOrders(QuoteOrders):
                 or str(info.get("token_id")) != intent["asset"]
                 or intent["protocol"] != "v2"
                 or Decimal(str(verified.price_increment)) != Decimal(intent["tick"])
-                or Decimal(intent["limit"]) % Decimal(intent["tick"])
-                or not minimum.is_finite() or not 0 < minimum <= Decimal(intent["size"])
+                or not minimum.is_finite() or not 0 < minimum
                 or minimum != Decimal(intent["minimum"])
                 or info.get("neg_risk") is not intent["neg_risk"]):
             raise MatchConflict("Venue instrument, protocol, precision or minimum changed")
-        return expected, Quantity.from_decimal_dp(Decimal(intent["size"]), verified.size_precision)
+        return expected, minimum
 
 
 class SessionOrders(ImmediateOrders):
@@ -161,12 +167,28 @@ class SessionOrders(ImmediateOrders):
             self.started = True
             self.session = self.final
             self.pending = {}
+            self.requested = None
             self.clock.set_timer_ns("orders",250_000_000)
             self.session.connected.set()
 
     def on_time_event(self,event):
         self.session.pulse()
-        self.session.process(self.send)
+        self.session.process(self.send, self.resolve)
+
+    def resolve(self, quote, request):
+        """Only this actor touches the native cache. Loading alone grants no order authority."""
+        key = InstrumentId.from_str(quote.condition+"-"+quote.asset+".POLYMARKET")
+        verified = self.cache.instrument(key)
+        if not verified:
+            if self.requested is not request:
+                self.requested = request
+                self.request_instrument(key)
+            return False
+        self.verify_market(verified, dict(asset=quote.asset, condition=quote.condition, protocol=quote.protocol,
+            neg_risk=quote.neg_risk, fee_rate=quote.fee_rate, tick=quote.book.tick, minimum=quote.book.minimum))
+        if self.instrument.allowed.setdefault(quote.asset, key) != key:
+            raise MatchConflict("Native instrument identity changed")
+        return True
 
     def send(self,order,gate):
         identity = order["id"]

@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.draft_records import reviewed_draft
@@ -257,7 +257,8 @@ def verify_ownership(a,identity,subject,owner,grant):
     require(recorded.model_copy(update={"revision":subject.revision})==subject
             and 0<recorded.revision<=subject.revision and a["wallet"]==subject.wallet
             and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference
-            and a["order"]["id"]==identity and a["order"]["asset"] in grant.assets,
+            and a["order"]["id"]==identity and (a["order"]["asset"] in grant.assets
+                or isinstance(grant,ImmediateMandate) and grant.admitted(a)),
             "Different account or grant")
     if isinstance(grant,ImmediateMandate):
         carried = (grant.lots or {}).get(sale_opening(a))
@@ -930,6 +931,8 @@ def settled_lots(entries,fills):
 
 class ImmediateMandate(Mandate):
     """Bounded buys and optional sales under an explicit, revocable order permission."""
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
+    assets: Annotated[list[Asset],Field(max_length=64)]
     entries: Annotated[int,Field(ge=1,le=access.INSTRUCTION_LIMIT)]
     environment: Literal["provider"]
     live: Literal[True] = Field(default=None, exclude_if=is_none)
@@ -941,6 +944,32 @@ class ImmediateMandate(Mandate):
     monitor: Identifier | None = Field(default=None, exclude_if=is_none)
     groups: dict[Identifier,Identifier] | None = Field(default=None, exclude_if=is_none)
     lots: dict[Identifier,CarriedLot] | None = Field(default=None, exclude_if=is_none)
+
+    @model_validator(mode="after")
+    def selection(self):
+        if self.future:
+            if self.assets or self.manual or not self.monitor or not self.strategies:
+                raise ValueError("Future outcomes require an exclusive leader mandate")
+        elif not self.assets:
+            raise ValueError("Missing selected assets")
+        return self
+
+    def admission(self, draft, signal, quote):
+        """A single observed action, immutable strategy and exact execution instrument."""
+        require(self.future and draft in self.strategies and signal["asset"]==quote["asset"]
+                and signal["condition"]==quote["condition"] and signal["outcome_index"]==quote["outcome_index"]
+                and self.activation_ms < signal["source_ms"] <= signal["received_ms"] < self.expires_ms,
+                "Unverified future market")
+        return instance_stamp(self.reference, "leader-market", self.wallet,
+            [self.session,self.revision,self.monitor,self.run,self.route,self.generation,draft,
+             self.strategies[draft],signal["leader"],signal["id"],signal["source_ms"],
+             quote["asset"],quote["condition"],quote["outcome_index"],quote["protocol"],quote["neg_risk"]])
+
+    def admitted(self, approval):
+        return (self.future and approval["origin"]=="copy"
+                and approval["order"]["asset"]==approval["venue"]["asset"]
+                and approval.get("admission")==self.admission(approval["draft"],approval["venue"]["signal"],
+                                                             approval["venue"]))
 
     def strategy_run(self, draft):
         if not self.groups:
@@ -1329,7 +1358,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     venue = quote.model_dump(exclude_unset=True)
     book = venue["book"]
     asset, condition = quote.asset, condition_key(quote.condition)
-    require(asset in grant.assets and token_id(asset) and condition and quote.route == grant.route
+    require((asset in grant.assets or grant.future and isinstance(instruction,CopyBuy))
+            and token_id(asset) and condition and quote.route == grant.route
             and quote.generation == generation and 0 < grant.activation_ms <= quote.earliest_ms
             and 0 < quote.restriction.observed_ms <= quote.earliest_ms <= quote.latest_ms
             and quote.restriction.route == grant.route
@@ -1402,6 +1432,11 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         draft = terms[key]
         rules = draft.get("rules", {})
         signal = instruction.signal.model_dump(exclude_unset=True)
+        if grant.future:
+            admission = grant.admission(key,signal,venue)
+            require(peer.admitted(admission) and len({asset} | {a["order"]["asset"] for *_,a in others
+                    if a["mandate"]==grant.reference}) <= access.SCOPE_LIMIT, "Native instrument not admitted")
+            fields["admission"] = admission
         require((signal.get("complete") is True or signal["side"]=="TICK") and signal["leader"] == draft["address"]
                 and signal["asset"] == asset and outcome_key(signal) == outcome_key(venue)
                 and grant.activation_ms < signal["source_ms"] <= signal["received_ms"] <= quote.earliest_ms,

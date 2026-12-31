@@ -779,6 +779,14 @@ class SignedOrder(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class InstalledWriter(TestCase):
+    def test_owner_signer_and_later_market_share_one_native_session(self):
+        import subprocess
+        import sys
+        from tests.native_receiver import isolated
+        isolated()
+        subprocess.run([sys.executable,"-m","tests.native_receiver","future"],check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=40)
+
     def test_supervisor_revokes_before_one_shared_shutdown_deadline(self):
         from contextlib import ExitStack
         from pathlib import Path

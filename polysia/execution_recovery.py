@@ -360,7 +360,7 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and order["book"]["source_ms"]<=order["book"]["received_ms"]<=quote.earliest_ms
             and quote.latest_ms-order["book"]["source_ms"]<=orders.pricing.MAX_DELAY_MS
             and quote.book.model_dump(exclude_unset=True)==order["book"]
-            and quote.asset==order["asset"] and quote.asset in grant.assets
+            and quote.asset==order["asset"] and (quote.asset in grant.assets or grant.admitted(a))
             and orders.condition_key(quote.condition)==order["condition"]==a["condition"]
             and order["protocol"]==quote.protocol and order["neg_risk"] is quote.neg_risk
             and order.get("opposite_asset")==quote.opposite_asset

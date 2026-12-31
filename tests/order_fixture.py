@@ -196,15 +196,6 @@ def monitor(after=""):
 
 def local_node(approval, port, *, additional=(), lifecycle=False):
     """Use production node decisions. Only the test can replace transport constructors."""
-    from unittest.mock import patch
-    from nautilus_trader.adapters import polymarket as p
-    from polysia import execution_worker
-
-    isolated()
-    execution.require(type(port) is int and 1024 <= port <= 65535, "Invalid local receiver")
-    url = "http://127.0.0.1:" + str(port)
-    routes = dict(base_url_http=url, base_url_data_api=url, base_url_gamma=url,
-                  base_url_ws=url.replace("http", "ws"))
     if lifecycle:
         from tests.owner_lifecycle import KEYS, WALLET, SYNTHETIC
         assert approval["wallet"]==WALLET and not approval.get("live")
@@ -215,6 +206,20 @@ def local_node(approval, port, *, additional=(), lifecycle=False):
         secret = secrets.token_hex(32)
     grant = SimpleNamespace(wallet=approval["wallet"], credentials=keys)
     quotes = [SimpleNamespace(**approval["order"]), *additional]
+    node, instruments = routed_node(port, grant, secret, quotes)
+    return node, instruments[quotes[0].asset]
+
+
+def routed_node(port, grant, secret, quotes, *, future=False):
+    from unittest.mock import patch
+    from nautilus_trader.adapters import polymarket as p
+    from polysia import execution_worker
+
+    isolated()
+    execution.require(type(port) is int and 1024 <= port <= 65535, "Invalid local receiver")
+    url = "http://127.0.0.1:" + str(port)
+    routes = dict(base_url_http=url, base_url_data_api=url, base_url_gamma=url,
+                  base_url_ws=url.replace("http", "ws"))
     expected = [f"{q.condition}-{q.asset}.POLYMARKET" for q in quotes]
     observed = []
     provider = p.PolymarketInstrumentProviderConfig
@@ -232,10 +237,10 @@ def local_node(approval, port, *, additional=(), lifecycle=False):
     with (patch.object(p, "PolymarketInstrumentProviderConfig", scope),
           patch.object(p, "PolymarketDataClientConfig", routed(p.PolymarketDataClientConfig)),
           patch.object(p, "PolymarketExecutionClientConfig", routed(p.PolymarketExecutionClientConfig))):
-        node, instruments = execution_worker.native_node(grant, secret, quotes)
+        node, instruments = execution_worker.native_node(grant, secret, quotes, future=future)
     assert len(observed) == 2 and observed[0] is observed[1] and observed[0] is not None
     assert [str(i) for i in instruments.values()] == expected
-    return node, instruments[quotes[0].asset]
+    return node, instruments
 
 
 def invoke(node, instrument, order, gate, *, strategy=None):

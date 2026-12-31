@@ -7,7 +7,7 @@ from time import monotonic_ns, time_ns
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
@@ -32,6 +32,7 @@ class WeightedSelection(CopySelection):
 
 class AllocationRequest(Strict):
     live: Literal[True] = Field(default=None, exclude_if=is_none)
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
     subject: Subject
     maximum: Budget
     fees: Money
@@ -52,14 +53,15 @@ class Instrument(MarketSelection):
 
 
 class SessionLimit(Strict):
-    """Expiring operator scope for one wallet session and a finite list of outcomes."""
+    """Expiring wallet scope with fixed outcomes or explicit future leader markets."""
     live: Literal[True] = Field(default=None, exclude_if=is_none)
     mandate: Identifier
     run: Identifier
     writer: Identifier
     route: Identifier
     generation: Annotated[int, Field(gt=0)]
-    asset: Asset
+    asset: Asset = Field(default=None, exclude_if=is_none)
+    future: Literal[True] = Field(default=None, exclude_if=is_none)
     market: MarketSelection | None = Field(default=None, exclude_if=is_none)
     additional: Annotated[list[Instrument],Field(min_length=1,max_length=access.SCOPE_LIMIT-1)] = Field(default=None,exclude_if=is_none)
     manual: bool
@@ -70,8 +72,17 @@ class SessionLimit(Strict):
     automatic: Literal[True] = Field(default=None, exclude_if=is_none)
     reductions: Literal[True] = Field(default=None, exclude_if=is_none)
 
+    @model_validator(mode="after")
+    def selection(self):
+        if self.future:
+            if self.asset or self.market or self.additional or not self.automatic or self.manual:
+                raise ValueError("Future markets require a separate automatic scope")
+        elif not self.asset:
+            raise ValueError("Select an outcome")
+        return self
+
     def assets(self):
-        return [self.asset]+[item.asset for item in self.additional or ()]
+        return [] if self.future else [self.asset]+[item.asset for item in self.additional or ()]
 
 
 class Retiring(Strict):
@@ -137,6 +148,7 @@ def checked_receipt(evidence, subject, owner, grant):
     members = {m.draft: dict(leader=m.leader) for m in plan.members}
     require(limit and len(plan.members)==len(members)
             and plan.live is limit.live is grant.live
+            and plan.future is limit.future is grant.future
             and (review.replaces.lots if review.replaces else None)==grant.lots
             and plan.subject.model_copy(update={"revision":subject.revision})==subject
             and 0<plan.subject.revision<=subject.revision
@@ -260,7 +272,7 @@ def allocation_review(peer, body, venue=None):
     require(body.groups is None or body.automatic and body.groups and body.groups.keys()==strategies.keys()
             and all(body.groups.get(k)==k for k in body.groups.values()),"Invalid strategy partition")
     require(len(strategies) == len(body.members) and D(body.fees) <= D(body.maximum)
-            and (not body.automatic or body.members),
+            and (not body.automatic or body.members) and (not body.future or body.automatic),
             "Invalid membership or fee limit")
     with connect() as db:
         owner = access.selected(peer, db, body.subject, locked=True)
@@ -280,7 +292,7 @@ def allocation_review(peer, body, venue=None):
         offer = replaces = None
         if venue and (proposed := venue.offer(owner,body)):
             offer = SessionLimit.model_validate(proposed)
-            if (offer.live is not body.live or offer.automatic!=body.automatic
+            if (offer.live is not body.live or offer.future is not body.future or offer.automatic!=body.automatic
                     or offer.reductions!=body.reductions or not body.members and not offer.manual):
                 offer = None
             if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
@@ -407,6 +419,7 @@ def provision_allocation(provider, venue, confirmation, active, *, authorize=nul
         owner = access.selected(provider, db, subject)
     grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
         **({"live":True} if plan.live else {}),
+        **({"future":True} if plan.future else {}),
         signer=owner.signer,session=owner.session,reference=limit.mandate,run=limit.run,
         route=limit.route,generation=limit.generation,revision=installed_release()["source_revision"],
         manual=limit.manual,host_intervention=limit.host_intervention,assets=limit.assets(),
@@ -667,7 +680,7 @@ class WaitingCopy(Strict):
     asset: Asset
     source_ms: int
     side: Literal["BUY","SELL","TICK"]
-    reason: Literal["wallet","price","settlement","reprice"]
+    reason: Literal["wallet","price","settlement","reprice","market"]
 
 
 class Monitoring(Strict):

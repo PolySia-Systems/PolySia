@@ -318,6 +318,183 @@ def verify():
         print("Eight unique native orders, four closed lots, 0.777040 fees, 21.872960 pUSD, zero reserve")
 
 
+def future_market():
+    """Run the protected handoff and a single actor against the independent loopback venue."""
+    import fcntl
+    import os
+    import socket
+    import time
+    from concurrent.futures import Future
+    from datetime import UTC
+    from http.server import ThreadingHTTPServer
+    from tempfile import TemporaryDirectory
+    from threading import Thread
+    from polysia import foundation, public_books, shadow_public
+    from tests.account_peer import Peer
+    from tests.native_receiver import CONDITION, Venue, start_venue
+
+    isolated()
+    release = foundation.installed_release()
+    assert release["packages"]=={"nautilus-trader":"2.0.0rc12","polymarket-client":"0.25.0.dev2"}
+    with ExitStack() as stack:
+        root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.object(host,"WRITER",root))
+        writer = ref()
+        clock = stack.enter_context((root/"heartbeat").open("w"))
+        fcntl.flock(clock,fcntl.LOCK_EX)
+        clock.write(writer+"\n"+release["source_revision"])
+        clock.flush()
+        exchange = stack.enter_context(ThreadingHTTPServer(("127.0.0.1",0),Venue))
+        start_venue(exchange,None,"stream")
+        stack.callback(exchange.shutdown)
+        stack.callback(exchange.closed.set)
+        wallet = Peer()
+        wallet.actor = host.Host.actor
+        account = wallet.accounts[0]
+        account.signer,account.wallet,account.session = SIGNER.lower(),WALLET,ref()
+        with connect() as db:
+            lifetime = foundation.database_instance(db)
+            assert not db.execute("SELECT FROM account_access WHERE wallet=%s",(WALLET,)).fetchone()
+        owner = access.decide(wallet,access.Decision(lifetime=lifetime,session=account.session,
+            wallet=WALLET,revision=0,action="connect",operation=ref()))
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(WALLET,))
+                db.execute("DELETE FROM account_access WHERE wallet=%s AND operation=%s",(WALLET,owner.operation))
+        stack.callback(cleanup)
+        leader = "0x77888888"+ref().replace("-","")
+        save_selection(dict(address=leader,name="Protected leader"))
+        draft = save_draft(dict(id=ref(),revision=0,name="Future market",address=leader,
+            budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution",
+            rules=dict(version=1,scope="all",clock="recorded",price_max="0.55")))
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=leader)
+        scope = host.FutureScope(wallet=WALLET,future=True,manual=False,automatic=True,reductions=False,
+            maximum="12.00",fees="0.50",per_order="5.05",entries=2,minutes=5)
+        request = host.SigningRequest(action="connect",request=ref(),panel="e"*64,installation=lifetime,
+            release=release["source_revision"],writer=writer,session=owner.session,operation=owner.operation,
+            signer=owner.signer,scope=scope,expires_ms=session.now()+45000)
+        session.stage_signing(request)
+        message = request.model_dump_json().encode()
+        local,remote = socket.socketpair()
+        stack.enter_context(local)
+        stack.enter_context(remote)
+        for change in (dict(writer=ref()),dict(session=ref()),dict(panel="d"*64)):
+            try:
+                session.take_signing(remote,writer,request.model_copy(update=change).model_dump_json().encode())
+            except execution.Withheld:
+                pass
+            else:
+                raise AssertionError("Mismatched connection accepted")
+        (root/"custody.json").write_text(json.dumps(dict(snapshot(D(12),0),wallet=WALLET,settlements=[])))
+        def read(request):
+            if request.url.path=="/api/geoblock":
+                return httpx.Response(200,json=dict(country="FI",blocked=False,ip="203.0.113.1"))
+            return wire(request)
+        stack.enter_context(sdk_wire(read))
+        async def public(_,method,**query):
+            if method=="get_market":
+                assert query=={"slug":"synthetic"}
+                result = SimpleNamespace(version="v2",slug="synthetic",condition_id=CONDITION,
+                    outcomes=SimpleNamespace(yes=SimpleNamespace(position_id="8090"),no=SimpleNamespace(position_id="8091")),
+                    state=SimpleNamespace(active=True,closed=False,archived=False,neg_risk=False,
+                                          accepting_orders=True,enable_order_book=True),
+                    trading=SimpleNamespace(fees_enabled=True,taker_delay_ms=0,minimum_order_size=D(1),
+                        minimum_tick_size=D(".01"),fee_schedule=SimpleNamespace(taker_only=True,rate=D(".01"),
+                                                                             rebate_rate=D(".15"),exponent=1)))
+            else:
+                assert method=="get_order_book" and query=={"asset_id":"8090"}
+                result = SimpleNamespace(asset_id="8090",condition_id=CONDITION,neg_risk=False,min_order_size=D(1),
+                    tick_size=D(".01"),timestamp=datetime.now(UTC),hash="book",
+                    asks=[SimpleNamespace(price=D(".50"),size=D(20))],bids=[SimpleNamespace(price=D(".49"),size=D(20))])
+            return result,session.now()
+        stack.enter_context(patch.object(public_books,"public_read",public))
+        result = Future()
+        def monitor(runner):
+            try:
+                assert not runner.universe and not exchange.lookups and not exchange.attempts
+                assert runner.grant.wallet==WALLET and runner.grant.address.lower()==SIGNER.lower()
+                assert local.recv(16)==b"prepared"
+                try:
+                    session.take_signing(local,writer,message)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("Replayed signing request")
+                plan = orders.AllocationRequest(subject=runner.subject,maximum="12.00",fees="0.50",
+                        automatic=True,future=True,members=[member])
+                desk = host.Host()
+                review = orders.allocation_review(runner.provider,plan,desk)
+                assert review.permission and review.permission.assets()==[] and not exchange.attempts
+                decision = orders.ConfirmAllocation(plan=plan,reference=review.reference,
+                                                     mandate=review.permission.mandate,request=ref())
+                orders.activate(runner.provider,desk,decision,lambda:True)
+                peer = desk.receiver(runner.subject)
+                assert peer.grant.monitor==writer and not peer.grant.assets and not exchange.attempts
+                os.utime(clock.fileno())
+                time.sleep(.002)
+                market = venue.observation(peer,{draft["id"]:draft})
+                row = dict(market["signals"][draft["id"]],slug="synthetic",transaction="0x"+"7"*64,
+                           book=market["venue"]["book"])
+                async def activity(_,config,floor,inventory,*,needs_book):
+                    assert config["leader"]==leader and needs_book(row)
+                    outside = dict(row,leader="0x"+"f"*40,asset="8091",outcome_index=1)
+                    assert not needs_book(outside)
+                    expensive = dict(row,asset="8091",outcome_index=1,price="0.65",transaction="0x"+"6"*64)
+                    return [outside,expensive,row],False
+                with patch.object(shadow_public,"activity_rows",activity):
+                    runner.observe(peer,False)
+                assert list(runner.universe)==list(runner.selections)==["8090"]
+                assert [(w.asset,w.reason) for w in runner.coverage.waiting]==[("8091","market")]
+                assert len(runner.snapshot.admissions)==1 and not exchange.attempts
+                assert session.decide(peer,runner.snapshot,False)==[]
+                pending = orders.pending(writer=writer)
+                if not pending:
+                    with connect() as db:
+                        skipped = db.execute("""SELECT evidence#>>'{skip,reason}' FROM execution_events
+                            WHERE wallet=%s AND evidence->>'kind'='copy_skip'""",(WALLET,)).fetchall()
+                    raise AssertionError(("Missing reservation",skipped))
+                identity, = pending
+                exchange.identity = identity
+                with connect() as db:
+                    status,approved = execution.original(db,runner.subject,identity)
+                    assert status=="reserved" and D(approved["reserve"])==D("5.05")
+                    assert approved["admission"]==runner.snapshot.admissions[0] and approved["writer"]==writer
+                    assert approved["venue"]["signal"]["leader"]==leader
+                assert runner.refresh()
+                deadline = time.monotonic()+7
+                while time.monotonic()<deadline:
+                    os.utime(clock.fileno())
+                    with connect() as db:
+                        receipt = execution.latest_link(db,runner.subject,identity)
+                    if receipt:
+                        break
+                    time.sleep(.05)
+                assert receipt and receipt["venue_order"]==exchange.accepted
+                assert receipt["review"]==execution.approval_stamp(lifetime,approved)
+                assert execution.native_fills(approved,receipt)=={exchange.trade:(D(10),D(".50"),D(".025"))}
+                assert exchange.lookups and all(CONDITION in query for query in exchange.lookups)
+                attempt, = exchange.attempts
+                assert attempt["status"]=="uncertain" and D(attempt["reserve"])==D("5.05")
+                assert (attempt["wallet"],attempt["token"],attempt["maker"],attempt["taker"],attempt["signature"])==(
+                    WALLET,"8090","5000000","10000000",3)
+                result.set_result(identity)
+            except BaseException as error:
+                result.set_exception(error)
+        stack.enter_context(patch.object(session.Session,"watch",monitor))
+        def factory(grant,secret,instruments,*,future):
+            assert not instruments and future and secret==SYNTHETIC and grant.wallet==WALLET
+            return order_fixture.routed_node(exchange.server_port,grant,secret,instruments,future=True)
+        def launcher():
+            local.sendall(b"connect "+message+b"\n")
+            if local.recv(6)==b"ready\n":
+                local.sendall(SYNTHETIC.encode()+b"\n")
+        Thread(target=launcher,daemon=True).start()
+        session.serve(remote,writer,factory)
+        result.result(timeout=1)
+        assert len(exchange.attempts)==1
+
+
 if __name__=="__main__":
     isolated()
     with ExitStack() as stack:

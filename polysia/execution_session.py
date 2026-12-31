@@ -1,8 +1,12 @@
 """One expiring signer, one wallet, one native session under the existing supervisor."""
 import asyncio
 from concurrent.futures import Future
+from contextlib import contextmanager
 from datetime import datetime
+import os
 import socket
+import struct
+from tempfile import NamedTemporaryFile
 import time
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -46,11 +50,12 @@ def prepared(scope,writer):
                 "Separate current owner review required")
     expiry = min(now()+60_000*scope.minutes,int(datetime.fromisoformat(owner.expires).timestamp()*1000))
     require(expiry>now(),"Expired connection")
+    selection = (dict(future=True) if isinstance(scope,host.FutureScope) else
+                 dict(asset=scope.asset,market=orders.MarketSelection(slug=scope.slug,outcome=scope.outcome),
+                      **({"additional":scope.additional} if scope.additional else {})))
     limit = orders.SessionLimit(mandate=str(uuid4()),run=str(uuid4()),route=str(uuid4()),
         **({"live":True} if host.live_profile() else {}),
-        generation=prior[0]+1 if prior else 1,asset=scope.asset,manual=scope.manual,
-        market=orders.MarketSelection(slug=scope.slug,outcome=scope.outcome),
-        **({"additional":scope.additional} if scope.additional else {}),
+        generation=prior[0]+1 if prior else 1,manual=scope.manual,**selection,
         **({"automatic":True} if scope.automatic else {}),**({"reductions":True} if scope.reductions else {}),
         writer=writer,host_intervention=True,entries=scope.entries,expires_ms=expiry,per_order=scope.per_order)
     return owner,host.Permission(installation=lifetime,release=installed_release()["source_revision"],
@@ -138,12 +143,20 @@ def protections(grant,lots,quote,prior):
     return observations
 
 
+def in_scope(grant, draft, event):
+    if getattr(grant, "future", False):
+        return (event.get("leader")==draft["address"] and draft["id"] in grant.strategies
+                and execution.token_id(event["asset"]) and execution.condition_key(event.get("condition"))
+                and event.get("outcome_index") in (0,1) and event.get("slug"))
+    return event["asset"] in grant.assets
+
+
 def trades(grant,draft,inventory,prior,cutoff,rows,paused,*,held=None):
     """Compare every occurrence with the complete window before selecting increases."""
     follow_sales = draft["policy"]==strategy_policy.EXIT_ON_LATER_SALE
     grouped = {}
     for row in rows:
-        if (row["asset"] not in grant.assets or row["source_ms"]<=cutoff
+        if (not in_scope(grant,draft,row) or row["source_ms"]<=cutoff
                 or row["received_ms"]-row["source_ms"]>execution.pricing.MAX_DELAY_MS
                 or row["side"] not in ("BUY","SELL")):
             continue
@@ -180,7 +193,7 @@ async def signals(grant,terms,lots,prior,floors,*,paused,failed,held):
                 and execution.eligible_lot(grant,opening,lot)}
             config = dict(leader=draft["address"],policy=draft["policy"])
             def needs_book(event):
-                return (event["asset"] in grant.assets and (not paused or event["side"]!="BUY")
+                return (in_scope(grant,draft,event) and (not paused or event["side"]!="BUY")
                         and trade_reference(grant,config["leader"],event) not in prior)
             try:
                 rows,clipped = await shadow_public.activity_rows(client,config,floors[key],inventory,needs_book=needs_book)
@@ -202,6 +215,7 @@ async def signals(grant,terms,lots,prior,floors,*,paused,failed,held):
 class Session:
     readback = None
     retry_after = 0
+    loading = None
 
     def __init__(self,scope,owner,proof,provider):
         self.scope,self.owner,self.proof,self.provider = scope,owner,proof,provider
@@ -214,6 +228,7 @@ class Session:
         self.coverage = None
         self.last_recheck = None
         self.universe = {}
+        self.selections = {}
         self.grant = self.provider._grant(owner)
         self.subject = access.Subject(lifetime=proof.installation,session=owner.session,
                                       wallet=owner.wallet,revision=owner.revision)
@@ -254,23 +269,47 @@ class Session:
                 observed_ms=start,blocked=False),status="open",cash_min="1",quantity_bound=False,
             expires_ms=expires,route_expires_ms=expires,earliest_ms=at,latest_ms=at)
 
+    def select(self, grant, draft, signal):
+        observed = now()
+        require(grant.future and self.limit.future and grant.reference==self.limit.mandate
+                and grant.monitor==self.limit.writer and grant.wallet==self.owner.wallet
+                and signal.side=="BUY" and signal.complete and signal.leader==draft["address"]
+                and grant.strategies.get(draft["id"])==execution.terms_id(draft)
+                and grant.activation_ms<signal.source_ms<=signal.received_ms<=observed<grant.expires_ms
+                and observed-signal.source_ms<=execution.pricing.MAX_DELAY_MS
+                and execution.token_id(signal.asset) and execution.condition_key(signal.condition)
+                and len(self.selections)<access.SCOPE_LIMIT, "Outside the reviewed leader policy")
+        issue = strategy_policy.entry_issue(draft.get("rules") or {"age_seconds":30},
+                                            signal.model_dump(exclude_unset=True),observed,observed)
+        require(not issue, issue)
+        selection = orders.Instrument(slug=signal.slug, outcome=signal.outcome_index, asset=signal.asset)
+        require(signal.asset not in self.selections, "Already selected")
+        self.selections[signal.asset] = selection, signal.condition
+
     async def sample(self, *, new_signal=False, pending=False):
         self.check()
         limit = self.limit
+        future = getattr(limit, "future", False)
+        selections = tuple(item for item,_ in self.selections.values()) if future else (self.scope,*self.scope.additional)
         async with sdk.borrowed(sdk.public_client) as client:
-            markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional),
-                                                         partial=bool(self.universe))
+            markets = await public_books.immediate_scope(client,selections,partial=bool(future or self.universe))
         # Retain identities, never executable prices. Even a leg without a quote
         # must remain in the shared inventory, settlement and approval check.
         identities = {m["asset"]:{k:m[k] for k in ("asset","condition","outcome_index","neg_risk")}
                       for m in markets}
-        if not self.universe:
+        if future:
+            for asset, identity in identities.items():
+                selection, condition = self.selections[asset]
+                require(condition==identity["condition"] and selection.outcome==identity["outcome_index"],
+                        "Different leader outcome")
+                self.universe.setdefault(asset,identity)
+        if not self.universe and not future:
             require(list(identities)==limit.assets(),"Instrument scope changed")
             self.universe = identities
         require(len(identities)==len(markets) and all(self.universe.get(k)==v for k,v in identities.items()),
                 "Instrument identity changed")
         data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,list(self.universe.values()),
-                                                              reductions=bool(limit.reductions))
+            reductions=bool(limit.reductions),**({"awaiting_first":True} if future and not self.universe else {}))
         start = now()
         restriction = await public_http.restriction(None)
         require(not restriction["blocked"],"Restricted execution route")
@@ -288,7 +327,7 @@ class Session:
             holdings=[access.Holding(asset=p.asset,shares=p.shares) for p in positions],
             debited=posted(self.owner.wallet,trades))
         if earlier:
-            omit = {"observed","revision","signals","quote","additional"}
+            omit = {"observed","revision","signals","quote","additional","admissions"}
             state.revision = earlier.revision + (earlier.model_dump(exclude=omit)!=state.model_dump(exclude=omit))
         return state
 
@@ -321,7 +360,19 @@ class Session:
     def pulse(self):
         self.last = time.monotonic()
 
-    def process(self,send):
+    def process(self,send,resolve):
+        if loading := self.loading:
+            quote, request = loading
+            if not request.done() and self.alive():
+                try:
+                    ready = resolve(quote,request)
+                except (ValueError,RuntimeError,ArithmeticError):
+                    if request.set_running_or_notify_cancel():
+                        request.set_exception(execution.Withheld("Unable to verify native instrument"))
+                else:
+                    if ready and request.set_running_or_notify_cancel():
+                        request.set_result(True)
+            return
         work,self.work = self.work,None
         if work and self.alive() and self.snapshot is work[2]:
             peer,identity,_ = work
@@ -329,6 +380,28 @@ class Session:
                 orders.deliver(peer,identity,send)
             except (ValueError,WorkspaceError,psycopg.Error):
                 pass
+
+    def admit(self, grant, draft, signal, state):
+        """Resolve on the existing native actor before an observation can reserve cash."""
+        require(grant.future and self.limit.future and grant.monitor==self.limit.writer
+                and grant.reference==self.limit.mandate and grant.route==self.limit.route
+                and grant.wallet==self.owner.wallet and grant.session==self.owner.session
+                and self.connected.is_set() and self.alive(), "Writer or scope changed")
+        quote = next((q for q in state.quotes() if q.asset==signal.asset),None)
+        require(quote and quote.route==grant.route and quote.generation==grant.generation
+                and state.complete and state.permitted and not state.closed_only and not quote.restriction.blocked
+                and quote.earliest_ms>=signal.received_ms and now()<quote.expires_ms,"Market unavailable")
+        proof = grant.admission(draft,signal.model_dump(),quote.model_dump())
+        request = Future()
+        self.loading = quote,request
+        try:
+            request.result(timeout=4)
+        finally:
+            request.cancel()
+            self.loading = None
+        require(self.alive() and now()<min(grant.expires_ms,quote.expires_ms),"Stale instrument")
+        # Snapshot transport excludes unset defaults. Publish only verified observations.
+        state.admissions = [*state.admissions,proof]
 
     def reconcile(self,peer,identity):
         orders.reconcile(peer,self.subject,peer.grant.reference,identity,provider=self.provider,active=self.alive)
@@ -394,8 +467,10 @@ class Session:
             state = sdk.protected_read(self.sample(pending=True))
             if approval["origin"]=="copy":
                 signal = approval["venue"]["signal"]
-                state.signals[approval["draft"]] = (execution.SourceClock if signal["side"]=="TICK"
-                                                     else execution.SourceTrade).model_validate(signal)
+                action = (execution.SourceClock if signal["side"]=="TICK" else execution.SourceTrade).model_validate(signal)
+                if peer.grant.future:
+                    self.admit(peer.grant,approval["draft"],action,state)
+                state.signals[approval["draft"]] = action
             self.snapshot = state
             self.work = peer,key,state
             return True
@@ -466,6 +541,14 @@ class Session:
             self.coverage.waiting = hold("settlement")
             return
         self.coverage.waiting = hold("wallet")
+        future = getattr(grant, "future", False)
+        if future:
+            for member,signal in occurrences(batch):
+                if signal.side=="BUY" and signal.asset not in self.selections:
+                    try:
+                        self.select(grant,terms[member],signal)
+                    except ValueError:
+                        self.coverage.waiting.append(waiting(member,signal,"market"))
         protected = any(lot.remaining and execution.eligible_lot(grant,opening,lot) and
                         {"stop_loss","take_profit"}.intersection(lot.approval["terms"].get("rules",{}))
                         for opening,lot in lots.items())
@@ -475,20 +558,29 @@ class Session:
             # manual preview's timestamp here could invalidate a new opportunity.
             state = sdk.protected_read(self.sample(new_signal=True))
         else:
-            state = self.snapshot.model_copy(update={"signals":{}})
-        holds = [w for w in self.coverage.waiting if w.reason=="price"]
+            state = self.snapshot.model_copy(update={"signals":{},"admissions":[]})
+        holds = [w for w in self.coverage.waiting if w.reason in ("price","market")]
         quoted = {q.asset for q in state.quotes()}
-        self.coverage.missing_assets = sorted(set(grant.assets)-quoted)
-        for member,signal in occurrences(batch):
-            if signal.asset in quoted:
-                state.signals.setdefault(member,[]).append(signal)
-            else:
+        self.coverage.missing_assets = sorted(set(self.selections if future else grant.assets)-quoted)
+        def include(member,signal):
+            if signal.asset not in quoted:
                 holds.append(waiting(member,signal,"price"))
+                return
+            if future:
+                try:
+                    self.admit(grant,member,signal,state)
+                except (ValueError,TimeoutError):
+                    holds.append(waiting(member,signal,"market"))
+                    return
+            state.signals.setdefault(member,[]).append(signal)
+        for member,signal in occurrences(batch):
+            if not any(w.action==signal.id and w.member==member for w in holds):
+                include(member,signal)
         if protected:
             for quote in state.quotes():
                 for member,tick in occurrences(protections(grant,lots,quote,prior)):
                     if member not in self.coverage.held_members:
-                        state.signals.setdefault(member,[]).append(tick)
+                        include(member,tick)
         self.snapshot = state
         if state.signals and grant.monitor:
             holds.extend(decide(peer,state,paused))
@@ -513,7 +605,7 @@ class Session:
 
     def run(self,server,console,node,instruments):
         from polysia.shadow_match import SessionOrders
-        node.add_strategy(SessionOrders(SimpleNamespace(id=next(iter(instruments.values())),allowed=instruments),[],self))
+        node.add_strategy(SessionOrders(SimpleNamespace(id=next(iter(instruments.values()),None),allowed=instruments),[],self))
         handle = node.handle()
         def fence():
             # A blocked read must not delay the native drain after revocation.
@@ -539,36 +631,104 @@ class Session:
             self.stop.set()
 
 
+@contextmanager
+def signing_slot():
+    """Serialize publication and consumption, including replacement after expiry."""
+    import fcntl
+    directory = os.open(host.WRITER,os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield host.WRITER/"connect.pending"
+    finally:
+        os.close(directory)
+
+
+def stage_signing(request):
+    """The protected worker operation stages one expiring challenge, never a secret."""
+    request.scope.check()
+    require(now()<request.expires_ms<=now()+90_000 and request.writer==host.writer_session(host.WRITER),
+            "Invalid signing request")
+    with signing_slot() as path:
+        if path.exists():
+            earlier = host.SigningRequest.model_validate_json(path.read_bytes())
+            require(earlier.expires_ms<=now() or earlier.writer!=request.writer,"Finish the pending connection")
+        with NamedTemporaryFile(dir=host.WRITER,delete=False) as pending:
+            try:
+                pending.write(request.model_dump_json().encode())
+                pending.flush()
+                os.replace(pending.name,path)
+            finally:
+                if os.path.exists(pending.name):
+                    os.unlink(pending.name)
+
+
+def take_signing(console, writer, message):
+    """Consume before requesting a key. An obsolete challenge cannot consume a replacement."""
+    require(console.family==socket.AF_UNIX, "Untrusted signing peer")
+    peer = console.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i"))
+    pid, uid, _ = struct.unpack("3i",peer)
+    require(pid>0 and uid==os.geteuid(),"Untrusted signing peer")
+    request = host.SigningRequest.model_validate_json(message)
+    with signing_slot() as path, path.open("rb") as pending:
+        require(request==host.SigningRequest.model_validate_json(pending.read(8193))
+                and request.writer==writer and now()<request.expires_ms<=now()+90_000,
+                "Signing request changed or expired")
+        owner,proof = prepared(request.scope,writer)
+        require((request.installation,request.release,request.session,request.operation,request.signer)==
+                (proof.installation,proof.release,owner.session,owner.operation,owner.signer)
+                and request.scope.wallet==owner.wallet and request.expires_ms>now()
+                and os.path.samestat(path.stat(),os.fstat(pending.fileno())),
+                "Owner or installation changed")
+        path.unlink()
+    return request,owner,proof
+
+
 def serve(console,writer,factory):
     import fcntl
     console.settimeout(45)
     with console.makefile("rb") as stream:
-        scope = host.Scope.model_validate_json(stream.readline(8192))
-        scope.check()
-        secret = stream.readline(69).strip().decode("ascii")
-    owner,proof = prepared(scope,writer)
+        message = stream.readline(8193)
+        require(len(message)<=8192 and message.endswith(b"\n"),"Invalid signing request")
+        request = None
+        if message.startswith(b"connect "):
+            request,owner,proof = take_signing(console,writer,message[8:])
+            scope = request.scope
+            console.settimeout(max(.001,min(45,(request.expires_ms-now())/1000)))
+            console.sendall(b"ready\n")
+        else:
+            require(not host.live_profile(),"Use a protected connection request")
+            scope = host.Scope.model_validate_json(message)
+            owner,proof = prepared(scope,writer)
+        raw = stream.readline(69)
+        require(len(raw)<=68 and raw.endswith(b"\n"),"Invalid signing input")
+        secret = raw.rstrip(b"\r\n").decode("ascii")
+        del raw
     path = host.WRITER/owner.session
     require(execution.canonical_id(owner.session),"Unknown session")
-    with (host.WRITER/("scope-"+owner.session)).open("a") as fence, socket.socket(socket.AF_UNIX) as server:
+    with (host.WRITER/("scope-"+owner.wallet)).open("a") as fence, socket.socket(socket.AF_UNIX) as server:
         fcntl.flock(fence,fcntl.LOCK_EX | fcntl.LOCK_NB)
         path.unlink(missing_ok=True)
         server.bind(str(path))
         server.listen(4)
         provider = access.Provider()
         try:
-            grant,_ = sdk.protected_read(sdk.existing_owner(secret,lambda:require(
-                host.writer_session(host.WRITER)==writer,"Detached writer")))
+            def current():
+                require(host.writer_session(host.WRITER)==writer and (not request or now()<request.expires_ms),
+                        "Expired request or detached writer")
+            current()
+            grant,_ = sdk.protected_read(sdk.existing_owner(secret,current))
             require(grant.address.lower()==owner.signer and grant.wallet==owner.wallet, "Wrong signer or wallet")
             provider.remember(owner.session,datetime.fromisoformat(owner.expires),grant)
             session = Session(scope,owner,proof,provider)
             session.snapshot = sdk.protected_read(session.sample())
             quoted = {q.asset:q for q in session.snapshot.quotes()}
-            pending = {item.asset for item in scope.additional if item.when_open}
+            pending = {item.asset for item in getattr(scope,"additional",[]) if item.when_open}
             require(set(quoted)|pending==set(session.limit.assets())==set(session.universe),
                     "Initial quote coverage incomplete")
             instruments = [quoted.get(asset) or SimpleNamespace(**session.universe[asset],protocol="v2")
                            for asset in session.limit.assets()]
-            node,instrument = factory(grant,secret,instruments)
+            current()
+            node,instrument = factory(grant,secret,instruments,**({"future":True} if request else {}))
             del secret
             session.run(server,console,node,instrument)
         finally:

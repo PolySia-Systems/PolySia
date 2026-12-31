@@ -1422,7 +1422,7 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             return checkpoint
 
 
-async def execution_balance(grant, row, check, markets, *, reductions=False):
+async def execution_balance(grant, row, check, markets, *, reductions=False, awaiting_first=False):
     """The same complete wallet observation as Accounts, including signer coverage."""
     data = dict(observed=datetime.now(UTC).isoformat())
     confirmed = []
@@ -1430,7 +1430,7 @@ async def execution_balance(grant, row, check, markets, *, reductions=False):
     if not data.get("source") or not data.get("_covered") and data.get("coverage_hold")!="multiple_keys":
         raise private_failure()
     assets = {market["asset"]:market["condition"] for market in markets}
-    if not assets or len(assets)!=len(markets):
+    if (not assets and not awaiting_first) or len(assets)!=len(markets):
         raise private_failure()
     for order in data["orders"]:
         if order.side=="SELL" and assets.setdefault(order.asset,order.terms.market)!=order.terms.market:

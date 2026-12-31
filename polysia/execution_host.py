@@ -5,7 +5,7 @@ import json
 import socket
 import time
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -13,7 +13,7 @@ from polysia import account_access as access, execution, execution_orders as ord
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
 from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile, writer_session
-from polysia.value_types import Address, Asset, Identifier, Strict
+from polysia.value_types import Address, Asset, Identifier, ObservationId, Strict
 
 
 WRITER = ORDER_RUNTIME
@@ -47,10 +47,9 @@ def read(key, section):
         raise ValueError("Current host evidence unavailable") from error
 
 
-class Scope(orders.Instrument):
-    """Local operator ceilings. The workspace owner still has to approve the exact mandate."""
+class Ceilings(Strict):
+    """Local ceilings. The workspace owner still has to approve the exact mandate."""
     wallet: Address
-    additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     maximum: access.Money
     fees: access.Money
     per_order: access.Money
@@ -61,13 +60,41 @@ class Scope(orders.Instrument):
     reductions: bool
 
     def check(self):
+        require((self.manual or self.automatic) and D(self.maximum)>=D(self.per_order)>0
+                and D(self.fees)<=D(self.maximum),"Check actions and ceilings")
+
+
+class FutureScope(Ceilings):
+    future: Literal[True]
+    manual: Literal[False]
+    automatic: Literal[True]
+
+
+class SigningRequest(Strict):
+    """Public request facts only. No account credentials or panel bearer."""
+    action: Literal["connect"]
+    request: Identifier
+    panel: ObservationId
+    installation: Identifier
+    release: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    writer: Identifier
+    session: Identifier
+    operation: Identifier
+    signer: Address
+    scope: FutureScope
+    expires_ms: int
+
+
+class Scope(orders.Instrument, Ceilings):
+    additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
+
+    def check(self):
+        super().check()
         instruments = [self,*self.additional]
-        require((self.manual or self.automatic) and not self.when_open
+        require(not self.when_open
                 and len({item.asset for item in instruments})==len(instruments)
                 and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
-                and all(execution.token_id(item.asset) for item in instruments)
-                and D(self.maximum)>=D(self.per_order)>0
-                and D(self.fees)<=D(self.maximum),"Check instrument, actions and ceilings")
+                and all(execution.token_id(item.asset) for item in instruments),"Check instrument selection")
 
 
 class Permission(Strict):
@@ -111,6 +138,7 @@ class Observation(Strict):
     holdings: access.DecisionHoldings
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
+    admissions: list[ObservationId] = Field(default_factory=list, max_length=access.INSTRUCTION_LIMIT)
     additional: Annotated[list[execution.ImmediateQuote],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     signals: dict[Identifier,execution.SourceTrade | execution.SourceClock |
                   list[execution.SourceTrade | execution.SourceClock]]
@@ -157,7 +185,7 @@ class Host:
     def offer(self,row,plan):
         try:
             proof = permission(row,plan.subject.lifetime)
-            if (plan.live is proof.limit.live and bool(plan.live)==live_profile()
+            if (plan.live is proof.limit.live and plan.future is proof.limit.future and bool(plan.live)==live_profile()
                     and D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
                     and (proof.limit.automatic if plan.automatic else proof.limit.manual)
                     and (not plan.reductions or proof.limit.reductions)
@@ -225,6 +253,7 @@ class Receiver:
             limit = proof.limit
             return (self.controls(subject) and self.owns(grant) and grant.revision==release["source_revision"]
                     and grant.live is limit.live and bool(grant.live)==live_profile()
+                    and grant.future is limit.future
                     and (limit.automatic and grant.monitor==limit.writer if grant.monitor else limit.manual)
                     and ("reduce" not in grant.actions or limit.reductions)
                     and (not grant.manual or limit.manual and not grant.strategies)
@@ -250,8 +279,8 @@ class Receiver:
                 and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
                 and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
                 and set(proof.held_members)<=grant.strategies.keys()
-                and set(proof.missing_assets)<=set(grant.assets)
-                and all(o.member in grant.strategies and o.asset in grant.assets
+                and (grant.future or set(proof.missing_assets)<=set(grant.assets))
+                and all(o.member in grant.strategies and (grant.future or o.asset in grant.assets)
                         and proof.since_ms<o.source_ms<=now for o in proof.waiting)
                 and (proof.status!="current" or proof.through_ms is not None),
                 "Leader coverage unavailable")
@@ -300,6 +329,9 @@ class Receiver:
         signal = self.observe().signals.get(draft)
         require(subject==self.subject and signal, "No qualifying leader action")
         return signal
+
+    def admitted(self, admission):
+        return admission in self.observe().admissions
 
     def admission_snapshot(self,identity,asset):
         quotes = [item for item in self.observe().quotes() if item.asset==asset]
