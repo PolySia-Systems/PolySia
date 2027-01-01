@@ -329,7 +329,8 @@ export function useHostObservation() {
   })
   const current = useCurrent(query.data?.validUntil)
   return {
-    data: current ? query.data : undefined,
+    data: current && !query.error && !query.isFetching ? query.data : undefined,
+    unavailable: query.data?.observed === null,
     expired: !!query.data?.observed && !current,
     error: query.error,
     isFetching: query.isFetching,

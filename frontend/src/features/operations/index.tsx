@@ -1,11 +1,38 @@
 import { useState } from "react"
-import { Button, Field, Feedback, Panel, Pair, Title, Modal } from "@/components/controls"
+import { utc } from "@/platform/format/time"
+import { Address, Button, Field, Feedback, Panel, Pair, Title, Modal } from "@/components/controls"
 import { Evidence } from "@/components/evidence"
 import { Export } from "@/financial/reports"
 import { download } from "@/platform/format/download"
 import { useOperations, type OperationsState } from "./state/use-operations"
 import { fields } from "./state/use-limits"
 
+function Host({ host }: { host: OperationsState["host"] }) {
+  const data = host.data
+  if (!data || !data.observed) return null
+  const { ipv4, ipv6, observed, ...capacity } = data
+  return (
+    <>
+      <p>Observed {utc(observed * 1000)}. Addresses do not establish installation identity.</p>
+      {(
+        [
+          ["IPv4", ipv4],
+          ["IPv6", ipv6],
+        ] as const
+      ).map(([label, address]) => (
+        <div className="wrow" key={label}>
+          <b>{label}</b>
+          {address ? (
+            <Address key={address} label={label} value={address} deadline={data.validUntil} />
+          ) : (
+            "Unavailable"
+          )}
+        </div>
+      ))}
+      <Evidence title="Host capacity and worker" value={capacity} />
+    </>
+  )
+}
 function Limits({ l }: { l: OperationsState["limits"] }) {
   return (
     <Panel
@@ -150,11 +177,19 @@ export function Operations({
           <Panel title="Monitoring">
             <Pair label="Reader slots in use">{o.holderList?.occupied ?? "Unavailable"}</Pair>
             <Evidence title="Reader activity" value={o.holderList?.holders} />
-            <Button onClick={() => void o.host.refetch()}>Inspect host</Button>
-            <Feedback error={o.host.error} busy={o.host.isFetching}>
-              {o.host.expired && "Host observation expired."}
-            </Feedback>
-            {o.host.data && <Evidence title="Host observation" value={o.host.data} />}
+            <Button disabled={masked || o.host.isFetching} onClick={() => void o.host.refetch()}>
+              Inspect host
+            </Button>
+            {!masked && (
+              <>
+                <Feedback error={o.host.error} busy={o.host.isFetching}>
+                  {o.host.expired && "Host observation expired. Reconnect privately to refresh it."}
+                  {o.host.unavailable &&
+                    "Host observation unavailable. Reconnect privately to refresh it."}
+                </Feedback>
+                <Host host={o.host} />
+              </>
+            )}
             <Button onClick={o.recheck}>Recheck access region</Button>
             <Feedback error={o.geo.error} busy={o.geo.isFetching} />
             {o.geo.data && (

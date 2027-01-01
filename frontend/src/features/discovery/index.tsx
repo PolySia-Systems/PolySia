@@ -25,7 +25,7 @@ import {
 import { Avatar } from "@/components/portraits"
 import { ReadingValue, Rank, columnsFor } from "./ui/table"
 import { Budget, BuyerReview, Research, Configure } from "./ui/research"
-import { Button, Field, Feedback, Hit, Modal, Pair } from "@/components/controls"
+import { Address, Button, Field, Feedback, Hit, Modal, Pair } from "@/components/controls"
 import { Evidence } from "@/components/evidence"
 import { Icon } from "@/components/icons"
 import { formatDecimal } from "@/financial/decimal"
@@ -99,7 +99,7 @@ function Profile({
   const pending = standing.unresolved(address)
   return (
     <Modal title={nameOf(person)} close={close} wide>
-      <code>{address}</code>
+      <Address key={address} value={address} label="public address" />
       <p className="notice">{markets[market]} · Public evidence only. No account access.</p>
       <div className="wflex">
         <Button

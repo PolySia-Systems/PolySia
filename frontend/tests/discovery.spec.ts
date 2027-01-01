@@ -92,6 +92,59 @@ test("a board for a different scope is withheld, then paging and public comparis
   await expect(page.locator("tbody tr").first()).toContainText("Northstar")
 })
 
+test("public addresses copy exactly and expired host observations cannot be used", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          if (value.includes(":")) throw new DOMException("Denied", "NotAllowedError")
+          document.body.dataset.copied = value
+        },
+      },
+    })
+  })
+  let stale = false
+  await page.route("**/api/host", (route) =>
+    route.fulfill({
+      json: {
+        ipv4: "192.0.2.3",
+        ipv6: "2001:db8::1",
+        observed: Math.floor(Date.now() / 1000) - (stale ? 125 : 0),
+        remaining_ms: 60000,
+        uptime_seconds: 900,
+        disk_free: null,
+        memory_available: null,
+        worker_revision: null,
+      },
+    })
+  )
+  await page.goto("/")
+  const first = page.locator("tbody .person").first()
+  const address = await first.getAttribute("title")
+  expect(address).toMatch(/^0x[0-9a-f]{40}$/i)
+  await first.click()
+  const copy = (label: string) => page.getByRole("button", { name: "Copy " + label, exact: true })
+  const body = page.locator("body")
+  await copy("public address").click()
+  await expect(body).toHaveAttribute("data-copied", address!)
+  await page.keyboard.press("Escape")
+  await page.getByRole("link", { name: "Command Center", exact: true }).click()
+  const inspect = page.getByRole("button", { name: "Inspect host", exact: true })
+  await inspect.click()
+  await copy("IPv4").click()
+  await expect(body).toHaveAttribute("data-copied", "192.0.2.3")
+  await copy("IPv6").click()
+  await expect(page.getByText("Copy unavailable. Select the address manually.")).toBeVisible()
+  await expect(body).toHaveAttribute("data-copied", "192.0.2.3")
+  stale = true
+  await inspect.click()
+  await expect(page.getByText(/Host observation expired/)).toBeVisible()
+  await expect(copy("IPv4")).toHaveCount(0)
+  await expect(body).not.toContainText("2001:db8::1")
+})
+
 for (const [width, height, deviceScaleFactor] of [
   [1536, 720, 1.25],
   [1280, 720, 1],

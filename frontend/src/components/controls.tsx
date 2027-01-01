@@ -1,4 +1,11 @@
-import { useId, useLayoutEffect, useRef, type ReactNode, type ComponentProps } from "react"
+import {
+  useId,
+  useState,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type ComponentProps,
+} from "react"
 import { Icon, type SymbolName } from "./icons"
 export function Button({
   icon,
@@ -29,6 +36,39 @@ export function Hit({
     >
       <Icon name={icon} />
     </button>
+  )
+}
+export function Address({
+  value,
+  label,
+  deadline,
+}: {
+  value: string
+  label: string
+  deadline?: number
+}) {
+  const [message, tell] = useState("")
+  return (
+    <div className="wflex">
+      <code>{value}</code>
+      <Hit
+        label={"Copy " + label}
+        icon={message === "Copied." ? "check" : "copy"}
+        onClick={async () => {
+          if (deadline !== undefined && performance.now() >= deadline) {
+            tell("Observation expired. Reconnect privately.")
+            return
+          }
+          try {
+            await navigator.clipboard.writeText(value)
+            tell("Copied.")
+          } catch {
+            tell("Copy unavailable. Select the address manually.")
+          }
+        }}
+      />
+      {message && <span role="status">{message}</span>}
+    </div>
   )
 }
 export function Modal({
