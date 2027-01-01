@@ -46,13 +46,13 @@ export function ObservationPeriod(props: Props) {
             variant="ghost"
             className={
               toolbar.field +
-              " before:border before:border-divider before:bg-surface text-caption @max-[74rem]:size-target @max-[74rem]:p-0"
+              " before:border before:border-divider before:bg-surface text-caption @max-[80rem]:size-target @max-[80rem]:p-0"
             }
           />
         }
       >
         <CalendarRange aria-hidden />
-        <span className="@max-[74rem]:sr-only">14D · 30D · 90D</span>
+        <span className="@max-[80rem]:sr-only">14D · 30D · 90D</span>
       </SheetTrigger>
       <SheetContent className="w-full max-w-[37rem]">
         <SheetHeader>

@@ -611,7 +611,8 @@ export function Comparison({
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
   const follow = !!columns && picks.some((p) => p.board.discovery) && picks.length === 2
-  const recorded = (columns?.overview || columns?.question === "all") && summary.days
+  // The validity of a replay depends on the selected receipts, independent of the visible table preset.
+  const recorded = columns && summary.days
   const summarized = !!recorded && !columns?.pair.dates
   const budget =
     board.family === "predictions" ? (
