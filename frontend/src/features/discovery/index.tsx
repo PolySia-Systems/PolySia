@@ -287,6 +287,7 @@ export function Discovery({
   const observation = useObservationPeriod(
     board,
     baseColumns.question,
+    comparison.picks,
     !!isStale || query.isFetching
   )
   const columns = observation.projected

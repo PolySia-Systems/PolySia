@@ -492,7 +492,10 @@ export function ColumnEvidence({
                       ) : (
                         <p className="mt-1">
                           <strong className="text-lg tabular-nums">{reading.value}</strong>{" "}
-                          <span className="text-muted-foreground">{reading.unit}</span>
+                          <span className="text-muted-foreground">
+                            {reading.unit}
+                            {reading.replayDays && " · " + reading.replayDays + "D"}
+                          </span>
                         </p>
                       )}
                     </div>

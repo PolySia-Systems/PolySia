@@ -1318,6 +1318,26 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
       }
+      if (duration === "pages") {
+        // Original selections retain page-specific receipts of the same publication.
+        const [first, second] = group.map((row, i) => ({
+          ...report,
+          rows: [row],
+          discovery: { ...report.discovery, window: { page: i + 1 }, buyers: [row] },
+        }))
+        const projection = periodReadings(second, period, false)
+        const net = (b, index) => observeRows(b, projection)(group[index], "copy_net")
+        assert.equal(net({ ...first, stale: true }, 0).value, undefined)
+        assert.equal(
+          net({ ...first, discovery: { ...first.discovery, revision: "e".repeat(64) } }, 0).value,
+          undefined
+        )
+        assert.equal(
+          net({ ...first, discovery: { ...first.discovery, buyers: [] } }, 0).value,
+          undefined
+        )
+        return [net(first, 0).value, net(second, 1).value]
+      }
       if (duration === "table") {
         const sample = { ...report, rows: group }
         const projection = periodReadings(sample, period, false)
@@ -1366,6 +1386,14 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       { prior_daily: long.prior_daily.with(0, null) },
     ])
       assert.equal(showWindows(patch, false, 90, long), undefined)
+    assert.deepEqual(showWindows({ prior_daily: Array(16).fill("250000") }, "pages", 30, long), [
+      "11.50",
+      "7.50",
+    ])
+    assert.deepEqual(
+      showWindows(long, "pages", 90, { ...long, prior_daily: Array(16).fill("250000") }),
+      [undefined, "41.50"]
+    )
     phase = "priority panels"
     const first = { event: "1", wallet: bob, control: "3" }
     const second = { event: "2", wallet: controlWallet, control: "4" }

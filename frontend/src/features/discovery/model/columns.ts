@@ -227,7 +227,9 @@ export function historyReading(data: ExploreDetailResponse): Reading {
       data.observed_at,
   }
 }
-export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>>
+export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>> & {
+  interval?: { board: Board; period: PeriodDays; blocked: boolean }
+}
 export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>, window: string) {
   const values: Partial<Record<FieldId, Reading>> = {}
   const full = facts.markets?.full,
@@ -305,6 +307,19 @@ export function observed(board: Board, row: Trader, id: FieldId, results?: Outco
   return readField(board, row, id, results)
 }
 function suppliedReading(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
+  const interval = results?.interval
+  // Comparison picks retain their own source pages. No selection can inherit
+  // another page's amount or fall through to a full replay during a period view.
+  if (id === "copy_net" && results && interval) {
+    const held =
+      interval.blocked ||
+      interval.board.stale ||
+      board.stale ||
+      !board.discovery ||
+      board.discovery.revision !== interval.board.discovery?.revision
+    if (held || board !== interval.board || !results.has(row.address))
+      return periodNet(board, row, interval.period, held)
+  }
   const reading = results?.get(row.address)?.[id]
   if (reading && (!reading.revision || reading.revision === board.discovery?.revision))
     return reading
@@ -589,36 +604,40 @@ export function periodReadings(
   blocked: boolean
 ): OutcomesByWallet {
   const values: OutcomesByWallet = new Map()
+  values.interval = { board, period, blocked }
   for (const row of board.rows) {
-    const days = blocked ? undefined : recordedWindow({ board, row }, period)
-    const basis = { revision: board.discovery?.revision, replayDays: period }
-    const net: Reading = days
-      ? {
-          ...basis,
-          value: days.total,
-          unit: "USD",
-          detail:
-            period +
-            " completed UTC days · " +
-            days.series[0][0] +
-            " to " +
-            days.series[period - 1][0] +
-            ". Simulated copy PnL after costs. Other metrics keep their own intervals.",
-          windowMs: [
-            Date.parse(days.series[0][0] + "T00:00:00Z"),
-            Date.parse(days.series[period - 1][0] + "T00:00:00Z") + 86_400_000,
-          ],
-        }
-      : {
-          ...basis,
-          detail:
-            blocked || board.stale
-              ? "Refresh the sample to check these results."
-              : "No complete " + period + "-day replay for this trader.",
-        }
-    values.set(row.address, { copy_net: net })
+    values.set(row.address, { copy_net: periodNet(board, row, period, blocked) })
   }
   return values
+}
+
+function periodNet(board: Board, row: Trader, period: PeriodDays, blocked: boolean): Reading {
+  const days = blocked ? undefined : recordedWindow({ board, row }, period)
+  const basis = { revision: board.discovery?.revision, replayDays: period }
+  return days
+    ? {
+        ...basis,
+        value: days.total,
+        unit: "USD",
+        detail:
+          period +
+          " completed UTC days · " +
+          days.series[0][0] +
+          " to " +
+          days.series[period - 1][0] +
+          ". Simulated copy PnL after costs. Other metrics keep their own intervals.",
+        windowMs: [
+          Date.parse(days.series[0][0] + "T00:00:00Z"),
+          Date.parse(days.series[period - 1][0] + "T00:00:00Z") + 86_400_000,
+        ],
+      }
+    : {
+        ...basis,
+        detail:
+          blocked || board.stale
+            ? "Refresh the sample to check these results."
+            : "No complete " + period + "-day replay for this trader.",
+      }
 }
 
 export function orderHeld(
@@ -639,12 +658,7 @@ export function orderHeld(
       available.some((reading) => reading.source !== available[0].source)
     )
   }
-  if (
-    key === "copy_net" &&
-    results &&
-    Array.from(results.values()).some((item) => item.copy_net?.replayDays)
-  )
-    return true
+  if (key === "copy_net" && results?.interval) return true
   return (
     fields[key][1] === 3 &&
     (!compatible ||

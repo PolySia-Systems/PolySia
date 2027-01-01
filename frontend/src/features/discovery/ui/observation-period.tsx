@@ -44,17 +44,31 @@ export function PeriodChoice({
 export function useObservationPeriod(
   board: Board | undefined,
   question: Question,
+  retained: { board: Board; row: Trader }[],
   blocked: boolean
 ) {
   const [selected, select] = useState<PeriodDays | "full">()
   const supported =
     (question === "overview" || question === "all") &&
-    !!board?.discovery?.buyers.some((b) => b.automatic?.copy_result)
+    !!board?.discovery &&
+    (board.discovery.buyers.some((b) => b.automatic?.copy_result) ||
+      retained.some(
+        (p) =>
+          p.board.discovery?.revision === board.discovery?.revision &&
+          p.board.discovery?.buyers.some(
+            (b) => b.address === p.row.address && b.automatic?.copy_result
+          )
+      ))
   const initial = useMemo(() => {
     if (!supported || !board) return
-    if (board.rows.some((row) => recordedWindow({ board, row }, 30))) return 30
-    if (board.rows.some((row) => recordedWindow({ board, row }, 14))) return 14
-  }, [board, supported])
+    const covered = (days: PeriodDays) =>
+      board.rows.some((row) => recordedWindow({ board, row }, days)) ||
+      retained.some(
+        (p) => p.board.discovery?.revision === board.discovery?.revision && recordedWindow(p, days)
+      )
+    if (covered(30)) return 30
+    if (covered(14)) return 14
+  }, [board, retained, supported])
   const active = supported && selected !== "full" ? (selected ?? initial) : undefined
   const projected = useMemo(
     () => (board && active ? periodReadings(board, active, blocked) : undefined),
