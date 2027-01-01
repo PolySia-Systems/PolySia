@@ -1151,19 +1151,13 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
       ":root { --base-blue-700:#85169c; --base-sans:monospace; --base-curve:0px; --part-button-fill:var(--gain); }",
   })
   await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
-  await expect(page.locator("main [data-slot=card]:not([data-rankings])").first()).toHaveCSS(
-    "border-radius",
-    "0px"
-  )
+  await expect(page.locator("main [data-slot=card]").first()).toHaveCSS("border-radius", "0px")
   await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", "rgb(0, 114, 86)")
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveCSS("border-radius", "0px")
   await probe.evaluate((node) => (node as Element).remove())
   await expect.poll(styles).toEqual(before)
   await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", before[0][0])
-  await expect(page.locator("main [data-slot=card]:not([data-rankings])").first()).not.toHaveCSS(
-    "border-radius",
-    "0px"
-  )
+  await expect(page.locator("main [data-slot=card]").first()).not.toHaveCSS("border-radius", "0px")
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
   await button(page, "Inspect Quasar").focus()
   await page.keyboard.press("Enter")
@@ -2445,6 +2439,21 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const grid = page.getByRole("table", { name: "Traders in the sample" })
   await test.step("Read the interrupted search", async () => {
     await expect(grid).toContainText("Rank unchecked")
+    // Guard the active Premier content, including descendants inside stable slots.
+    const discovery = page.locator("main #discovery")
+    const heading = discovery.locator(":scope > #heading")
+    await expect(heading.locator(":scope > .title > h1 + #count")).toHaveText(/^\d+$/)
+    await expect(heading.locator(":scope > .headingContext")).toContainText("Buyer research")
+    await expect(heading.locator(":scope > .headbtn [data-act=ws-budget]")).toHaveAccessibleName(
+      "Start with a budget"
+    )
+    const controls = discovery.locator(":scope > #controls")
+    await expect(controls.locator("#views")).toContainText("Overview")
+    await expect(controls.locator("#tools [data-act=columns]")).toHaveAccessibleName("Columns")
+    const firstIdentity = grid.locator("tbody tr[data-row] th[scope=row] > .identity").first()
+    await expect(firstIdentity.locator("button.fav")).toHaveCount(1)
+    await expect(firstIdentity.locator("button.person .who b")).toHaveCount(1)
+    await expect(discovery.locator(":scope > #foot")).toHaveAccessibleName("Sample information")
     await page.setViewportSize({ width: 390, height: 844 })
     await option(page, "Pause and change limit for search 1", "2 attempts")
   })
@@ -3004,14 +3013,14 @@ async function exerciseColumns(
       await expect(grid).toContainText("100.00")
       await expect(grid).toContainText("1/1 classified")
       await expect(grid).toContainText("9.00")
-      await button(page, "Customize").click()
+      await button(page, "Columns").click()
       await button(page, "Hide Two-sided exposure").click()
       await button(page, "Cancel").click()
       await expect(grid.getByRole("columnheader", { name: "Two-sided exposure" })).toHaveCount(1)
     }
   }
   expect(writes).toBe(0)
-  await button(page, "Customize").click()
+  await button(page, "Columns").click()
   const editor = page.getByRole("dialog", { name: "Research columns" })
   await expect(editor).toContainText("4 of 17 selected")
   for (const name of [
@@ -3103,7 +3112,7 @@ async function exerciseColumns(
   await option(page, "Research view", "My layout")
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(markets).toHaveCSS("position", "sticky")
-  await button(page, "Customize").click()
+  await button(page, "Columns").click()
   await option(page, "Markets traded width", "Auto")
   await button(page, "Hide Markets traded").click()
   await button(page, "Hide Trader").click()
@@ -3112,7 +3121,7 @@ async function exerciseColumns(
   await button(page, "Done").click()
   await expect(markets).toHaveCount(0)
   await expect(grid.getByRole("button", { name: /Inspect/ })).toHaveCount(2)
-  await button(page, "Customize").click()
+  await button(page, "Columns").click()
   await button(page, "Show Markets traded").click()
   await expect(button(page, "Pin Markets traded")).toBeVisible()
   await button(page, "Cancel").click()

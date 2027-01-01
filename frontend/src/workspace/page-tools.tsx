@@ -96,7 +96,9 @@ export function matchesList(query: string, ...parts: (string | null | undefined)
   return !term || parts.some((part) => part?.toLowerCase().includes(term))
 }
 
-export function PageTools({
+export function ListHeader({
+  discovery,
+  period,
   text,
   heading,
   focusSearch,
@@ -109,6 +111,8 @@ export function PageTools({
   actions,
   end,
 }: {
+  discovery?: boolean
+  period?: ReactNode
   focusSearch?: Ref<() => void>
   heading: ReactNode
   text: {
@@ -238,38 +242,22 @@ export function PageTools({
   const show = expanded || !!query
   const collapsed = !!source && !fit.search && !show
   return (
-    <div
-      data-page-heading=""
-      ref={bar}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[59rem]:py-4 [@media(max-height:47rem)]:py-2"
-    >
-      {/* The existing container queries publish their fit before focus moves. */}
-      <span
-        ref={probe}
-        data-filter-probe=""
-        aria-hidden
-        className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
-      />
-      {heading && (
-        <div
-          className={
-            source ? "flex items-center me-2 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
-          }
-        >
-          {heading}
-        </div>
-      )}
-      {source && (
-        <div ref={sourceControls} className="contents">
-          {source(fit.source)}
-        </div>
-      )}
-      {actions && (
-        <div className="pageActions flex min-w-0 flex-wrap items-center gap-2 ms-auto">
-          {actions}
-        </div>
-      )}
-      {end}
+    <div id={discovery ? "heading" : undefined} ref={bar} className="listHeading">
+      {heading}
+      <div className="headingContext" ref={sourceControls}>
+        <span
+          ref={probe}
+          data-filter-probe=""
+          aria-hidden
+          className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
+        />
+        {source?.(fit.source)}
+      </div>
+      <div className="headbtn">
+        {period}
+        {actions}
+        {end}
+      </div>
       {toolbar &&
         createPortal(
           <>
@@ -357,7 +345,7 @@ export function PageHeading({
   headingRef?: Ref<HTMLHeadingElement>
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2.5 @max-[25rem]:gap-1">
+    <div className="title flex min-w-0 flex-wrap items-center gap-2.5 @max-[25rem]:gap-1">
       <h1
         id={id}
         ref={headingRef}
@@ -368,6 +356,7 @@ export function PageHeading({
       </h1>
       {count !== undefined && (
         <span
+          id={id === "rankings-heading" ? "count" : undefined}
           aria-hidden={count === null || undefined}
           className={
             "min-w-[4ch] rounded-md bg-control px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-muted-foreground " +

@@ -781,7 +781,7 @@ async function discoveryReturn(page: Page, prior: Workspace) {
     await page.getByRole("option", { name: "Exposure", exact: true }).click()
   }
   await expect(grid.getByRole("row").filter({ hasText: "Cedar" })).toContainText("9.00")
-  await button("Customize").click()
+  await button("Columns").click()
   await button("Pin Markets traded").click()
   await button("Apply layout").click()
   const editor = page.getByRole("dialog", { name: "Research columns" })

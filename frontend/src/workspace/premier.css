@@ -1211,20 +1211,149 @@
 #shell.open #rail .rail-h {
   display: block;
 }
-#workspace [data-page-heading] {
-  min-height: var(--p-title-h);
-  padding-block: 4px;
-  gap: 2px 6px;
-}
-#workspace [data-page-heading] h1 {
-  font-size: var(--p-title-size);
-  line-height: 1.24;
-  letter-spacing: -0.045em;
-  font-weight: 675;
-}
-#workspace [data-page-heading] h1 + span {
-  font-size: var(--p-meta-size);
+
+/* Premier Plus · head(), table() and shell. The workspace owns the main landmark. */
+#workspace .listHeading,
+#workspace .listHeading .headbtn,
+#workspace .listHeading .headingContext,
+#workspace #controls,
+#workspace #views,
+#workspace #tools,
+#workspace #results .identity,
+#workspace #results .person {
+  display: flex;
+  align-items: center;
   min-width: 0;
+}
+#workspace .listHeading,
+#workspace .listHeading .headbtn,
+#workspace #controls,
+#workspace #tools {
+  flex-wrap: wrap;
+}
+#workspace .listHeading .headbtn {
+  margin-inline-start: auto;
+  gap: 12px;
+}
+#workspace .listHeading .headingContext {
+  flex-shrink: 0;
+}
+#workspace #views {
+  margin-inline-end: auto;
+  max-width: 100%;
+  gap: clamp(15px, 1.45vw, 24px);
+}
+#workspace #tools {
+  max-width: 100%;
+  margin-inline-start: auto;
+  gap: 9px;
+}
+#workspace #results {
+  min-width: 0;
+}
+#workspace #foot {
+  padding-block: 4px;
+  min-height: var(--p-control-h);
+  font-size: 11.25px;
+}
+#workspace #results [data-traders] tbody th {
+  font-size: inherit;
+  font-weight: inherit;
+}
+#workspace #results [data-traders] tr:not([data-picked="true"]):hover :is(td, th[scope="row"]) {
+  background-color: var(--hover);
+}
+#workspace .listHeading {
+  min-height: var(--p-title-h);
+  gap: 10px;
+  padding-block: 4px;
+}
+#workspace #count {
+  font-weight: 590;
+  background: var(--control);
+  color: var(--muted-foreground);
+  letter-spacing: 0;
+  font-size: 11px;
+  border-radius: 5px;
+  line-height: 1.35;
+  padding: 2px 6px;
+}
+#workspace #controls[data-observation] {
+  gap: 14px;
+  min-height: 37px;
+}
+#workspace #results [data-traders] {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-weight: 535;
+  line-height: 1.3;
+  font-size: var(--p-text-size);
+}
+#workspace #results .identity {
+  gap: 5px;
+}
+#workspace #results .ord {
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+#workspace .listHeading h1 {
+  font-size: var(--p-title-size);
+  font-weight: 665;
+  letter-spacing: -0.042em;
+}
+#workspace .listHeading .title {
+  gap: 9px;
+}
+#workspace #views button {
+  font-size: var(--p-text-size);
+  letter-spacing: -0.014em;
+  gap: 6px;
+}
+#workspace #results [data-traders] thead tr {
+  background: var(--muted);
+}
+#workspace #results [data-traders] thead th {
+  font-size: var(--p-label-size);
+  letter-spacing: -0.012em;
+}
+#workspace #results [data-traders] > tbody > tr > :is(td, th) {
+  padding-block: 0;
+}
+@media (min-width: 741px) {
+  #workspace .listHeading {
+    padding-block: 2px;
+    column-gap: 8px;
+  }
+  #workspace #controls[data-observation] {
+    padding-top: 0;
+    margin-bottom: 0;
+  }
+  #workspace .listHeading button svg {
+    width: 15px;
+    height: 15px;
+  }
+  #workspace #tools {
+    column-gap: 6px;
+  }
+  #workspace .listHeading .headbtn {
+    gap: 6px;
+  }
+  @container (max-width:53rem) {
+    #workspace .listHeading {
+      gap: 0 3px;
+    }
+    #workspace .listHeading h1 + span {
+      display: none;
+    }
+    #workspace .listHeading .headbtn {
+      column-gap: 2px;
+    }
+    #workspace .listHeading .headbtn button {
+      padding-inline: 5px;
+    }
+  }
 }
 #workspace [data-market-tools] {
   min-height: 44px;
@@ -1235,80 +1364,38 @@
   padding-block: 3px;
   margin: 0 0 3px;
 }
-#workspace [data-rankings] {
-  border-inline: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--background);
-}
-#workspace [data-rankings] footer {
-  font-size: var(--p-meta-size);
-  padding-block: 4px;
-  min-height: var(--p-control-h);
-}
-#workspace [data-traders] {
-  font-size: var(--p-text-size);
-  line-height: 1.32;
-}
-#workspace [data-traders] thead tr {
-  background: var(--muted);
-}
-#workspace [data-traders] th {
-  font-weight: 500;
-  letter-spacing: -0.012em;
-  font-size: var(--p-label-size);
-}
-#workspace [data-traders] tbody tr {
-  border-color: var(--border);
-}
-#workspace [data-traders] > tbody > tr > td {
-  padding-block: 0;
-}
-#workspace [data-traders] tr:not([data-picked="true"]):hover td {
-  background-color: var(--hover);
-}
 @media (min-width: 741px) and (pointer: fine) {
   #workspace h1 {
     font-size: var(--p-title-size);
   }
   #workspace
-    :is([data-page-heading], [data-market-tools], [aria-label="Buyer research controls"])
+    :is(.listHeading, [data-market-tools], [aria-label="Buyer research controls"])
     :is(button, [role="combobox"]) {
     height: auto;
     padding-block: 4px;
     font-size: var(--p-label-size);
     line-height: 1.25;
   }
-  #workspace [data-page-heading] .pageActions button:not([aria-label])::before {
-    background-color: var(--surface);
-    border: 1px solid var(--divider);
-    border-radius: var(--p-radius);
-    padding-inline: 10px;
-    color: var(--foreground);
-  }
-  #workspace [data-page-heading] [data-ranking-controls] > div {
-    margin-inline-start: 0;
-  }
   @container density (min-width: 36rem) {
-    #workspace [data-traders] > tbody > tr > td {
+    #workspace [data-traders] > tbody > tr > :is(td, th) {
       height: var(--row-height);
     }
-    #shell.compact [data-traders] > tbody > tr > td {
+    #shell.compact [data-traders] > tbody > tr > :is(td, th) {
       height: var(--dense-row-height);
     }
     #shell.compact [data-traders] [id^="inspect-"] {
       min-height: calc(var(--dense-row-height) - 1px);
     }
   }
-  #workspace [data-traders] th {
+  #workspace [data-traders] thead th {
     padding-block: 0;
     height: var(--p-thead);
   }
-  #workspace [data-traders] th button {
+  #workspace [data-traders] thead th button {
     font-size: var(--p-label-size);
   }
   /* Keep the full input target in scan controls, including narrow tablets. */
-  #workspace [data-rankings] [data-sample-notes] {
+  #workspace #foot[data-sample-notes] {
     padding-block: 0;
   }
   #workspace [data-traders] [id^="inspect-"] {
@@ -1328,38 +1415,6 @@
   #workspace [data-traders] [role="checkbox"] {
     width: 26px;
     height: 26px;
-  }
-}
-@media (min-width: 741px) {
-  #workspace [data-page-heading] {
-    column-gap: 8px;
-  }
-  #workspace [data-page-heading]:has([data-ranking-controls="research"]) {
-    min-height: var(--p-title-h);
-    padding-block: 2px;
-  }
-  #workspace [data-observation][aria-label="Buyer research controls"] {
-    padding-top: 0;
-    margin-bottom: 0;
-  }
-  @container (max-width: 53rem) {
-    #workspace [data-page-heading]:has([data-ranking-controls="research"]) {
-      gap: 0 3px;
-    }
-    #workspace [data-page-heading]:has([data-ranking-controls="research"]) h1 + span {
-      display: none;
-    }
-    #workspace [data-page-heading] [data-ranking-controls="research"] > div,
-    #workspace .pageActions {
-      column-gap: 2px;
-    }
-    #workspace [data-page-heading] .pageActions button {
-      padding-inline: 5px;
-    }
-  }
-  #workspace [data-page-heading] button svg {
-    width: 15px;
-    height: 15px;
   }
 }
 /* Keep the visible Premier face and the product's full pointer target. */
@@ -1501,38 +1556,29 @@
   }
 }
 @media (max-width: 740px) {
-  #workspace [data-page-heading]:has([data-ranking-controls="research"]) .pageActions {
-    gap: 4px;
-    margin-inline-end: auto;
-  }
-  #workspace [data-page-heading] {
+  #workspace .listHeading {
     padding-block: 0;
     gap: 0 4px;
   }
-  #workspace [data-page-heading] h1 {
+  #workspace .listHeading h1 {
     font-size: clamp(16px, 5.25vw, 21px);
   }
-  #workspace [data-page-heading] h1 + span {
+  #workspace .listHeading h1 + span {
     display: none;
   }
-  #workspace .pageActions {
+  #workspace .headbtn {
     justify-content: space-between;
     gap: 0;
     margin-inline-start: 0;
   }
-  #workspace .pageActions button {
+  #workspace .headbtn button {
     padding-inline: 5px;
     font-size: 12px;
-  }
-  #workspace [data-page-heading] [data-ranking-controls] > div {
-    width: auto;
-    flex: auto;
-    min-width: 0;
   }
   #workspace [data-market-tools] {
     gap: 0;
   }
-  #workspace [data-rankings] td {
+  #workspace #results td {
     font-size: 12px;
   }
   #workspace [data-traders] [id^="inspect-"] b {

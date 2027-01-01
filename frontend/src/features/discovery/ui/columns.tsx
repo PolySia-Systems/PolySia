@@ -273,8 +273,10 @@ export function ColumnTools({
   count,
   mode,
   children,
+  after,
 }: {
   children: ReactNode
+  after: ReactNode
   columns: Columns
   board: Board
   count: number
@@ -293,156 +295,163 @@ export function ColumnTools({
       if (t.sort === key || (coverage(key) && !inactive(key)))
         sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
-    <div className="contents">
-      <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
-      {children}
-      <Sheet
-        open={c.open}
-        onOpenChange={(open) => {
-          if (open) c.customize(c.applied)
-          else c.close()
-        }}
-      >
-        <SheetTrigger
-          render={
-            <Button
-              variant="ghost"
-              title="Customize columns"
-              className={
-                toolbarStyle.field +
-                " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
-              }
-            />
-          }
+    <>
+      <div id="views">
+        <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
+      </div>
+      <div id="tools">
+        {children}
+        <Sheet
+          open={c.open}
+          onOpenChange={(open) => {
+            if (open) c.customize(c.applied)
+            else c.close()
+          }}
         >
-          <Columns3 aria-hidden className="text-muted-foreground" />
-          <span className="@max-[57rem]:sr-only">Customize</span>
-        </SheetTrigger>
-        <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
-          <SheetHeader>
-            <SheetTitle>Research columns</SheetTitle>
-            <SheetDescription>
-              {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
-              traders on this page. {count} visible. The address stays anchored. When space is
-              limited, only the selected metric fits beside each trader.
-            </SheetDescription>
-          </SheetHeader>
-          <FieldSet disabled={held} className="grid gap-3 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <ChoiceMenu
-                label="Sort displayed traders"
-                prefix="Order · "
-                options={sortOptions}
-                value={t.sort ?? "none"}
-                onChange={(v) => c.change({ ...t, sort: v === "none" ? null : (v as FieldId) })}
+          <SheetTrigger
+            render={
+              <Button
+                variant="ghost"
+                data-act="columns"
+                title="Customize columns"
+                aria-label="Columns"
+                className={
+                  toolbarStyle.field +
+                  " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
+                }
               />
-              {t.sort && inactive(t.sort) && (
-                <p>Original order · Need two comparable results for the same dates and terms.</p>
-              )}
-              {t.sort && !inactive(t.sort) && (
-                <Button
-                  variant="outline"
-                  onClick={() => c.change({ ...t, descending: !t.descending })}
-                >
-                  {t.descending ? "Descending" : "Ascending"}
-                </Button>
-              )}
-              <Button variant="ghost" onClick={() => c.change(preset("personal"))}>
-                Reset columns
-              </Button>
-            </div>
-            <div className="divide-y border-y">
-              {selected.map((id, i) => (
-                <EditField key={id} id={id} index={i} columns={c} />
-              ))}
-            </div>
-            {c.open &&
-              groups.map((label, i) => {
-                const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
-                return (
-                  available.length > 0 && (
-                    <div key={label}>
-                      <h3>{label}</h3>
-                      {available.map((k) => (
-                        <div
-                          key={k}
-                          className="flex flex-wrap items-center justify-between gap-x-3 py-1"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <span>{fields[k][0]}</span>
-                            <p className="text-muted-foreground text-caption">
-                              {fields[k][2]} · {coverage(k)}/{board.rows.length} available
-                            </p>
-                          </div>
-                          <Button
-                            variant="outline"
-                            aria-label={"Show " + fields[k][0]}
-                            onClick={() =>
-                              c.change({
-                                ...t,
-                                order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
-                                hidden: t.hidden.filter((x) => x !== k),
-                              })
-                            }
-                          >
-                            Show
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                )
-              })}
-          </FieldSet>
-          <div className="sticky bottom-0 border-t bg-popover py-2 grid gap-2">
-            {c.blocked && (
-              <Alert>
-                Verify the workspace before saving.
-                <Button onClick={c.refresh}>Check settings</Button>
-              </Alert>
-            )}
-            {e.error && <Alert>{e.error.message}</Alert>}
-            {e.message && <p role="status">{e.message}</p>}
-            {e.conflict && !held && (
-              <Alert>
-                Saved layout changed. {description(c.personal)}
-                <Button onClick={() => e.rebase(true)}>Keep my edit</Button>
-                <Button onClick={c.close}>Use saved layout</Button>
-              </Alert>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {e.pending ? (
-                <>
-                  <Button disabled={e.busy} onClick={e.check}>
-                    Check saved layout
-                  </Button>
-                  {e.pending.retry && (
-                    <Button variant="outline" disabled={e.busy || c.blocked} onClick={e.retry}>
-                      Retry identical layout
-                    </Button>
-                  )}
-                </>
-              ) : (
-                <>
+            }
+          >
+            <Columns3 aria-hidden className="text-muted-foreground" />
+            <span className="@max-[57rem]:sr-only">Columns</span>
+          </SheetTrigger>
+          <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
+            <SheetHeader>
+              <SheetTitle>Research columns</SheetTitle>
+              <SheetDescription>
+                {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
+                traders on this page. {count} visible. The address stays anchored. When space is
+                limited, only the selected metric fits beside each trader.
+              </SheetDescription>
+            </SheetHeader>
+            <FieldSet disabled={held} className="grid gap-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <ChoiceMenu
+                  label="Sort displayed traders"
+                  prefix="Order · "
+                  options={sortOptions}
+                  value={t.sort ?? "none"}
+                  onChange={(v) => c.change({ ...t, sort: v === "none" ? null : (v as FieldId) })}
+                />
+                {t.sort && inactive(t.sort) && (
+                  <p>Original order · Need two comparable results for the same dates and terms.</p>
+                )}
+                {t.sort && !inactive(t.sort) && (
                   <Button
-                    disabled={held || c.blocked || e.conflict}
-                    onClick={() => {
-                      mode.change(true)
-                      return c.apply()
-                    }}
+                    variant="outline"
+                    onClick={() => c.change({ ...t, descending: !t.descending })}
                   >
-                    {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
+                    {t.descending ? "Descending" : "Ascending"}
                   </Button>
-                  <Button variant="outline" disabled={held} onClick={c.close}>
-                    Cancel
-                  </Button>
-                </>
+                )}
+                <Button variant="ghost" onClick={() => c.change(preset("personal"))}>
+                  Reset columns
+                </Button>
+              </div>
+              <div className="divide-y border-y">
+                {selected.map((id, i) => (
+                  <EditField key={id} id={id} index={i} columns={c} />
+                ))}
+              </div>
+              {c.open &&
+                groups.map((label, i) => {
+                  const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
+                  return (
+                    available.length > 0 && (
+                      <div key={label}>
+                        <h3>{label}</h3>
+                        {available.map((k) => (
+                          <div
+                            key={k}
+                            className="flex flex-wrap items-center justify-between gap-x-3 py-1"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span>{fields[k][0]}</span>
+                              <p className="text-muted-foreground text-caption">
+                                {fields[k][2]} · {coverage(k)}/{board.rows.length} available
+                              </p>
+                            </div>
+                            <Button
+                              variant="outline"
+                              aria-label={"Show " + fields[k][0]}
+                              onClick={() =>
+                                c.change({
+                                  ...t,
+                                  order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
+                                  hidden: t.hidden.filter((x) => x !== k),
+                                })
+                              }
+                            >
+                              Show
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )
+                })}
+            </FieldSet>
+            <div className="sticky bottom-0 border-t bg-popover py-2 grid gap-2">
+              {c.blocked && (
+                <Alert>
+                  Verify the workspace before saving.
+                  <Button onClick={c.refresh}>Check settings</Button>
+                </Alert>
               )}
+              {e.error && <Alert>{e.error.message}</Alert>}
+              {e.message && <p role="status">{e.message}</p>}
+              {e.conflict && !held && (
+                <Alert>
+                  Saved layout changed. {description(c.personal)}
+                  <Button onClick={() => e.rebase(true)}>Keep my edit</Button>
+                  <Button onClick={c.close}>Use saved layout</Button>
+                </Alert>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {e.pending ? (
+                  <>
+                    <Button disabled={e.busy} onClick={e.check}>
+                      Check saved layout
+                    </Button>
+                    {e.pending.retry && (
+                      <Button variant="outline" disabled={e.busy || c.blocked} onClick={e.retry}>
+                        Retry identical layout
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      disabled={held || c.blocked || e.conflict}
+                      onClick={() => {
+                        mode.change(true)
+                        return c.apply()
+                      }}
+                    >
+                      {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
+                    </Button>
+                    <Button variant="outline" disabled={held} onClick={c.close}>
+                      Cancel
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        </SheetContent>
-      </Sheet>
-    </div>
+          </SheetContent>
+        </Sheet>
+        {after}
+      </div>
+    </>
   )
 }
 
@@ -467,7 +476,7 @@ export function ColumnEvidence({
       <CollapsibleContent>
         {!c.overview && <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />}
         <div className="grid divide-y text-caption">
-          {order.length === 0 && <p>Identity only. Choose a view or add measures in Customize.</p>}
+          {order.length === 0 && <p>Identity only. Choose a view or add measures in Columns.</p>}
           {order.map((k) => {
             const values = subjects.map(({ row }, index) => ({
               row,

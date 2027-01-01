@@ -287,6 +287,7 @@ function Pick({
       title={label}
     >
       <Checkbox
+        data-act="pick"
         uncheckedIcon={!disabled ? <Plus className="size-3.5" /> : undefined}
         className="size-[1.625rem] rounded-control border-border text-muted-foreground bg-transparent dark:bg-transparent group-hover:text-primary group-hover:border-primary data-checked:bg-primary dark:data-checked:bg-primary data-checked:text-primary-foreground group-hover:data-checked:text-primary-foreground"
         checked={row.getIsSelected()}
@@ -335,7 +336,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
   const pressed = useRef<{ board: Board; metric?: FieldId } | null>(null)
   return (
     <>
-      <div className="flex items-center min-w-0">
+      <div className="identity flex items-center min-w-0">
         {favorites && (
           <Button
             size="icon"
@@ -343,19 +344,39 @@ function Inspect({ row }: { row: { original: Trader } }) {
             aria-pressed={favorites.stars.has(row.original.address)}
             aria-label={"Star " + wallets.name(row.original)}
             title="Star in this tab"
-            className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
+            data-act="star"
+            className="fav relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
             onClick={() => favorites.star(row.original.address, wallets.name(row.original))}
           >
             <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
           </Button>
         )}
+        {rankOnly && (
+          <span
+            className="ord shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+            title="Rank only · Leaderboard"
+            aria-hidden
+          >
+            #{row.original.rank}
+          </span>
+        )}
+        {places && (
+          <span
+            aria-hidden
+            className="ord w-8 shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+          >
+            <Rank rank={places.get(row.original.address) ?? null} />
+          </span>
+        )}
         <Button
+          data-act="detail"
+          data-id={row.original.address}
           id={"inspect-" + row.original.address}
           aria-keyshortcuts={layout ? "ArrowLeft ArrowRight" : undefined}
           variant="plain"
           size="plain"
           className={
-            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start active:translate-none! after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
+            "person flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start active:translate-none! after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
             (layout ? "py-1 font-normal" : "")
           }
           onPointerDown={(event) => {
@@ -379,23 +400,6 @@ function Inspect({ row }: { row: { original: Trader } }) {
           }}
         >
           <span className="sr-only">Inspect</span>
-          {rankOnly && (
-            <span
-              className="shrink-0 text-center text-xs tabular-nums text-muted-foreground"
-              title="Rank only · Leaderboard"
-              aria-hidden
-            >
-              #{row.original.rank}
-            </span>
-          )}
-          {places && (
-            <span
-              aria-hidden
-              className="w-8 shrink-0 text-center text-xs tabular-nums text-muted-foreground"
-            >
-              <Rank rank={places.get(row.original.address) ?? null} />
-            </span>
-          )}
           <span className="min-w-0 flex-1">
             {layout?.hidden.includes("wallet") ? (
               <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
@@ -568,6 +572,8 @@ function fieldTitle(id: FieldId) {
       return (
         <Button
           variant="sort"
+          data-act="sort"
+          data-value={id}
           size="plain"
           className={
             "ms-auto w-full text-xs hover:underline underline-offset-4 gap-0.5 font-medium " +
@@ -1059,12 +1065,23 @@ export const Rankings = memo(function Rankings(props: Props) {
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
       >
+        {layout && !view.narrow && (
+          <colgroup>
+            {table
+              .getHeaderGroups()
+              .flatMap((group) => group.headers)
+              .map(({ column }) => (
+                <col key={column.id} style={{ width: view.style(column.id)?.width }} />
+              ))}
+          </colgroup>
+        )}
         <TableHeader className="@max-[18rem]:hidden">
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id} className="bg-muted">
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
+                  data-col={header.column.id}
                   ref={trackOrder && header.column.id === sort ? observeHeading : undefined}
                   style={view.style(header.column.id)}
                   className={
@@ -1171,27 +1188,35 @@ export const Rankings = memo(function Rankings(props: Props) {
           {table.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
+              data-row={row.id}
               data-wallet={row.id}
               data-current={row.id === active}
               data-picked={row.getIsSelected()}
               aria-current={row.id === active ? "true" : undefined}
               className="group relative isolate data-[picked=true]:bg-picked data-[picked=true]:hover:bg-picked @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
             >
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  data-reading-role={
-                    layout ? undefined : cell.column.id === board.sort ? "value" : cell.column.id
-                  }
-                  style={view.style(cell.column.id)}
-                  className={
-                    "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
-                    cellClass(cell.column.id)
-                  }
-                >
-                  <FlexRender cell={cell} />
-                </TableCell>
-              ))}
+              {row.getVisibleCells().map((cell) => {
+                const identity = !!layout && cell.column.id === "name"
+                const Cell = identity ? TableHead : TableCell
+                return (
+                  <Cell
+                    scope={identity ? "row" : undefined}
+                    data-col={cell.column.id}
+                    data-id={row.id}
+                    key={cell.id}
+                    data-reading-role={
+                      layout ? undefined : cell.column.id === board.sort ? "value" : cell.column.id
+                    }
+                    style={view.style(cell.column.id)}
+                    className={
+                      "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
+                      cellClass(cell.column.id)
+                    }
+                  >
+                    <FlexRender cell={cell} />
+                  </Cell>
+                )
+              })}
             </TableRow>
           ))}
         </TableBody>

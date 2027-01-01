@@ -40,7 +40,7 @@ export function Identity({
             : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
       />
-      <span className="grid min-w-0 gap-0.5 text-start">
+      <span className="who grid min-w-0 gap-0.5 text-start">
         <b
           dir="auto"
           title={name}

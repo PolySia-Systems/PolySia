@@ -2,7 +2,7 @@
 
 ## Overview
 
-Operate. Refine the approved hierarchy, density and palette in place. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
+Premier Plus is the approved source of the workspace hierarchy, layout, density and palette. Transfer its structure and styles directly. Bind the existing state, typed operations and protections to those elements. Preserve operability and keyboard access. Retire each superseded presentation at the same boundary. Check the compiled output against the approved source using equivalent inputs. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
 
 ## Colors
 

@@ -1,7 +1,7 @@
 import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { useLayoutEffect, useRef, useState } from "react"
-import { PageHeading, PageTools, matchesList } from "@/workspace/page-tools"
+import { PageHeading, ListHeader, matchesList } from "@/workspace/page-tools"
 import {
   Bookmark as BookmarkIcon,
   ArrowUpRight,
@@ -151,7 +151,7 @@ export default function Library({
   return (
     <div hidden={!active}>
       {active && (
-        <PageTools
+        <ListHeader
           focusSearch={focusSearch}
           end={
             <>
