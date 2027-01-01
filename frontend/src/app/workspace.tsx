@@ -269,7 +269,10 @@ export function Workspace({ preferences, theme, target, active }: Props) {
             value={query}
             {...text.field(search)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") submit()
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                submit()
+              }
               if (e.key === "Escape") {
                 e.preventDefault()
                 if (query) search("")
@@ -328,6 +331,7 @@ export function Workspace({ preferences, theme, target, active }: Props) {
           />
           {active ? (
             <Attention
+              post={owner.post}
               masked={masked}
               show={dialog === "alerts"}
               open={() => open("alerts")}
@@ -498,7 +502,9 @@ export function Workspace({ preferences, theme, target, active }: Props) {
                 ))}
               </section>
             )}
-            {route === "library" && <Library build={(t) => go("builder", t)} />}
+            <div hidden={route !== "library"}>
+              <Library active={route === "library"} build={(t) => go("builder", t)} />
+            </div>
             {!recovery && prefs && (
               <div hidden={route !== "builder"}>
                 <Builder
@@ -549,14 +555,12 @@ export function Workspace({ preferences, theme, target, active }: Props) {
                 />
               </div>
             )}
-            {route === "operations" && (
-              <Operations
-                masked={masked}
-                active
-                reduced={prefs?.refresh === "reduced"}
-                installed={active}
-              />
-            )}
+            <Operations
+              masked={masked}
+              active={route === "operations"}
+              reduced={prefs?.refresh === "reduced"}
+              installed={active}
+            />
             {visit.current.expired && (
               <p role="alert">
                 This visit expired. Reopen the original selection before making changes.
@@ -564,7 +568,7 @@ export function Workspace({ preferences, theme, target, active }: Props) {
             )}
           </div>
         </section>
-        {!recovery && prefs && (
+        {prefs && (
           <Discovery
             mobile={dimensions.w < 741}
             save={library.save}
@@ -599,7 +603,10 @@ export function Workspace({ preferences, theme, target, active }: Props) {
             <input
               id="public-query"
               onKeyDown={(e) => {
-                if (e.key === "Enter") submit()
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  submit()
+                }
               }}
               aria-label="Public name or wallet"
               value={query}

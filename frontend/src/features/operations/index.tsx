@@ -45,9 +45,39 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
       >
         {l.notice}
       </Feedback>
+      <p>
+        Only the operator on the verified host can grant this tab five minutes to change
+        installation-wide public read limits. This grants no spending permission.
+      </p>
+      {l.fingerprint ? (
+        <>
+          <Pair label="Public tab fingerprint">
+            <code>{l.fingerprint}</code>
+          </Pair>
+          <p>On the matching host, run the following command and refresh limits.</p>
+          <code>python3 tools/ops.py reads authorize --fingerprint {l.fingerprint}</code>
+        </>
+      ) : (
+        <p role="alert">Tab fingerprint unavailable. Check the trusted connection.</p>
+      )}
+      <Pair label="Tab access">
+        {!l.state
+          ? "Unverified"
+          : l.state.permitted
+            ? "Authorized"
+            : "Authorization required or expired"}
+      </Pair>
       {l.state && (
         <>
           <Pair label="Revision">{l.state.revision}</Pair>
+          <Pair label="Public read status">
+            {l.state.held ? "Held" : "Available"} · {l.state.reason}
+          </Pair>
+          <Pair label="Worker revision">{l.state.applied ?? "Unverified"}</Pair>
+          <p>
+            Leave a field empty to use its default. Maximum {l.state.maximum.concurrency} concurrent
+            reads and {l.state.maximum.budget} units per {l.state.window_ms / 1000} seconds.
+          </p>
           <Pair label="Current limits">
             {l.state.effective.concurrency} concurrent · {l.state.effective.budget} units
           </Pair>
@@ -63,6 +93,7 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
               unit={k === "budget" ? "units" : "reads"}
               placeholder="Default"
               value={l.draft!.values[k]}
+              disabled={!l.allowed || !!l.unknown || l.submit.isPending || l.check.isPending}
               aria-invalid={l.invalid(k)}
               onChange={(e) => l.update(k, e.target.value)}
             />
@@ -83,7 +114,12 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
           </Button>
           <Button
             disabled={
-              !l.edit || fields.some(l.invalid) || l.stale || l.submit.isPending || !l.state
+              !l.edit ||
+              fields.some(l.invalid) ||
+              l.stale ||
+              l.submit.isPending ||
+              !l.allowed ||
+              l.status.isFetching
             }
             onClick={() => void l.submit.run(!!l.review)}
           >
@@ -91,7 +127,16 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
           </Button>
         </div>
       )}
-      {l.review && <Evidence title="Proposed limits and effective change" value={l.review} />}
+      {l.review && (
+        <>
+          <Pair label="Reviewed change">
+            Concurrency {l.review.after.concurrency ?? "Default"} · Budget{" "}
+            {l.review.after.budget ?? "Default"} · Revision {l.review.resulting_revision}
+          </Pair>
+          <Pair label="Request">{l.review.request.reference}</Pair>
+          <Evidence title="Proposed limits and effective change" value={l.review} />
+        </>
+      )}
     </Panel>
   )
 }
@@ -127,6 +172,11 @@ export function Operations({
   const close = () => {
     stage(undefined)
     select(undefined)
+  }
+  if (!active) {
+    if (change || action) close()
+    if (reviewed) identify(undefined)
+    return null
   }
   return (
     <>

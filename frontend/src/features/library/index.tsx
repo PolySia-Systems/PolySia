@@ -4,8 +4,9 @@ import { Evidence } from "@/components/evidence"
 import { savedTarget, type Target } from "@/domain/target"
 import { useSaved, useBookmark, type Saved } from "./state/use-library"
 type Build = (t: Target) => void
-function Bookmark({ record, build }: { record: Saved; build: Build }) {
+function Bookmark({ record, build, visible }: { record: Saved; build: Build; visible: boolean }) {
   const b = useBookmark(record)
+  if (!visible) return null
   return (
     <Panel title={record.name + " · Revision " + record.revision}>
       <code>{record.address}</code>
@@ -32,11 +33,13 @@ function Bookmark({ record, build }: { record: Saved; build: Build }) {
       )}
       <div className="dataGrid">
         <Field
+          disabled={b.busy || !!b.pending}
           label="Label"
           value={b.input.label ?? ""}
           {...b.text.field((label) => b.update({ label }))}
         />
         <Field
+          disabled={b.busy || !!b.pending}
           label="Research note"
           value={b.input.note ?? ""}
           {...b.text.field((note) => b.update({ note }))}
@@ -45,6 +48,7 @@ function Bookmark({ record, build }: { record: Saved; build: Build }) {
       <label className="tick">
         <input
           type="checkbox"
+          disabled={b.busy || !!b.pending}
           checked={b.input.visible}
           onChange={(e) => b.update({ visible: e.target.checked })}
         />
@@ -53,14 +57,23 @@ function Bookmark({ record, build }: { record: Saved; build: Build }) {
       <Feedback busy={b.busy} error={b.error}>
         {b.text.warning || b.message}
       </Feedback>
-      {b.conflict && (
+      {b.conflict && !b.pending && (
         <p role="alert">
           This record changed. <Button onClick={() => b.rebase(false)}>Use latest values</Button>
           <Button onClick={() => b.rebase(true)}>Review my changes</Button>
         </p>
       )}
       {b.pending ? (
-        <Button onClick={() => void b.check()}>Check saved record</Button>
+        <>
+          <Button disabled={b.busy} onClick={() => void b.check()}>
+            Check saved record
+          </Button>
+          {b.pending.retry && !b.conflict && (
+            <Button disabled={b.busy} onClick={() => void b.retry()}>
+              Retry identical changes
+            </Button>
+          )}
+        </>
       ) : (
         <Button
           disabled={!b.changed || b.busy || b.conflict || !!b.text.warning}
@@ -72,8 +85,8 @@ function Bookmark({ record, build }: { record: Saved; build: Build }) {
     </Panel>
   )
 }
-export function Library({ build }: { build: Build }) {
-  const saved = useSaved()
+export function Library({ active, build }: { active: boolean; build: Build }) {
+  const saved = useSaved(active)
   const [archived, show] = useState(false)
   const rows = saved.data?.filter((s) => s.visible !== archived)
   return (
@@ -93,8 +106,14 @@ export function Library({ build }: { build: Build }) {
           <p>Open a trader in Discovery and check their standing to save dated evidence.</p>
         </Panel>
       )}
-      {!saved.error &&
-        rows?.map((r) => <Bookmark key={r.family + r.address} record={r} build={build} />)}
+      {saved.data?.map((r) => (
+        <Bookmark
+          key={r.family + r.address}
+          record={r}
+          build={build}
+          visible={active && !saved.error && r.visible !== archived}
+        />
+      ))}
     </>
   )
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { createHash } from "node:crypto"
 import { sample } from "./observations.ts"
 
 test.use({ baseURL: sample })
@@ -48,6 +49,7 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
     missing: false,
     expired: false,
     short: false,
+    blocked: 0,
     scan: "gap",
     version: 1,
     writes: [] as string[],
@@ -168,7 +170,7 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
           restriction: state.control.state,
           priority: isPending ? pending : null,
           connections: 2,
-          blocked: 0,
+          blocked: state.blocked,
           observed: new Date(now).toISOString(),
           supervised: 0,
         },
@@ -450,4 +452,158 @@ test("sale reviews bind one of two same-asset openings and expire on a changed r
   state.version++
   await expect(dialog).toHaveCount(0, { timeout: 8000 })
   expect(state.writes).toEqual(["order-review", "order-review"])
+})
+
+test("operator fingerprint, expiry and holds guard the preview and reconcile a dropped apply reply", async ({
+  page,
+}) => {
+  await isolated(page, "sales")
+  const before = { concurrency: null, budget: null },
+    maximum = { concurrency: 4, budget: 20 }
+  let permitted = false,
+    held = false,
+    applied = false,
+    fingerprint = ""
+  const requests: { reference: string; change: { concurrency: number } }[] = []
+  const release = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>()
+  await page.route("**/api/read-*", async (route) => {
+    const req = route.request()
+    const digest = createHash("sha256").update(req.headers()["x-polysia-tab"]).digest("hex")
+    fingerprint ||= digest
+    expect(digest).toBe(fingerprint)
+    const respond = (json: unknown) =>
+      route.fulfill({ headers: { "X-PolySia-Installation": installation }, json })
+    if (req.url().endsWith("/read-limits"))
+      return respond({
+        applied: 1,
+        deliveries: [],
+        recent: [],
+        lifetime,
+        revision: applied ? 2 : 1,
+        maximum,
+        requested: applied ? { concurrency: 2, budget: null } : before,
+        effective: applied ? { ...maximum, concurrency: 2 } : maximum,
+        permitted,
+        held,
+        unresolved: 0,
+        outstanding: 0,
+        spent: 0,
+        reserved_units: 0,
+        protected_spent: 0,
+        protected_active: 0,
+        next_unit_ms: null,
+        window_ms: 10000,
+        observed_ms: Date.now(),
+        reason: held ? "draining" : "automatic",
+        routes: [],
+      })
+    const body = req.postDataJSON()
+    requests.push(body)
+    if (requests.length === 1) {
+      started.resolve()
+      await release.promise
+    }
+    if (req.url().endsWith("/read-apply")) {
+      expect(requests.length).toBe(4)
+      applied = true
+      return route.abort()
+    }
+    return respond({
+      before,
+      after: body.change,
+      request: body,
+      committed: applied,
+      resulting_revision: 2,
+      authority: uuid(21),
+    })
+  })
+  await enter(page)
+  await link(page, "Command Center").click()
+  const panel = page
+    .locator("section.wpanel")
+    .filter({ has: page.getByRole("heading", { name: "Read limits", exact: true }) })
+  const concurrency = panel.getByLabel(/^Concurrency/)
+  const preview = action(page, "Preview limits"),
+    apply = action(page, "Apply reviewed limits")
+  const refresh = async () => action(page, "Refresh limits").click()
+  await expect(panel).toContainText("Authorization required or expired")
+  await expect(panel).toContainText(
+    "python3 tools/ops.py reads authorize --fingerprint " + fingerprint
+  )
+  await expect(concurrency).toBeDisabled()
+  await expect(preview).toBeDisabled()
+  held = permitted = true
+  await refresh()
+  await expect(panel).toContainText("Held · draining")
+  await expect(concurrency).toBeDisabled()
+  held = false
+  await refresh()
+  await concurrency.fill("3")
+  await preview.click()
+  try {
+    await started.promise
+    await expect(concurrency).toBeDisabled()
+    await expect(preview).toBeDisabled()
+  } finally {
+    release.resolve()
+  }
+  await expect(apply).toBeEnabled()
+  await concurrency.fill("2")
+  await expect(apply).toHaveCount(0)
+  await preview.click()
+  await expect(panel).toContainText("Concurrency 2 · Budget Default")
+  permitted = false
+  await refresh()
+  await expect(concurrency).toBeDisabled()
+  await expect(apply).toHaveCount(0)
+  permitted = true
+  await refresh()
+  await preview.click()
+  await apply.click()
+  await expect(panel).toContainText("Outcome unknown")
+  await expect(concurrency).toBeDisabled()
+  await link(page, "Settings").click()
+  await link(page, "Command Center").click()
+  await expect(concurrency).toBeDisabled()
+  await action(page, "Check original change").click()
+  await expect(panel).toContainText("Confirmed original change at revision 2")
+  await expect(panel).toContainText("Worker revision1")
+  await expect(panel).toContainText("Current limits2 concurrent")
+  expect(requests).toHaveLength(5)
+  expect(requests[0].change.concurrency).toBe(3)
+  expect(requests[2].change.concurrency).toBe(2)
+  expect(new Set(requests.slice(0, 3).map((r) => r.reference)).size).toBe(3)
+  expect(requests.slice(3)).toEqual([requests[2], requests[2]])
+})
+
+test("account and system notices follow preferences while risk warnings remain visible", async ({
+  page,
+}) => {
+  const state = await isolated(page, "sales")
+  await enter(page)
+  const toast = page.locator("#toast")
+  const refresh = async (name: string, blocked: number, restriction: string) => {
+    await action(page, name).click()
+    state.blocked = blocked
+    state.control.state = restriction
+    await action(page, "Refresh alerts").click()
+    const alert = page.getByRole("dialog")
+    await expect(alert).toContainText("Blocked accounts" + blocked)
+    await expect(alert).toContainText("Send control" + restriction)
+    await page.keyboard.press("Escape")
+  }
+  await refresh("Account alerts", 1, "open")
+  await expect(toast).toContainText("Account or order status changed")
+  await refresh("Accounts blocked", 1, "halted")
+  await expect(toast).toContainText("Send control or supervision changed")
+  await link(page, "Settings").click()
+  await page.getByLabel("Account updates").uncheck()
+  await page.getByLabel("System updates").uncheck()
+  await expect(toast).toHaveCount(0)
+  await refresh("Accounts blocked", 0, "halted")
+  await expect(action(page, "Account alerts")).toBeVisible()
+  await refresh("Account alerts", 1, "entries_paused")
+  await expect(action(page, "Accounts blocked")).toBeVisible()
+  await expect(toast).toHaveCount(0)
 })

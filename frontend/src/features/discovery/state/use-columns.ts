@@ -115,8 +115,7 @@ export function useColumns(
   const blocked = !now || disputedPreferences(client)
   const change = (input: TableLayout) => editor.change({ ...editor.input, key: layoutKey(input) })
   function close() {
-    if (editor.busy || editor.pending) return
-    editor.reset()
+    if (!editor.busy && !editor.pending) editor.reset()
     setOpen(false)
   }
   return {

@@ -1359,6 +1359,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       daily: Array(14).fill("250000"),
     }
     phase = "window boundaries"
+    const { comparisonPlot, differenceText } = await server.ssrLoadModule(
+      "/src/features/discovery/state/series.ts"
+    )
     const showWindows = (patch = {}, duration = false, period = 14, common = {}) => {
       const copies = [
         { ...closed, ...common },
@@ -1376,6 +1379,14 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       const report = {
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
+      }
+      if (duration === "plot" || duration === "omit") {
+        return comparisonPlot(
+          group.map((row, i) => ({ row: { ...row, name: ["North", "South"][i] }, board: report })),
+          { results: new Map() },
+          { plot: "copy", omit: duration === "omit" },
+          false
+        )
       }
       if (duration === "basis") {
         assert.equal(simulationBasis(report, [], false).label, "Unavailable")
@@ -1457,6 +1468,25 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(showWindows({ interrupted: true }, true), undefined)
     assert.equal(showWindows()?.[0].total, "3.50")
     assert.equal(showWindows()?.[1].without, "3.25")
+    const pair = { daily: closed.daily.with(7, "500000") }
+    const original = showWindows(pair, "plot")
+    const omitted = showWindows(pair, "omit")
+    assert.equal(original.dates.length, 15)
+    assert.deepEqual(
+      original.lines.map((line) => differenceText(line.values.at(-1))),
+      ["3.50", "3.75"]
+    )
+    assert.deepEqual(
+      omitted.lines.map((line) => line.omitted),
+      [0, 7]
+    )
+    assert.deepEqual(
+      omitted.lines.map((line) => differenceText(line.values.at(-1))),
+      ["3.25", "3.25"]
+    )
+    assert.equal(showWindows({ capital: "1" }, "plot"), undefined)
+    assert.equal(showWindows({ run: closed.run }, "omit"), undefined)
+    assert.equal(showWindows({ daily: closed.daily.with(7, null) }, "omit"), undefined)
     for (const patch of [
       { capital: "1" },
       { run: closed.run },

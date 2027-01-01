@@ -17,6 +17,35 @@ async function commit(page: Page, name: string, operation: string) {
   expect(reply.ok(), operation + " confirmed by installed service").toBe(true)
   return reply.json()
 }
+// Interrupt only the first delivery. Its readback and subsequent retry reach the installed API.
+async function interrupt(
+  page: Page,
+  operation: string,
+  start: string,
+  retry: string,
+  revisit?: () => Promise<void>
+) {
+  const url = "**/api/" + operation
+  let request: string | null = null
+  await page.route(
+    url,
+    (route) => {
+      if (route.request().method() !== "POST") return route.continue()
+      request = route.request().postData()
+      return route.abort()
+    },
+    { times: 1 }
+  )
+  await button(page, start).click()
+  if (revisit) await revisit()
+  const repeated = page.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/" + operation
+  )
+  const result = await commit(page, retry, operation)
+  expect(request).toBeTruthy()
+  expect((await repeated).postData()).toBe(request)
+  return result
+}
 test.beforeEach(async ({ page }) => {
   await page.goto("/")
   await expect(page.getByRole("heading", { name: "Trader discovery" })).toBeVisible()
@@ -42,7 +71,10 @@ test("a verified standing leads to a recovered draft without duplicate writes", 
   await expect(dialog.getByRole("alert")).toBeVisible()
   await expect(button(page, "Save to Library")).toHaveCount(0)
   await button(page, "Check standing").click()
-  await commit(page, "Save to Library", "selection")
+  await interrupt(page, "selection", "Save to Library", "Retry identical save", async () => {
+    await expect(button(page, "Retry identical save")).toBeEnabled()
+    await button(page, "Check saved research").click()
+  })
   await expect(button(page, "Saved")).toBeVisible()
   await page.keyboard.press("Escape")
   await page.getByRole("link", { name: "Builder", exact: true }).click()
@@ -155,8 +187,32 @@ test("private notes, visibility, defaults and pinned buyer evidence survive a re
 }) => {
   await page.getByRole("link", { name: "Library", exact: true }).click()
   const note = page.getByLabel("Research note")
+  const navigate = async (label: string) =>
+    page.getByRole("link", { name: label, exact: true }).click()
+  const roundTrip = async () => {
+    await navigate("Command Center")
+    await expect(button(page, "Refresh limits")).toBeVisible()
+    await navigate("Library")
+    await button(page, "Show archived").click()
+    await expect(note).toHaveCount(0)
+    await button(page, "Show current").click()
+    await expect(note).toHaveValue("Synthetic research note")
+  }
+  await note.fill("Synthetic research note")
+  await roundTrip()
+  await page.route("**/api/workspace", (route) => route.abort(), { times: 1 })
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await button(page, "Retry workspace").click()
+  await navigate("Library")
+  await expect(note).toHaveValue("Synthetic research note")
+  await interrupt(page, "selection-edit", "Save changes", "Retry identical changes", async () => {
+    await expect(button(page, "Retry identical changes")).toBeEnabled()
+    await roundTrip()
+    await expect(note).toBeDisabled()
+    await button(page, "Check saved record").click()
+  })
+  await expect(note).toBeEditable()
   for (const [text, visible] of [
-    ["Synthetic research note", true],
     ["Synthetic research note", false],
     ["Synthetic local edit", true],
     ["Synthetic local edit", false],
@@ -180,13 +236,37 @@ test("private notes, visibility, defaults and pinned buyer evidence survive a re
   await expect(page.getByText(/Workspace defaults · Revision 1/)).toBeVisible()
   await page.getByRole("link", { name: "Discovery", exact: true }).click()
   await button(page, "Research tools").click()
-  const result = await commit(page, "Start research", "explore-sample")
+  const result = await interrupt(
+    page,
+    "explore-sample",
+    "Start research",
+    "Retry identical research request",
+    async () => {
+      await expect(button(page, "Check original request")).toBeEnabled()
+      await expect(button(page, "Retry identical research request")).toHaveCount(0)
+      await expect(button(page, "Start research")).toBeDisabled()
+      const original = page.waitForResponse(
+        (r) => r.request().method() === "GET" && r.url().includes("/api/explore-sample?reference=")
+      )
+      await button(page, "Check original request").click()
+      expect((await original).status()).toBe(404)
+    }
+  )
   expect(result.sample.buyers[0].address).toBe(third)
   await page.keyboard.press("Escape")
   await expect(page.locator("tbody")).toContainText("Cedar")
   await button(page, "Columns").click()
   await page.getByLabel("Pin beside trader").selectOption("markets")
-  await commit(page, "Apply columns", "settings")
+  await interrupt(page, "settings", "Apply columns", "Retry identical settings", async () => {
+    await expect(button(page, "Retry identical settings")).toBeEnabled()
+    await button(page, "Close and keep request").click()
+    await navigate("Command Center")
+    await expect(button(page, "Refresh limits")).toBeVisible()
+    await navigate("Discovery")
+    await button(page, "Columns").click()
+    await expect(page.getByLabel("Pin beside trader")).toBeDisabled()
+    await button(page, "Check saved settings").click()
+  })
   await expect(page.getByRole("dialog")).toContainText("Saved. Confirmed revision 2")
   await page.keyboard.press("Escape")
 })

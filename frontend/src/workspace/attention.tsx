@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { download } from "@/platform/format/download"
 import { useOverview } from "@/platform/preferences/attention"
 import { Button, Modal, Pair } from "@/components/controls"
@@ -6,6 +6,7 @@ import { Evidence } from "@/components/evidence"
 import { Icon } from "@/components/icons"
 
 export function Attention({
+  post,
   masked,
   show,
   open,
@@ -13,6 +14,7 @@ export function Attention({
   accounts,
   operations,
 }: {
+  post: (topic: "orders" | "service", message: string) => void
   masked: boolean
   show: boolean
   open: () => void
@@ -26,6 +28,28 @@ export function Attention({
   const state = a.record?.snapshot
   const pending = state?.priority
   const restriction = state?.restriction ?? a.fallback?.state
+  const before = useRef<{ lifetime: string; accounts: string; service: string } | undefined>(
+    undefined
+  )
+  const accountsKey =
+    state &&
+    JSON.stringify([
+      state.connections,
+      state.blocked,
+      state.priority?.intent,
+      state.priority?.status,
+    ])
+  const serviceKey = state && JSON.stringify([state.restriction, state.supervised])
+  useEffect(() => {
+    if (!state || !accountsKey || !serviceKey) return
+    const prior = before.current
+    before.current = { lifetime: state.lifetime, accounts: accountsKey, service: serviceKey }
+    if (prior?.lifetime !== state.lifetime || masked) return
+    if (prior.accounts !== accountsKey)
+      post("orders", "Account or order status changed. Review Account alerts.")
+    if (prior.service !== serviceKey)
+      post("service", "Send control or supervision changed. Check Command Center.")
+  }, [accountsKey, serviceKey, masked, post, state])
   const warning = !!pending || a.pendingUnverified || a.readEnding || !!state?.blocked
   const message = pending
     ? "Order requires attention"
@@ -137,9 +161,6 @@ export function Attention({
               )}
             </>
           )}
-          <Button disabled={a.checking} onClick={() => void a.refresh()}>
-            Refresh status
-          </Button>
         </Modal>
       )}
     </>

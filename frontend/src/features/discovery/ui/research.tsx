@@ -141,69 +141,81 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
         Bound the public reads and duration. Recorded copies are simulations and cannot place
         orders.
       </p>
-      <div className="wflex">
-        {(["units", "cycles", "minutes"] as const).map((field, i) => (
-          <Field
-            key={field}
-            label={["Read attempts", "Checks", "Minutes"][i]}
-            type="number"
-            min={1}
-            value={limits[field]}
-            onChange={(e) => d.setLimits({ ...limits, [field]: Number(e.target.value) })}
-          />
+      <fieldset disabled={pending || !!d.uncertain} style={{ border: 0, padding: 0, minWidth: 0 }}>
+        <div className="wflex">
+          {(["units", "cycles", "minutes"] as const).map((field, i) => (
+            <Field
+              key={field}
+              label={["Read attempts", "Checks", "Minutes"][i]}
+              type="number"
+              min={1}
+              value={limits[field]}
+              onChange={(e) => d.setLimits({ ...limits, [field]: Number(e.target.value) })}
+            />
+          ))}
+        </div>
+        {(["enrich", "settlements"] as const).map((key, i) => (
+          <label className="tick" key={key}>
+            <input
+              type="checkbox"
+              checked={limits[key]}
+              onChange={() => d.setLimits({ ...limits, [key]: !limits[key] })}
+            />
+            {["Include dated history", "Check market outcomes"][i]}
+          </label>
         ))}
-      </div>
-      {(["enrich", "settlements"] as const).map((key, i) => (
-        <label className="tick" key={key}>
+        <label className="tick">
           <input
             type="checkbox"
-            checked={limits[key]}
-            onChange={() => d.setLimits({ ...limits, [key]: !limits[key] })}
+            checked={!!trial}
+            disabled={!status}
+            onChange={() => {
+              if (trial) d.setTrial()
+              else {
+                d.setLimits({ ...limits, ...trialOptions })
+                d.setTrial({
+                  max_runs: 3,
+                  policy: "hold_to_resolution",
+                  budget_usd: "",
+                  entry_usd: "",
+                })
+              }
+            }}
           />
-          {["Include dated history", "Check market outcomes"][i]}
+          Test copies on supplied recordings · Hold to resolution
         </label>
-      ))}
-      <label className="tick">
-        <input
-          type="checkbox"
-          checked={!!trial}
-          disabled={!status}
-          onChange={() => {
-            if (trial) d.setTrial()
-            else {
-              d.setLimits({ ...limits, ...trialOptions })
-              d.setTrial({
-                max_runs: 3,
-                policy: "hold_to_resolution",
-                budget_usd: "",
-                entry_usd: "",
-              })
-            }
-          }}
-        />
-        Test copies on supplied recordings · Hold to resolution
-      </label>
-      {trial && (
-        <div className="wflex">
-          <Field
-            label="Simulated budget"
-            unit="USD"
-            value={trial.budget_usd}
-            onChange={(e) => d.setTrial({ ...trial, budget_usd: e.target.value })}
-          />
-          <Field
-            label="Per entry"
-            unit="USD"
-            value={trial.entry_usd}
-            onChange={(e) => d.setTrial({ ...trial, entry_usd: e.target.value })}
-          />
-          <Field
-            label="Maximum runs"
-            type="number"
-            value={trial.max_runs}
-            onChange={(e) => d.setTrial({ ...trial, max_runs: Number(e.target.value) })}
-          />
-        </div>
+        {trial && (
+          <div className="wflex">
+            <Field
+              label="Simulated budget"
+              unit="USD"
+              value={trial.budget_usd}
+              onChange={(e) => d.setTrial({ ...trial, budget_usd: e.target.value })}
+            />
+            <Field
+              label="Per entry"
+              unit="USD"
+              value={trial.entry_usd}
+              onChange={(e) => d.setTrial({ ...trial, entry_usd: e.target.value })}
+            />
+            <Field
+              label="Maximum runs"
+              type="number"
+              value={trial.max_runs}
+              onChange={(e) => d.setTrial({ ...trial, max_runs: Number(e.target.value) })}
+            />
+          </div>
+        )}
+      </fieldset>
+      {d.directoryFailed ? (
+        <p role="alert">
+          Research access unverified. Refresh before starting or changing a search.
+        </p>
+      ) : (
+        status &&
+        !status.can_start && (
+          <p>New research unavailable. Check existing searches and read capacity.</p>
+        )
       )}
       <Feedback busy={pending} error={d.error} retry={() => void d.refresh()}>
         {d.limitIssue || d.assessment?.budget || d.assessment?.entry}
@@ -211,7 +223,12 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
       <Button
         className="btn primary"
         disabled={
-          !status || pending || !!d.uncertain || !!d.limitIssue || (!!trial && !d.assessment?.plan)
+          !status?.can_start ||
+          d.directoryFailed ||
+          pending ||
+          !!d.uncertain ||
+          !!d.limitIssue ||
+          (!!trial && !d.assessment?.plan)
         }
         onClick={() => void d.scan()}
       >
@@ -220,7 +237,20 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
       {d.uncertain && (
         <p role="alert">
           Result unknown. Check the original request before starting again.{" "}
-          {d.retry && <Button onClick={() => void d.retry?.()}>Check original</Button>}
+          <code>{d.uncertain.reference}</code>
+          <Button
+            disabled={pending}
+            onClick={() => {
+              if (d.uncertain) void d.check(d.uncertain.reference)
+            }}
+          >
+            Check original request
+          </Button>
+          {d.retry && (
+            <Button disabled={pending} onClick={() => void d.retry?.()}>
+              Retry identical research request
+            </Button>
+          )}
         </p>
       )}
       {status?.history.length ? (
@@ -243,7 +273,7 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
           </div>
           <div className="wflex">
             <Button
-              disabled={!g.available || pending}
+              disabled={!g.available || pending || !!d.uncertain}
               onClick={() => {
                 void d.check(g.search)
                 close()
@@ -255,7 +285,7 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
               action === "stop" || action === "resume" ? (
                 <Button
                   key={action}
-                  disabled={pending}
+                  disabled={pending || !!d.uncertain || d.directoryFailed}
                   onClick={() => void d.change(action, g.search, g.generation)}
                 >
                   {action === "stop" ? "Stop" : "Resume"}
@@ -263,7 +293,13 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
               ) : action === "limit" ? (
                 <Button
                   key={action}
-                  disabled={pending || !/^\d+$/.test(limit)}
+                  disabled={
+                    pending ||
+                    !!d.uncertain ||
+                    d.directoryFailed ||
+                    !/^[1-9]\d*$/.test(limit) ||
+                    !Number.isSafeInteger(Number(limit))
+                  }
                   onClick={() => void d.limit(g.search, g.generation, Number(limit))}
                 >
                   Apply ceiling
@@ -304,8 +340,8 @@ export function Configure({ columns: c }: { columns: Columns }) {
       close={c.close}
       actions={
         <>
-          <Button onClick={c.close} disabled={!!editor.pending || editor.busy}>
-            Cancel
+          <Button onClick={c.close}>
+            {editor.pending || editor.busy ? "Close and keep request" : "Cancel"}
           </Button>
           <Button
             className="btn primary"
@@ -322,6 +358,7 @@ export function Configure({ columns: c }: { columns: Columns }) {
         Pin beside trader{" "}
         <select
           className="wselect"
+          disabled={editor.busy || !!editor.pending}
           value={staged.pinned ?? ""}
           onChange={(e) =>
             c.change({ ...staged, pinned: ids.find((id) => id === e.target.value) ?? null })
@@ -342,7 +379,13 @@ export function Configure({ columns: c }: { columns: Columns }) {
           <input
             type="checkbox"
             checked={!staged.hidden.includes(id)}
-            disabled={id === "wallet" || staged.pinned === id || staged.sort === id}
+            disabled={
+              editor.busy ||
+              !!editor.pending ||
+              id === "wallet" ||
+              staged.pinned === id ||
+              staged.sort === id
+            }
             onChange={(e) =>
               c.change({
                 ...staged,
@@ -358,8 +401,19 @@ export function Configure({ columns: c }: { columns: Columns }) {
       <Feedback error={editor.error} busy={editor.busy}>
         {editor.message}
       </Feedback>
-      {editor.pending && <Button onClick={() => void editor.check()}>Check saved settings</Button>}
-      {editor.conflict && <Button onClick={editor.reset}>Use current settings</Button>}
+      {editor.pending && (
+        <Button disabled={editor.busy} onClick={() => void editor.check()}>
+          Check saved settings
+        </Button>
+      )}
+      {editor.pending?.retry && !editor.conflict && (
+        <Button disabled={editor.busy || c.blocked} onClick={() => void editor.retry()}>
+          Retry identical settings
+        </Button>
+      )}
+      {!editor.pending && editor.conflict && (
+        <Button onClick={editor.reset}>Use current settings</Button>
+      )}
     </Modal>
   )
 }

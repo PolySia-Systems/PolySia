@@ -100,6 +100,7 @@ export function useFollowerPair(addresses: string[]) {
     dates,
     results,
     compatible,
+    reset: () => request(undefined),
     check: (proposed: Dates) => request({ addresses, dates: proposed }),
   }
 }

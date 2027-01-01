@@ -45,7 +45,10 @@ export function useLimits(active: boolean) {
       },
     })
   const stale = !!edit && (edit.revision !== state?.revision || edit.lifetime !== state?.lifetime)
+  const allowed = active && !!state?.permitted && !state.held && !stale && !!key.data
+  if (review && !allowed) show(undefined)
   function update(k: Key, value: string) {
+    if (!allowed || submit.isPending || unknown) return
     show(undefined)
     say("")
     if (draft) set({ ...draft, values: { ...draft.values, [k]: value } })
@@ -74,8 +77,7 @@ export function useLimits(active: boolean) {
     } else say("No matching commit yet. A request may still be in flight. Do not repeat it.")
   })
   const submit = useAction(async (commit: boolean) => {
-    if (!draft || !state?.permitted || state.held || stale || fields.some(invalid) || unknown)
-      return
+    if (!draft || !allowed || status.isFetching || fields.some(invalid) || unknown) return
     const body = review?.request ?? {
       lifetime: draft.lifetime,
       reference: crypto.randomUUID(),
@@ -117,6 +119,7 @@ export function useLimits(active: boolean) {
     unknown,
     check,
     notice,
+    allowed,
     fingerprint: key.data,
     status,
     discard: () => {

@@ -40,7 +40,12 @@ export function useOwnerAccess() {
   const [closing, close] = useState(false)
   const [soon, warn] = useState(false)
   const [notice, show] = useState<{ topic: Topic; message: string }>()
-  const post = useCallback((topic: Topic, message: string) => show({ topic, message }), [])
+  const post = useCallback(
+    (topic: Topic, message: string) => {
+      if (options[topic]) show({ topic, message })
+    },
+    [options]
+  )
   useEffect(() => {
     if (!notice) return
     const handle = window.setTimeout(() => show(undefined), 7000)

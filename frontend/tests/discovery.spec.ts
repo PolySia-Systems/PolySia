@@ -413,3 +413,94 @@ test("a profile stays in its tab and defaults require a separate save", async ({
   await expect(page.getByLabel("Table spacing")).toHaveValue("auto")
   expect(writes).toEqual([])
 })
+
+test("comparisons distinguish matched trader history, gaps and changing markets during search", async ({
+  page,
+}) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const modal = page.getByRole("dialog")
+  const subjects = new Set<string>()
+  const named = new Map<string, number>()
+  await page.route("**/api/explore-detail?*", (route) => {
+    const { address, family, panel } = Object.fromEntries(
+      new URL(route.request().url()).searchParams
+    )
+    subjects.add(address)
+    const index = named.get(address)!
+    expect(index).toBeDefined()
+    const rows = [10, 20, 30].map((n, i) => ({
+      label: "Cumulative PnL",
+      at: new Date(Date.UTC(2026, 11, i + 10 + (index === 2 ? 1 : 0))).toISOString(),
+      value: String(index ? -n : n),
+      market: null,
+      action: null,
+      unit: "USDC",
+    }))
+    return route.fulfill({
+      json: {
+        address,
+        family,
+        panel,
+        coverage: "Controlled PnL observations",
+        observed_at: "2026-12-27T13:00:00Z",
+        next_cursor: null,
+        reason: null,
+        source: "Polymarket Predictions Data API v2",
+        stale: false,
+        rows,
+      },
+    })
+  })
+  const source = page.waitForResponse("**/api/explore-board?*")
+  await page.goto("/")
+  const board = await (await source).json()
+  board.rows.forEach((row: { address: string }, i: number) => named.set(row.address, i))
+  const picks = page.locator("tbody button.add")
+  await picks.nth(0).click()
+  await picks.nth(1).click()
+  const compare = page.locator(".headbtn .primary")
+  await compare.click()
+  await expect(modal).toContainText(/Northstar.*meridian.eth/)
+  await expect(modal).toContainText("No matched 14-day series")
+  await button("Trader PnL").click()
+  const date = modal.getByRole("slider")
+  await expect(date).toHaveAttribute(
+    "aria-valuetext",
+    /12-12.*Northstar 20\.00 USDC, meridian\.eth -20\.00 USDC/
+  )
+  await date.press("ArrowLeft")
+  await expect(date).toHaveAttribute(
+    "aria-valuetext",
+    /12-11.*Northstar 10\.00 USDC, meridian\.eth -10\.00 USDC/
+  )
+  await button("Inspect matching days").click()
+  await expect(modal.locator("polyline")).toHaveCount(2)
+  await expect(modal).toContainText("USDC cumulative")
+  await page.keyboard.press("Escape")
+  await picks.nth(2).click()
+  await compare.click()
+  await button("Trader PnL").click()
+  await expect.poll(() => subjects.size).toBe(3)
+  await expect(modal).toContainText("same timestamps")
+  await expect(date).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await button("Perps").click()
+  await expect(picks.first()).toBeDisabled()
+  await compare.click()
+  await expect(modal).toContainText("Your picks belong to Predictions")
+  await button("Clear comparison").click()
+  await page.keyboard.press("Escape")
+  await expect(modal).toHaveCount(0)
+  await expect(picks.first()).toBeEnabled()
+  const address = "0x" + "1".repeat(40)
+  const search = page.getByLabel("Search trader or wallet")
+  await search.fill(address)
+  await search.press("Enter")
+  await expect(modal).toContainText("Perps · Public evidence only")
+  const sent = page.waitForRequest("**/api/explore-wallet?*")
+  await button("Check standing").click()
+  const scope = new URL((await sent).url()).searchParams
+  expect(scope.get("family")).toBe("perps")
+  expect(scope.get("address")).toBe(address)
+  await expect(button("Save to Library")).toHaveCount(0)
+})

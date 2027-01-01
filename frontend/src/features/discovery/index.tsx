@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useLayoutEffect } from "react"
 import { observationTime } from "@/platform/format/time"
 import { buyerPageSize } from "@/domain/ranking"
+import { ComparePlot } from "./ui/compare"
 import { completedDays } from "@/domain/follower"
 import type { SavedComparison } from "@/domain/saved-comparison"
 import { useColumns } from "./state/use-columns"
@@ -31,8 +32,15 @@ import { Icon } from "@/components/icons"
 import { formatDecimal } from "@/financial/decimal"
 import { shortAddress, nameOf } from "@/domain/wallet"
 import { researchPick, type Target } from "@/domain/target"
-import { markets, periods, topics } from "./model/scope"
-import { metrics, type Trader, type Period, type Market, type Metric } from "./model/markets"
+import { rankingLabel, markets, periods, topics } from "./model/scope"
+import {
+  traderIdentities,
+  metrics,
+  type Trader,
+  type Period,
+  type Market,
+  type Metric,
+} from "./model/markets"
 import { useRankings } from "./state/use-rankings"
 import { useStanding, type Standing } from "./state/use-standing"
 import { assessComparison } from "./state/comparison"
@@ -118,6 +126,25 @@ function Profile({
       <Feedback error={standing.error || standing.saveError} busy={standing.busy}>
         {standing.status}
       </Feedback>
+      {pending && (
+        <div className="wstack">
+          <p role="alert">
+            Unconfirmed save · {markets[pending.data.family]} · {pending.data.period} ·{" "}
+            {pending.data.observed_at}
+          </p>
+          <Evidence title="Original standing" value={pending.data} />
+          <div className="wflex">
+            <Button disabled={standing.busy} onClick={() => void standing.check(pending)}>
+              Check saved research
+            </Button>
+            {pending.retry && !pending.conflict && !standing.existing(address) && (
+              <Button disabled={standing.busy} onClick={() => void standing.retry(pending)}>
+                Retry identical save
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {verified && (
         <>
           <p>
@@ -126,11 +153,7 @@ function Profile({
           <p>{verified.coverage}</p>
           <Evidence value={verified} title="Standing and definitions" />
           <div className="wflex">
-            {pending ? (
-              <Button disabled={standing.busy} onClick={() => void standing.check(pending)}>
-                Check saved research
-              </Button>
-            ) : (
+            {!pending && (
               <Button
                 disabled={standing.busy || !!standing.existing(address) || !!standing.error}
                 onClick={() => void standing.save()}
@@ -174,7 +197,12 @@ function Search({
   const result = lookup.results
   if (lookup.selected)
     return (
-      <Profile person={lookup.selected} market="predictions" standing={standing} close={close} />
+      <Profile
+        person={lookup.selected}
+        market={standing.scope.family}
+        standing={standing}
+        close={close}
+      />
     )
   return (
     <Modal title="Search public profiles" close={close}>
@@ -304,6 +332,7 @@ export function Discovery(props: Props) {
     const timer = window.setTimeout(() => {
       const restored = board && !r.isStale && restorePicks(restore, board)
       if (restored) {
+        columns.pair.reset()
         c.restore(restored)
         windowed.restore(restored.map((p) => p.row.address).join("/"), restore.period, restore)
         r.compare()
@@ -312,7 +341,7 @@ export function Discovery(props: Props) {
       load(undefined)
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [restore, visible, query.isFetching, d.pending, board, r, c, windowed])
+  }, [restore, visible, query.isFetching, d.pending, board, r, c, windowed, columns.pair])
   const rows =
     filtered?.filter(
       (v) =>
@@ -332,6 +361,7 @@ export function Discovery(props: Props) {
     applied === unrestricted
       ? priorityPlaces(ordered, read)
       : undefined
+  const comparisonNames = traderIdentities(c.picks.map((p) => p.row))
   const comparison = board && assessComparison(c, board, !!r.isStale)
   const fields: Metric[] = projected
     ? []
@@ -954,6 +984,12 @@ export function Discovery(props: Props) {
             r.panel === "compare" && (
               <Modal title="Compare traders" close={r.close} wide>
                 <p>Choose + beside up to three traders in the same ranking.</p>
+                {c.hiddenBoard && (
+                  <p role="alert">
+                    Your picks belong to {rankingLabel(c.hiddenBoard)}. Return to that ranking or
+                    clear comparison to start over here.
+                  </p>
+                )}
                 {c.picks.map(({ row, board: b }) => (
                   <div key={row.address} className="wrow">
                     <div className="wstack">
@@ -966,39 +1002,75 @@ export function Discovery(props: Props) {
                     </b>
                   </div>
                 ))}
-                {c.picks.length >= 2 && board && !r.isStale && (
-                  <Button
-                    onClick={() => {
-                      const g = comparisonGroup(
-                        c.picks,
-                        page,
-                        windowed.savedWindow,
-                        windowed.options
-                      )
-                      props.save({ ...g, restore: () => load(g) })
-                      tell("Comparison saved for this session.")
-                      r.close()
-                    }}
-                  >
-                    Save comparison
-                  </Button>
+                {c.picks.length >= 1 && (
+                  <ComparePlot
+                    picks={c.picks}
+                    pair={pair}
+                    options={windowed.options}
+                    setOptions={windowed.setOptions}
+                    blocked={
+                      !board ||
+                      !!board.stale ||
+                      !!r.isStale ||
+                      comparison?.metric !== board.sort ||
+                      c.earlier ||
+                      c.earlierSample ||
+                      !comparison?.shared ||
+                      !!c.hiddenBoard
+                    }
+                  />
                 )}
+                {c.picks.length >= 2 &&
+                  board &&
+                  !r.isStale &&
+                  !board.stale &&
+                  !pair.dates &&
+                  comparison?.metric === board.sort &&
+                  !c.earlier &&
+                  !c.earlierSample &&
+                  comparison?.shared && (
+                    <Button
+                      onClick={() => {
+                        const g = comparisonGroup(
+                          c.picks,
+                          page,
+                          windowed.savedWindow,
+                          windowed.options
+                        )
+                        props.save({ ...g, restore: () => load(g) })
+                        tell("Comparison saved for this session.")
+                        r.close()
+                      }}
+                    >
+                      Save comparison
+                    </Button>
+                  )}
                 {c.picks.length === 2 && (
                   <>
-                    <Button onClick={() => pair.check(completedDays(Date.now()))}>
+                    <Button
+                      disabled={!!r.isStale || c.earlier || c.earlierSample}
+                      onClick={() => pair.check(completedDays(Date.now()))}
+                    >
                       Compare 14 closed UTC days
                     </Button>
                     {pair.dates && (
                       <>
                         <p>
                           {pair.dates.from} – {pair.dates.through} UTC ·{" "}
-                          {pair.compatible ? "Matched terms" : "Check terms before comparing"}
+                          {pair.compatible ? "Matched terms" : "Check terms before comparing"} ·
+                          Return to recorded replay to save your ranking picks.
                         </p>
+                        <Button onClick={pair.reset}>Return to recorded replay</Button>
                         {[pair.left, pair.right].map((item, i) => (
                           <div key={addresses[i]}>
                             <code>{addresses[i]}</code>
                             {item.gap ? (
-                              <p>{item.gap}</p>
+                              <>
+                                <p>{item.gap}</p>
+                                {item.retry && (
+                                  <Button onClick={() => void item.retry?.()}>Retry report</Button>
+                                )}
+                              </>
                             ) : (
                               <Evidence title="Closed simulation" value={item.facts} />
                             )}
@@ -1013,12 +1085,33 @@ export function Discovery(props: Props) {
                 )}
                 {comparison?.reason && <p role="alert">{comparison.reason}</p>}
                 {comparison?.gap && (
-                  <Pair label="Difference">
+                  <Pair
+                    label={
+                      metrics[comparison.metric] +
+                      " · " +
+                      comparisonNames.name(comparison.gap.first) +
+                      (comparison.gap.tied
+                        ? " tied with "
+                        : comparison.gap.bothLosses
+                          ? " lost less than "
+                          : " ahead of ") +
+                      comparisonNames.name(comparison.gap.next)
+                    }
+                  >
                     {comparison.gap.value} {board?.definitions[comparison.metric].unit}
                   </Pair>
                 )}
                 <div className="wflex">
-                  {c.picks.length > 0 && <Button onClick={c.clear}>Clear comparison</Button>}
+                  {(c.picks.length > 0 || c.hiddenBoard) && (
+                    <Button
+                      onClick={() => {
+                        c.clear()
+                        pair.reset()
+                      }}
+                    >
+                      Clear comparison
+                    </Button>
+                  )}
                   {comparison?.gap && family === "predictions" && !r.isStale && (
                     <Button
                       onClick={() =>
