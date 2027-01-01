@@ -137,7 +137,13 @@ On returning to Accounts, check any warning before placing another order. Choose
 
 Pause stops new local decisions in scope. Disconnect clears local access. Remove also clears local wallet history but preserves required financial receipts. None cancels an order or revokes the provider's grant. Manage provider permissions at Polymarket. Access ends on expiry or app restart. Use a new sign-in and replace expired access to read again. Keep unknown reservations until reconciled and follow [recovery](docs/recovery.md).
 
-**Installation controls.** A verified setup starts halted. A wallet confirmation never releases a global hold. Only when separately authorized to begin, inspect every wallet and mandate in **Command Center → Review resume**. Close the review to preserve the restriction. **Confirm open** affects all accounts. Existing permissions may act immediately on new signals. A full halt blocks exits too.
+**Installation controls.** A verified setup starts halted, including sales. A wallet confirmation never lifts a global restriction. Before lifting any restriction, obtain separate authorization, inspect each wallet and mandate in **Accounts**, and reconcile outstanding orders. Existing permissions may act immediately on new signals. In **Command Center**, use **Check restriction** and verify the installation, current state and reviewed revision. The change applies to all eligible wallets. Close the review to leave the restriction unchanged.
+
+- From **halted**, choose **Resume sales only → Confirm sales only** to permit previously authorized sales while keeping buys blocked. Verify **entries_paused**.
+- From **halted**, **Resume buys and sales → Confirm buys and sales** releases both restrictions. From **entries_paused**, **Resume buys → Confirm resume buys** releases the buy restriction. Verify **open**.
+- From **open**, **Pause entries → Confirm pause entries** blocks new buys and leaves authorized sales available. Verify **entries_paused**.
+
+A release requires verified readiness and a matching restriction. It grants no wallet permission. Check the resulting restriction again. If confirmation is missing, verify the original change before taking any further action.
 
 If a better fill adds shares, inspect **Exit coverage and missing capacity**. It shows remaining shares and the cumulative order, per-order, turnover and fee limits needed for one full sale per opening at recorded rates. A shortfall blocks increases. Eligible reductions and reconciliation remain available. Pause entries, settle outstanding orders, renew the signer scope and choose **Exit-only decision** in Builder. Compare every original purchase and the new limits. Confirmation allows only reviewed reductions. Liquidity and execution are uncertain. A missing token approval holds that token until a fresh check succeeds. Uncertain shared evidence holds the wallet.
 
@@ -168,7 +174,7 @@ python3 tools/ops.py status --json
 
 ### Protect the workspace and return
 
-Use **Command Center → Halt sends → Confirm halted** before shutdown. The hold blocks new submissions including exits at admission and native handoff. A dispatch recorded before interruption remains uncertain until reconciled. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. **Pause entries** in Command Center leaves separately authorized reductions available. **Review resume** removes only the installation hold. Never use it to resolve a lost reply.
+Use **Command Center → Halt sends → Confirm halted** before shutdown. The hold blocks new submissions including exits at admission and native handoff. A dispatch recorded before interruption remains uncertain until reconciled. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. Verify **halted** with **Check restriction**. From a halt, even **Resume sales only** lifts a restriction across the installation. Follow the installation controls above before any release. Never lift a restriction to resolve a lost reply.
 
 On the protected host, `python3 tools/ops.py stop` reviews the target without stopping it. Read the scope and run the printed confirmation to stop the app, worker and database. An unverified handover blocks shutdown. Leaving the review retains the hold. Data stays in the project. If the app is down, open the saved private shortcut. Approve a restart only after checking the target and the recovery prompt. Check identity, supervision and outstanding orders before resuming. Sign-out alone leaves independently authorized work running.
 

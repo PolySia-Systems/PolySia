@@ -1164,3 +1164,108 @@ test("Command Center shows scoped versions, single host sample, expiry and deliv
   await expect(versions).toContainText("PolySiaUnavailable")
   await expect(versions).not.toContainText("1.234.0")
 })
+
+test("a later health failure during a delayed control check prevents release of sales", async ({
+  page,
+}) => {
+  const state = await isolated(page, "sales")
+  state.control.state = "halted"
+  const { headers, health } = observation(Date.now())
+  const held = Promise.withResolvers<void>(),
+    reading = Promise.withResolvers<void>()
+  let checking = false,
+    ready = true
+  let posts = 0,
+    reads = 0,
+    checks = 0
+  await page.route("**/health", (route) => {
+    if (checking) checks++
+    return ready
+      ? route.fulfill({ headers, json: health })
+      : route.fulfill({ status: 503, json: {} })
+  })
+  await page.route("**/api/send-control", async (route) => {
+    if (route.request().method() === "POST") posts++
+    else if (checking) {
+      reads++
+      reading.resolve()
+      await held.promise
+    }
+    await route.fallback()
+  })
+  await enter(page)
+  await link(page, "Command Center").click()
+  const panel = page.locator("section.wpanel").filter({ has: action(page, "Refresh status") })
+  const sales = action(page, "Resume sales only")
+  await sales.click()
+  checking = true
+  const healthy = page.waitForResponse((r) => r.url().endsWith("/health") && r.status() === 200)
+  await action(page, "Confirm sales only").click()
+  await reading.promise
+  await (await healthy).finished()
+  await expect(panel).toContainText("ApplicationReady")
+  ready = false
+  await action(page, "Refresh status").click()
+  await expect(panel).toContainText("ApplicationNot verified")
+  held.resolve()
+  await expect(panel).toContainText("Verify the current installation before resuming orders.")
+  await expect(sales).toBeDisabled()
+  expect({ checks, reads, posts }).toEqual({ checks: 2, reads: 1, posts: 0 })
+  expect(state.control.state).toBe("halted")
+  expect(state.writes).toEqual([])
+})
+
+test("lost restriction replies reconcile only the original command without another write", async ({
+  page,
+}) => {
+  const state = await isolated(page, "sales")
+  const { headers, health } = observation(Date.now())
+  await page.route("**/health", (route) => route.fulfill({ headers, json: health }))
+  let mismatch = true,
+    posts = 0,
+    reads = 0
+  await page.route("**/api/send-control", async (route) => {
+    const req = route.request()
+    if (req.method() === "POST") {
+      posts++
+      const { command, state: to, revision } = req.postDataJSON()
+      expect(revision).toBe(state.control.revision)
+      state.control = { ...state.control, command, state: to, revision: revision + 1 }
+      return route.abort()
+    }
+    if (posts) {
+      reads++
+      return route.fulfill({
+        headers,
+        json: mismatch ? { ...state.control, command: uuid(72) } : state.control,
+      })
+    }
+    await route.fallback()
+  })
+  await enter(page)
+  await link(page, "Command Center").click()
+  const panel = page.locator("section.wpanel").filter({ has: action(page, "Refresh status") })
+  const recovered = panel.getByText(
+    "Original change verified by readback after an unconfirmed reply.",
+    { exact: true }
+  )
+  await action(page, "Halt sends").click()
+  await action(page, "Confirm halted").click()
+  await expect(panel).toContainText("Send controlhalted")
+  await expect(panel).toContainText("Change unconfirmed.")
+  await expect(recovered).toHaveCount(0)
+  expect({ posts, reads }).toEqual({ posts: 1, reads: 1 })
+  mismatch = false
+  await action(page, "Check restriction").click()
+  await expect(recovered).toBeVisible()
+  await expect(panel).not.toContainText("Change unconfirmed.")
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  expect({ posts, reads }).toEqual({ posts: 1, reads: 2 })
+  await action(page, "Resume sales only").click()
+  await action(page, "Confirm sales only").click()
+  await expect(panel).toContainText("Send controlentries_paused")
+  await expect(recovered).toBeVisible()
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  expect({ posts, reads }).toEqual({ posts: 2, reads: 4 })
+  expect(state.writes).toEqual([])
+})

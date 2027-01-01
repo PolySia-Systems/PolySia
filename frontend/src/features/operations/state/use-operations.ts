@@ -62,7 +62,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   }, [active, client])
   const host = useHostObservation()
   const { status: history, history: recentHistory } = useAlertHistory(false)
-  const [attempted, setAttempted] = useState<SendCommand>()
+  const [attempted, setAttempted] = useState<SendCommand & { lostReply?: string }>()
   const notice = useQuery({
     ...shared,
     queryKey: ["releaseStatus"],
@@ -123,8 +123,26 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
         sameInstallation(),
         control.refetch({ cancelRefetch: false }),
       ])
-      if (!verified) throw new Error("Verify the current installation before resuming orders.")
+      // Either read may finish first. A later refresh can revoke the earlier
+      // result before the other read returns, even on the same installation.
+      const status = client.getQueryState<Awaited<ReturnType<typeof readiness>>>(["health"])
+      const restriction = client.getQueryState(["send-control"])
       if (
+        !verified ||
+        !identity ||
+        status?.status !== "success" ||
+        status.fetchStatus !== "idle" ||
+        status.isInvalidated ||
+        !status.data?.ready ||
+        status.data.environment !== identity.workspace ||
+        status.data.release.source_revision !== identity.revision
+      )
+        throw new Error("Verify the current installation before resuming orders.")
+      if (
+        restriction?.status !== "success" ||
+        restriction.fetchStatus !== "idle" ||
+        restriction.isInvalidated ||
+        restriction.data !== latest.data ||
         latest.error ||
         latest.isPaused ||
         !latest.data ||
@@ -139,6 +157,17 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     setAttempted(change)
     try {
       await changeControl(change)
+    } catch (error) {
+      if (refused(error)) {
+        setAttempted(undefined)
+        throw error
+      }
+      // A transport failure can follow a commit. Keep the command for
+      // automatic and manual readback without issuing another write.
+      setAttempted({
+        ...change,
+        lostReply: error instanceof Error ? error.message : "The reply could not be verified.",
+      })
     } finally {
       await Promise.all([control.refetch(), refreshAttention(client)])
     }

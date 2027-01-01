@@ -203,7 +203,7 @@ export function Operations({
     o.attempted &&
     control.revision === o.attempted.revision + 1 &&
     o.attempted.command === control.command &&
-    o.attempted?.state === control.state
+    o.attempted.state === control.state
   const notice = o.notice.data
   const offer =
     notice &&
@@ -270,12 +270,17 @@ export function Operations({
                 ))}
               </div>
             )}
-            <Feedback error={o.control.error || o.protect.error} busy={o.protect.isPending}>
-              {o.attempted &&
-                (confirmed
-                  ? "Verified installation change."
-                  : "Change unconfirmed. Verify the current restriction before retrying.")}
-            </Feedback>
+            <Feedback error={o.control.error || o.protect.error} busy={o.protect.isPending} />
+            {o.attempted && !o.protect.isPending && !o.protect.error && (
+              <Feedback>
+                {confirmed
+                  ? o.attempted.lostReply
+                    ? "Original change verified by readback after an unconfirmed reply."
+                    : "Verified installation change."
+                  : "Change unconfirmed. Verify the current restriction before retrying. " +
+                    (o.attempted.lostReply ?? "")}
+              </Feedback>
+            )}
             <Button disabled={!installed} onClick={() => void o.control.refetch()}>
               Check restriction
             </Button>
