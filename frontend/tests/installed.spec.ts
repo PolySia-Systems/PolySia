@@ -27,22 +27,19 @@ async function interrupt(
 ) {
   const url = "**/api/" + operation
   let request: string | null = null
-  await page.route(
-    url,
-    (route) => {
-      if (route.request().method() !== "POST") return route.continue()
-      request = route.request().postData()
-      return route.abort()
-    },
-    { times: 1 }
-  )
+  // A directory refresh can use the same path. Never let a GET consume the interruption.
+  await page.route(url, (route) => {
+    if (route.request().method() !== "POST" || request !== null) return route.continue()
+    request = route.request().postData()
+    return route.abort()
+  })
   await button(page, start).click()
+  await expect.poll(() => request).toBeTruthy()
   if (revisit) await revisit()
   const repeated = page.waitForRequest(
     (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/" + operation
   )
   const result = await commit(page, retry, operation)
-  expect(request).toBeTruthy()
   expect((await repeated).postData()).toBe(request)
   return result
 }
