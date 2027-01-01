@@ -386,6 +386,10 @@ export function Discovery(props: Props) {
   )
   const label = category === "combos" ? "Combos" : category ? topics[category] : "Perps"
   const research = r.buyerSource
+  function researchTools() {
+    if (!research) r.changeSource(true)
+    show("research")
+  }
   const { pair } = columns
   const currentWindow = board?.discovery?.window
   const activeSearch = d.status?.history.find((record) => record.search === d.opened)
@@ -432,10 +436,7 @@ export function Discovery(props: Props) {
             className="btn buyerBtn"
             icon="chart-line"
             aria-label="Research tools"
-            onClick={() => {
-              if (!research) r.changeSource(true)
-              show("research")
-            }}
+            onClick={researchTools}
           >
             <span>{"Research"}</span>
           </Button>
@@ -550,6 +551,12 @@ export function Discovery(props: Props) {
       </div>
       <div id="applied">
         {notice && <span role="status">{notice}</span>}
+        {(columns.editor.pending || columns.editor.busy) && !columns.open && (
+          <button onClick={columns.reopen}>Review pending column change</button>
+        )}
+        {d.uncertain && mode !== "research" && (
+          <button onClick={researchTools}>Review pending research request</button>
+        )}
         {projected && applied !== unrestricted && (
           <button onClick={() => apply(unrestricted)}>Clear page filters ×</button>
         )}

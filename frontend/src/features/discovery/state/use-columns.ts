@@ -148,6 +148,7 @@ export function useColumns(
     change,
     close,
     refresh: () => records.refetch(),
+    reopen: () => setOpen(true),
     customize(visibleLayout: TableLayout) {
       if (!editor.dirty) change(visibleLayout)
       setOpen(true)
