@@ -134,7 +134,11 @@ function Report({ id, activity }: { id: string; activity: ControlActivity }) {
               activity={activity}
             />
           )}
-          <Panel title="Evidence" tools={<Export name={"independent-" + id} data={run} />}>
+          <Panel
+            key={JSON.stringify([id, dates?.from, dates?.through])}
+            title="Evidence"
+            tools={<Export name={"independent-" + id} data={run} />}
+          >
             <Journal rows={run.journal} label={(entry) => entry.kind.replaceAll("_", " ")} />
             <Evidence value={run.intents} title="Order intents and outcomes" />
           </Panel>

@@ -1,3 +1,4 @@
+import { utc } from "@/platform/format/time"
 import { useState, useEffect } from "react"
 import { Button, Field, Feedback, Pair, Panel, Modal } from "@/components/controls"
 import { decimal, exact } from "@/domain/amounts"
@@ -7,12 +8,81 @@ type Control = Exclude<
   Parameters<ReturnType<typeof useOrders>["commit"]["run"]>[0],
   { body: unknown }
 >
-export function Orders({ subject }: { subject: Subject }) {
+type Book = NonNullable<ReturnType<typeof useOrders>["book"]>
+const when = (ms: number | null) =>
+  ms !== null && Number.isFinite(new Date(ms).getTime()) ? utc(ms) : "Unknown"
+function Monitoring({ book: b }: { book: Book }) {
+  const scan = b.monitoring
+  const member = (id: string) => b.members.find((m) => m.draft === id)?.name ?? "Unverified member"
+  return (
+    <>
+      <Pair label="Wallet observation">{b.observed ?? "Unavailable"}</Pair>
+      <Pair label="Leader coverage">{scan?.status ?? "Unavailable"}</Pair>
+      {!b.stopped && (!b.observed || scan?.status !== "current") && (
+        <p role="alert">
+          Monitoring incomplete. Events may be missing. Check the worker and outstanding orders.
+          Pause entries and verify coverage before resuming.
+        </p>
+      )}
+      {scan && (
+        <>
+          <Pair label="Monitoring since">{when(scan.since_ms)}</Pair>
+          <Pair label="Complete through">{when(scan.through_ms)}</Pair>
+          <Pair label="Last attempt">{when(scan.attempted_ms)}</Pair>
+          <Pair label="Latest signal">{when(scan.last_signal_ms)}</Pair>
+          {Object.entries(scan.held_members ?? {}).map(([id, status]) => (
+            <p key={id} role="alert">
+              Copy held · {member(id)} · {id} · {status}
+            </p>
+          ))}
+          {scan.missing_assets?.map((asset) => (
+            <p key={asset} role="alert">
+              Missing market evidence · {asset}. Check the order book before increasing exposure.
+            </p>
+          ))}
+          {scan.sale_unknown?.map((asset) => (
+            <p key={asset} role="alert">
+              Sale coverage unverified · {asset}. Reconcile holdings before retrying.
+            </p>
+          ))}
+          {scan.waiting?.map((row, i) => (
+            <p key={i}>
+              Waiting · {member(row.member)} · {row.member} · {row.side} · {row.asset} ·{" "}
+              {row.reason} · {when(row.source_ms)}
+            </p>
+          ))}
+        </>
+      )}
+      {b.skipped && (
+        <p>
+          Last skipped copy · {member(b.skipped.member)} · {b.skipped.member} · {b.skipped.reason} ·{" "}
+          {b.skipped.action} · {when(b.skipped.source_ms)}
+        </p>
+      )}
+    </>
+  )
+}
+export function Orders({ subject, receipt }: { subject: Subject; receipt?: { intent: string } }) {
   const o = useOrders(subject)
   const { book: b, eligibility: e, proposal: p } = o
   const [command, review] = useState<Control>()
   const proposal = p?.result
   const [elapsed, expire] = useState<typeof proposal>()
+  const found =
+    !!receipt &&
+    !o.read.error &&
+    !o.read.isPaused &&
+    !!b?.records.some((row) => row.intent === receipt.intent)
+  useEffect(() => {
+    if (!found || !receipt) return
+    const handle = requestAnimationFrame(() => {
+      const article = document.getElementById("receipt-" + receipt.intent)
+      if (!article || document.querySelector("dialog[open]")) return
+      article.focus({ preventScroll: true })
+      article.scrollIntoView({ block: "start" })
+    })
+    return () => cancelAnimationFrame(handle)
+  }, [found, receipt])
   const expired = elapsed === proposal
   useEffect(() => {
     if (!proposal) return
@@ -61,8 +131,24 @@ export function Orders({ subject }: { subject: Subject }) {
       </Pair>
       <Pair label="Mandate">{mandate}</Pair>
       <Pair label="Control">
-        {b.stopped ? "Stopped" : b.paused ? "Paused" : b.ready ? "Ready" : "Held"}
+        {b.stopped
+          ? "Stopped"
+          : b.paused
+            ? "Paused"
+            : b.ready
+              ? b.automatic
+                ? "Dispatch ready · Check monitoring"
+                : "Ready"
+              : "Held"}
       </Pair>
+      {receipt && !found && (
+        <p role="alert">
+          Original receipt unavailable in this mandate. Check the original wallet and access. Do not
+          resend.
+        </p>
+      )}
+      <Pair label="Permission expires">{when(b.expires_ms)}</Pair>
+      {b.automatic && <Monitoring book={b} />}
       <Pair label="Committed">{b.committed} pUSD</Pair>
       <Pair label="Maximum debit">{b.maximum} pUSD</Pair>
       <Pair label="Fee limit">{b.fee_limit} pUSD</Pair>
@@ -115,7 +201,8 @@ export function Orders({ subject }: { subject: Subject }) {
             </b>
             <code>{m.leader}</code>
             <small>
-              {m.weight}% · {m.budget} pUSD · {m.held ? "Held" : "Check permission"}
+              {m.weight}% · {m.budget} pUSD ·{" "}
+              {m.held || b.monitoring?.held_members?.[m.draft] ? "Held" : "Check permission"}
             </small>
           </div>
           {!b.automatic && (
@@ -168,7 +255,8 @@ export function Orders({ subject }: { subject: Subject }) {
                 <option value="">Buy</option>
                 {e?.purchases.map((row) => (
                   <option key={row.intent} value={row.intent}>
-                    Sell from {row.intent}
+                    Sell from {row.intent} · {decimal(e.remaining.get(row.intent)!)} settled shares
+                    remaining
                   </option>
                 ))}
               </select>
@@ -248,7 +336,20 @@ export function Orders({ subject }: { subject: Subject }) {
             {proposal.signed} {proposal.unit}
           </Pair>
           <Pair label="Limit">{proposal.limit} pUSD/share</Pair>
-          <Pair label="Fee">{proposal.fee} pUSD</Pair>
+          {proposal.opening && (
+            <>
+              <Pair label="Opening intent">{proposal.opening}</Pair>
+              <Pair label="Remaining settled shares">
+                {e?.remaining.has(proposal.opening)
+                  ? decimal(e.remaining.get(proposal.opening)!) + " shares"
+                  : "Unverified"}
+              </Pair>
+            </>
+          )}
+          <Pair label="Maximum fee">{proposal.fee} pUSD</Pair>
+          {proposal.quote_fees && (
+            <Pair label="Estimated taker fee">{proposal.quote_fees.estimated} pUSD</Pair>
+          )}
           {proposal.unit === "pUSD" && <Pair label="Maximum debit">{proposal.maximum} pUSD</Pair>}
           <Pair label="Origin">
             {proposal.origin} · {proposal.member ?? "No leader"}
@@ -291,6 +392,11 @@ export function Orders({ subject }: { subject: Subject }) {
           </Pair>
           <Pair label="Limit">{row.limit} pUSD/share</Pair>
           <Pair label="Fee limit">{row.fee} pUSD</Pair>
+          {row.unit === "pUSD" && e?.remaining.has(row.intent) && (
+            <Pair label="Remaining settled shares">
+              {decimal(e.remaining.get(row.intent)!)} shares
+            </Pair>
+          )}
           {row.quote_fees && (
             <>
               <Pair label="Estimated taker fee">{row.quote_fees.estimated} pUSD</Pair>

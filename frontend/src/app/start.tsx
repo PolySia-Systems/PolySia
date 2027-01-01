@@ -96,7 +96,7 @@ function Load({ target, active }: { target?: string; active: boolean }) {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme.shown === "dark" ? "#0e1117" : "#ffffff")
   }, [theme.shown])
-  if (!preferences.data || preferences.error)
+  if (!preferences.data && !preferences.recovery)
     return (
       <div id="boot">
         <Feedback
@@ -106,7 +106,7 @@ function Load({ target, active }: { target?: string; active: boolean }) {
         />
       </div>
     )
-  return <Workspace prefs={preferences.data} theme={theme} target={target} active={active} />
+  return <Workspace preferences={preferences} theme={theme} target={target} active={active} />
 }
 function Entry() {
   const session = useSessionBoundary()

@@ -125,19 +125,22 @@ export function useConnections(
     pending.plan.replace?.revision === row?.revision &&
     (!row || (!row.paused && !row.delegation))
 
+  const signerIssue =
+    scope?.execution !== "live"
+      ? "Signing is unavailable. Check this installation in the launcher."
+      : row?.delegation
+        ? "Delegated access cannot request a signer. Select a directly owned wallet."
+        : row?.paused
+          ? "Read access is paused. Resume access before requesting a signer."
+          : row && !["readable", "expired"].includes(row.status)
+            ? "This connection is ineligible. Renew read access or select another wallet."
+            : ""
   async function requestSigner(limits: api.ConnectionPlan["scope"]) {
-    if (
-      busy ||
-      pending ||
-      attemptRef.current ||
-      scope?.execution !== "live" ||
-      (row &&
-        (row.delegation ||
-          row.paused ||
-          !["readable", "expired"].includes(row.status) ||
-          limits.wallet !== row.wallet))
-    )
+    if (busy || pending || attemptRef.current) return
+    if (signerIssue || scope?.execution !== "live" || (row && limits.wallet !== row.wallet)) {
+      explain(signerIssue || "Selection changed. Check the original wallet before continuing.")
       return
+    }
     const operation = crypto.randomUUID()
     const lifetime = scope.lifetime
     const plan = {
@@ -333,6 +336,7 @@ export function useConnections(
     readCode,
     enroll,
     requestSigner,
+    signerIssue,
     resolveSigner,
     ticket: pending?.ticket,
     canFinish: !!matches && waiting,

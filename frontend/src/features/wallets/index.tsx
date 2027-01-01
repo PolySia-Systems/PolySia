@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useState, useCallback, type ReactNode } from "react"
 import { Button, Feedback, Field, Modal, Pair, Panel, Title } from "@/components/controls"
 import { Icon } from "@/components/icons"
 import { useAccessHandoff, useConnections, useLocalName } from "./state/use-connections"
@@ -6,9 +6,28 @@ import { Watchlist } from "./ui/public"
 import { Private, Launcher } from "./ui/private"
 import { Orders } from "./ui/orders"
 
+type Receipt = { wallet: string; intent: string; lifetime: string }
 export function useAccountSelection() {
-  const [id, select] = useState<string | null>("")
-  return { id, select, handoff: useAccessHandoff(id) }
+  const [id, choose] = useState<string | null>("")
+  const [request, find] = useState<Receipt>()
+  const select = useCallback((wallet: string | null) => {
+    choose(wallet)
+    if (wallet !== null) find(undefined)
+  }, [])
+  return {
+    id,
+    select,
+    dismiss: () => {
+      find(undefined)
+      choose(null)
+    },
+    handoff: useAccessHandoff(id),
+    request,
+    locate: (target: Receipt) => {
+      choose(target.wallet)
+      find(target)
+    },
+  }
 }
 type Selection = ReturnType<typeof useAccountSelection>
 type Props = {
@@ -233,7 +252,7 @@ function AccessControls({
   )
 }
 export function Accounts({
-  selection: { id, select, handoff },
+  selection: { id, select, dismiss, handoff, request, locate },
   connect,
   close,
   accounts,
@@ -242,6 +261,14 @@ export function Accounts({
   const a = useConnections(id, select, handoff)
   const [panel, set] = useState<"public" | "read" | "renew" | "live" | "mandate">()
   const { scope, row } = a
+  const receipt =
+    request && request.lifetime === scope?.lifetime && request.wallet === row?.wallet
+      ? request
+      : undefined
+  const mayReadOrders =
+    !!row &&
+    (scope?.receipt_only?.includes(row.wallet) ||
+      (row.status === "readable" && !row.paused && scope?.order_reviews?.includes(row.wallet)))
   const key =
     scope && row
       ? [
@@ -305,6 +332,61 @@ export function Accounts({
       </Feedback>
       {scope && (
         <>
+          {!!scope.outstanding?.length && (
+            <Panel title="Outstanding orders">
+              <p role="alert">
+                Do not resend. Verify the original receipt before another decision.
+              </p>
+              {scope.outstanding.map((order) => {
+                const eligible =
+                  scope.accounts.some((account) => account.wallet === order.wallet) &&
+                  (scope.order_reviews?.includes(order.wallet) ||
+                    scope.receipt_only?.includes(order.wallet))
+                return (
+                  <div key={order.intent} className="wrow">
+                    <div className="wstack">
+                      <b>
+                        {order.status} ·{" "}
+                        {order.sale_shares
+                          ? order.sale_shares + " shares"
+                          : order.reserve + " pUSD"}
+                      </b>
+                      <code>{order.wallet}</code>
+                      <code>{order.intent}</code>
+                    </div>
+                    {eligible ? (
+                      <Button
+                        disabled={a.busy || !!a.ticket}
+                        onClick={() => {
+                          set(undefined)
+                          locate({
+                            wallet: order.wallet,
+                            intent: order.intent,
+                            lifetime: scope.lifetime,
+                          })
+                        }}
+                      >
+                        Find original receipt
+                      </Button>
+                    ) : (
+                      <span>
+                        Receipt inaccessible. Verify the same wallet in the private launcher.
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
+              {scope.more_outstanding && (
+                <p>More orders require attention. Recheck after settlement.</p>
+              )}
+            </Panel>
+          )}
+          {request && (!receipt || !mayReadOrders) && (
+            <p role="alert">
+              Original receipt unavailable for this access. Verify the same wallet in the private
+              launcher. Do not resend.
+            </p>
+          )}
           <div className="dataGrid accountDirectory">
             <Panel
               title={scope.mode === "isolated" ? "Isolated accounts" : "Connections"}
@@ -346,7 +428,7 @@ export function Accounts({
                 <Button
                   disabled={a.busy || !!a.ticket}
                   onClick={() => {
-                    select(null)
+                    dismiss()
                     set(undefined)
                   }}
                 >
@@ -360,13 +442,14 @@ export function Accounts({
           </div>
           {row && row.status === "readable" && !row.paused ? (
             <div key={"statement-" + key}>
-              <Private access={a} row={row} lifetime={scope.lifetime} />
+              <Private access={a} row={row} lifetime={scope.lifetime} receipt={receipt} />
               <Button onClick={() => set("mandate")}>Review manual orders without a leader</Button>
               {panel === "mandate" && allocate(row.wallet)}
             </div>
           ) : row && scope.receipt_only?.includes(row.wallet) ? (
             <Orders
               key={"receipts-" + key}
+              receipt={receipt}
               subject={{
                 wallet: row.wallet,
                 session: row.session,

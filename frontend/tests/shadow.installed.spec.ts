@@ -78,6 +78,45 @@ test("approval capacity distinguishes one micro-dollar from an exhausted count",
     expect(data.entry_capacity.full_allowance_entries).toBe(suffix === "1" ? 1 : 0)
   }
 })
+
+test("a paused paged journal and its download follow the verified UTC window after an interruption", async ({
+  page,
+}) => {
+  await enter(page, "Independent")
+  const id = "da3b2fb0-8d90-48ca-bacd-9b349a500003"
+  await page
+    .locator(".wrow")
+    .filter({ hasText: id })
+    .getByRole("button", { name: "Inspect run" })
+    .click()
+  const original = await report(page)
+  expect(original.run).toBe(id)
+  expect(original.journal.length).toBeGreaterThan(12)
+  await button(page, "Pause display").click()
+  await button(page, "Later").click()
+  await expect(page.getByText(/^13 · /).first()).toBeVisible()
+  const day = "2026-12-10"
+  await page.getByLabel("From · UTC").fill(day)
+  await page.getByLabel("Through · UTC").fill(day)
+  await page.route("**/api/run-export?*", (route) => route.abort("connectionreset"), { times: 1 })
+  const interrupted = page.waitForEvent("requestfailed", (req) =>
+    req.url().includes("/api/run-export?")
+  )
+  await button(page, "View period").click()
+  await interrupted
+  await expect(button(page, "Download report")).toHaveCount(0)
+  await expect(page.getByText(/^13 · /)).toHaveCount(0)
+  await button(page, "Refresh").click()
+  await expect(page.getByText("No journal entries in this scope.")).toBeVisible()
+  await expect(button(page, "Resume latest")).toHaveCount(0)
+  const dated = await report(page)
+  expect(dated.period).toMatchObject({ first_utc: day, last_utc: day })
+  expect(dated.journal).toEqual([])
+  await button(page, "Latest").click()
+  await expect(button(page, "Earlier")).toBeDisabled()
+  await expect(page.getByText(/^1 · /).first()).toBeVisible()
+  expect((await report(page)).journal).toEqual(original.journal)
+})
 test("one activation after an interrupted response preserves the reviewed draft and leaves monitoring off", async ({
   page,
 }) => {

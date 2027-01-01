@@ -11,13 +11,19 @@ import {
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
 export function usePreferences(compact = false) {
   const full = useQuery({ ...workspaceQuery, enabled: !compact })
-  const narrow = useQuery({ ...preferencesQuery, enabled: compact })
+  const narrow = useQuery({ ...preferencesQuery, enabled: compact || full.isError })
   const current =
     narrow.data && (!full.data || narrow.data.revision > full.data.revision)
       ? narrow.data
       : full.data
   const result = compact ? narrow : full
-  return { ...result, data: current && displayPreferences(current) }
+  return {
+    ...result,
+    data: current && displayPreferences(current),
+    recovery: !full.isSuccess && (full.isError || narrow.isFetched || narrow.isFetching),
+    independentSettings: narrow.isSuccess,
+    retrySettings: narrow.refetch,
+  }
 }
 
 // Keep the tab override independent of the renderer.

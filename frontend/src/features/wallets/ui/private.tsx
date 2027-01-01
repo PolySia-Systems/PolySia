@@ -12,10 +12,12 @@ export function Private({
   access: a,
   row,
   lifetime,
+  receipt,
 }: {
   access: Access
   row: NonNullable<Access["row"]>
   lifetime: string
+  receipt?: { intent: string }
 }) {
   const data = useAccount(lifetime, row, true, a)
   const scope = data.past?.activity_window
@@ -133,6 +135,7 @@ export function Private({
       </Panel>
       {allowed && (
         <Orders
+          receipt={receipt}
           subject={{ wallet: row.wallet, session: row.session, revision: row.revision, lifetime }}
         />
       )}
@@ -254,9 +257,9 @@ export function Launcher({ access: a }: { access: Access }) {
             <input type="checkbox" checked={reductions} onChange={() => allow(!reductions)} />
             Allow sales within these limits
           </label>
-          <Feedback>{text.warning}</Feedback>
+          <Feedback>{a.signerIssue || text.warning}</Feedback>
           <Button
-            disabled={a.busy || !valid || !!text.warning}
+            disabled={a.busy || !!a.signerIssue || !valid || !!text.warning}
             onClick={() =>
               void a.requestSigner(
                 fixed

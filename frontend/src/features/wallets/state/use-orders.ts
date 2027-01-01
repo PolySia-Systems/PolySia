@@ -83,7 +83,8 @@ export function useOrders(subject: api.Subject) {
     book?.manual,
     book?.manual_sales,
     book?.assets,
-    book?.records.length,
+    book?.records.map((r) => [r.intent, r.status, r.opening, r.fills]),
+    book?.lots,
     unknown,
     !!read.error,
   ])

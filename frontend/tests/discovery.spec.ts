@@ -145,6 +145,95 @@ test("public addresses copy exactly and expired host observations cannot be used
   await expect(body).not.toContainText("2001:db8::1")
 })
 
+test("a signer request explains refused scopes and cancels an eligible synthetic ticket", async ({
+  page,
+}) => {
+  const wallet = "0x" + "1".repeat(40)
+  const lifetime = "521b7280-a7d4-4dfb-a22c-a0290542ca98"
+  const operation = "c7aae798-35ff-491c-a56a-3384a555dce8"
+  const expires = new Date(Date.now() + 3600000).toISOString()
+  const access = {
+    label: "Synthetic owner",
+    wallet,
+    network: "Polygon",
+    signer: "0x" + "2".repeat(40),
+    permission: "read",
+    revision: 1,
+    session: operation,
+    operation,
+    expires,
+    status: "readable",
+    paused: false,
+  }
+  let mode = "paused"
+  const requests: string[] = []
+  await page.route("**/api/connections", (route) =>
+    route.fulfill({
+      json: {
+        lifetime,
+        mode: "provider",
+        execution: "live",
+        verified_at: new Date().toISOString(),
+        accounts: [
+          {
+            ...access,
+            paused: mode === "paused",
+            status: mode === "revoked" ? "revoked" : "readable",
+            ...(mode === "delegated" ? { delegation: "CLOB", upstream_expiry: expires } : {}),
+          },
+        ],
+      },
+    })
+  )
+  // No network access to a signer, wallet service, or account writer.
+  await page.route("**/api/*live-connection", (route) => {
+    const data = route.request().postDataJSON()
+    requests.push(new URL(route.request().url()).pathname)
+    return route.fulfill({
+      json: { operation: data.operation, request: operation, expires_ms: Date.now() + 90000 },
+    })
+  })
+  await page.route("**/api/account-section", (route) => route.fulfill({ status: 403, json: {} }))
+  await page.goto("/")
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Select account").click()
+  await button("Connect for Live").click()
+  const request = button("Request launcher connection")
+  const change = async (next: string) => {
+    mode = next
+    const read = page.waitForResponse((r) => r.url().endsWith("/api/connections"))
+    await button("Check account access").click()
+    await read
+  }
+  await expect(page.getByText(/Read access is paused/)).toBeVisible()
+  await expect(request).toBeDisabled()
+  await change("delegated")
+  await expect(page.getByText(/Delegated access cannot/)).toBeVisible()
+  await expect(request).toBeDisabled()
+  await change("revoked")
+  await expect(page.getByText(/This connection is ineligible/)).toBeVisible()
+  await expect(request).toBeDisabled()
+  expect(requests).toEqual([])
+  await change("eligible")
+  await expect(page.getByText(/This connection is ineligible/)).toHaveCount(0)
+  await page.getByLabel(/Eligible future markets/).check()
+  for (const [field, amount] of [
+    ["Fee ceiling", "0.20"],
+    ["Shared ceiling", "7.00"],
+    ["Per-order ceiling", "2.00"],
+    ["Instructions", "4"],
+    ["Duration", "30"],
+  ]) {
+    await page.getByLabel(field).fill(amount)
+  }
+  await request.click()
+  await expect(page.getByText("Launcher request", { exact: true })).toBeVisible()
+  await button("Cancel request").click()
+  await expect(page.getByText(/Request cancelled/)).toBeVisible()
+  expect(requests).toEqual(["/api/live-connection", "/api/cancel-live-connection"])
+})
+
 for (const [width, height, deviceScaleFactor] of [
   [1536, 720, 1.25],
   [1280, 720, 1],

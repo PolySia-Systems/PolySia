@@ -33,12 +33,15 @@ const pages: Record<Destination, [string, SymbolName]> = {
 }
 const size = () => ({ w: innerWidth, h: innerHeight })
 type Props = {
-  prefs: NonNullable<ReturnType<typeof usePreferences>["data"]>
+  preferences: ReturnType<typeof usePreferences>
   theme: ReturnType<typeof useTabAppearance>
   target?: string
   active: boolean
 }
-export function Workspace({ prefs, theme, target, active }: Props) {
+export function Workspace({ preferences, theme, target, active }: Props) {
+  const { recovery } = preferences
+  const prefs = preferences.data
+  const standalone = (key: Destination) => ["operations", "settings", "wallets"].includes(key)
   const owner = useOwnerAccess()
   const masked = owner.options.masked
   useLayoutEffect(() => {
@@ -69,7 +72,8 @@ export function Workspace({ prefs, theme, target, active }: Props) {
     zoom(false)
   })
   const requested = new URLSearchParams(entry.search).get("tool")
-  const route = destinations.find((d) => d === requested) ?? home
+  const wanted = destinations.find((d) => d === requested) ?? home
+  const route = recovery && !standalone(wanted) ? "operations" : wanted
   const visit = useVisits(route, entry.state.visit, !!entry.state.context)
   function go(next: Destination, selection?: Target, run?: string) {
     open("")
@@ -87,8 +91,8 @@ export function Workspace({ prefs, theme, target, active }: Props) {
   }
   const close = () => open("")
   const compact =
-    prefs.tableSpacing === "compact" ||
-    (prefs.tableSpacing === "auto" &&
+    prefs?.tableSpacing === "compact" ||
+    (prefs?.tableSpacing === "auto" &&
       (dimensions.w < 741
         ? dimensions.h < 680
         : dimensions.h < 845 || dimensions.w - (rail ? 202 : 62) < 1140))
@@ -98,13 +102,13 @@ export function Workspace({ prefs, theme, target, active }: Props) {
     document.body.classList.toggle("open", rail)
     document.body.classList.toggle("focus", focus)
     document.body.dataset.density = { auto: "Auto", standard: "Standard", compact: "Compact" }[
-      prefs.tableSpacing
+      prefs?.tableSpacing ?? "auto"
     ]
     return () => {
       document.body.className = ""
       delete document.body.dataset.density
     }
-  }, [rail, focus, compact, prefs.tableSpacing, route])
+  }, [rail, focus, compact, prefs?.tableSpacing, route])
   const overlay = rail && dimensions.w <= 1100
   useLayoutEffect(() => {
     if (!overlay) return
@@ -163,7 +167,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
         (e.target instanceof HTMLElement && e.target.isContentEditable)
       )
         return
-      if (k === "/") {
+      if (k === "/" && !recovery) {
         e.preventDefault()
         if (input.current?.getClientRects().length) input.current.focus()
         else open("find")
@@ -181,7 +185,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
       window.removeEventListener("resize", sizing)
       window.removeEventListener("keydown", key)
     }
-  }, [route, overlay])
+  }, [route, overlay, recovery])
   useLayoutEffect(() => {
     const workspace = document.getElementById(route === "discovery" ? "results" : "workspace")
     if (workspace && (route !== "discovery" || visit.current.scroll !== undefined)) {
@@ -193,6 +197,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
   }, [route, visit.current])
   function nav(key: Destination, modal = false) {
     const [name, icon] = pages[key]
+    if (recovery && !standalone(key)) return null
     return (
       <a
         key={key}
@@ -245,7 +250,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           </button>
           <Brand />
         </div>
-        <div id="searchBox">
+        <div id="searchBox" inert={recovery}>
           <span id="glass">
             <Icon name="search" />
           </span>
@@ -284,7 +289,13 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           <Icon name="chevron-down" size={14} />
         </button>
         <div id="utils">
-          <Hit className="phone" label="Search" icon="search" onClick={() => open("find")} />
+          <Hit
+            className="phone"
+            disabled={recovery}
+            label="Search"
+            icon="search"
+            onClick={() => open("find")}
+          />
           <button
             className="sample"
             data-act="data"
@@ -317,7 +328,10 @@ export function Workspace({ prefs, theme, target, active }: Props) {
               show={dialog === "alerts"}
               open={() => open("alerts")}
               close={close}
-              accounts={() => go("wallets")}
+              accounts={(request) => {
+                if (request && !masked) selection.locate(request)
+                go("wallets")
+              }}
               operations={() => go("operations")}
             />
           ) : (
@@ -429,6 +443,18 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           hidden={route === "discovery"}
         >
           <div className="ws" data-page={route}>
+            {recovery && (
+              <div role="alert" className="notice">
+                Research records unavailable. Check outstanding orders and installation controls
+                independently.
+                <Button
+                  disabled={preferences.isFetching}
+                  onClick={() => void preferences.refetch()}
+                >
+                  Retry workspace
+                </Button>
+              </div>
+            )}
             {route === "wallets" && masked && (
               <p className="notice" role="status">
                 Linked accounts and downloads hidden. Use Profile and settings to show private
@@ -469,24 +495,33 @@ export function Workspace({ prefs, theme, target, active }: Props) {
               </section>
             )}
             {route === "library" && <Library build={(t) => go("builder", t)} />}
-            <div hidden={route !== "builder"}>
-              <Builder
-                masked={masked}
-                active={route === "builder"}
-                zone={prefs.zone}
-                target={visit.current.target}
-                discover={() => go("discovery")}
-                independent={(id) => go("independent", undefined, id)}
-                shared={() => go("shared")}
-              />
-            </div>
+            {!recovery && prefs && (
+              <div hidden={route !== "builder"}>
+                <Builder
+                  masked={masked}
+                  active={route === "builder"}
+                  zone={prefs.zone}
+                  target={visit.current.target}
+                  discover={() => go("discovery")}
+                  independent={(id) => go("independent", undefined, id)}
+                  shared={() => go("shared")}
+                />
+              </div>
+            )}
             <div hidden={route !== "settings"}>
-              <Settings
-                active={route === "settings"}
-                resetTheme={() => theme.change("workspace")}
-                compact={compact}
-                savedSpacing={prefs.tableSpacing}
-              />
+              {prefs && (!recovery || preferences.independentSettings) ? (
+                <Settings
+                  active={route === "settings"}
+                  resetTheme={() => theme.change("workspace")}
+                  compact={compact}
+                  savedSpacing={prefs.tableSpacing}
+                />
+              ) : (
+                <p role="status">
+                  Settings unverified.{" "}
+                  <Button onClick={() => void preferences.retrySettings()}>Check settings</Button>
+                </p>
+              )}
               {route === "settings" && (
                 <>
                   <Profile owner={owner} />
@@ -501,18 +536,20 @@ export function Workspace({ prefs, theme, target, active }: Props) {
                 build={() => go("builder")}
               />
             )}
-            <div hidden={route !== "shared"}>
-              <Shared
-                active={route === "shared"}
-                selected={visit.current.run}
-                open={(id) => go("shared", undefined, id)}
-              />
-            </div>
+            {!recovery && (
+              <div hidden={route !== "shared"}>
+                <Shared
+                  active={route === "shared"}
+                  selected={visit.current.run}
+                  open={(id) => go("shared", undefined, id)}
+                />
+              </div>
+            )}
             {route === "operations" && (
               <Operations
                 masked={masked}
                 active
-                reduced={prefs.refresh === "reduced"}
+                reduced={prefs?.refresh === "reduced"}
                 installed={active}
               />
             )}
@@ -523,27 +560,29 @@ export function Workspace({ prefs, theme, target, active }: Props) {
             )}
           </div>
         </section>
-        <Discovery
-          mobile={dimensions.w < 741}
-          save={library.save}
-          zone={prefs.zone}
-          visible={route === "discovery"}
-          period={prefs.period}
-          compareRequest={compares}
-          search={dialog === "search" ? request : ""}
-          close={close}
-          marks={marks}
-          toggle={mark}
-          watch={watch}
-          all={() => stars(false)}
-          focus={focus}
-          zoom={() => zoom(!focus)}
-          available={
-            dimensions.w - (rail ? 202 : 62) - Math.max(32, Math.min(dimensions.w * 0.038, 72))
-          }
-          small={dimensions.w < 1140 || (rail && dimensions.w < 1380)}
-          build={(t) => go("builder", t)}
-        />
+        {!recovery && prefs && (
+          <Discovery
+            mobile={dimensions.w < 741}
+            save={library.save}
+            zone={prefs.zone}
+            visible={route === "discovery"}
+            period={prefs.period}
+            compareRequest={compares}
+            search={dialog === "search" ? request : ""}
+            close={close}
+            marks={marks}
+            toggle={mark}
+            watch={watch}
+            all={() => stars(false)}
+            focus={focus}
+            zoom={() => zoom(!focus)}
+            available={
+              dimensions.w - (rail ? 202 : 62) - Math.max(32, Math.min(dimensions.w * 0.038, 72))
+            }
+            small={dimensions.w < 1140 || (rail && dimensions.w < 1380)}
+            build={(t) => go("builder", t)}
+          />
+        )}
       </div>
       {dialog === "pages" && (
         <Modal title="Workspace pages" close={close}>

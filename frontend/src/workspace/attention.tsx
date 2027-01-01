@@ -17,7 +17,7 @@ export function Attention({
   show: boolean
   open: () => void
   close: () => void
-  accounts: () => void
+  accounts: (request?: { wallet: string; intent: string; lifetime: string }) => void
   operations: () => void
 }) {
   const a = useOverview()
@@ -53,7 +53,7 @@ export function Attention({
           actions={
             <>
               <Button onClick={operations}>Command Center</Button>
-              <Button onClick={accounts}>Accounts</Button>
+              <Button onClick={() => accounts()}>Accounts</Button>
             </>
           }
         >
@@ -64,6 +64,20 @@ export function Attention({
               {!masked && (
                 <>
                   <p>{pending.wallet}</p>
+                  <Pair label="Original intent">{pending.intent}</Pair>
+                  <Button
+                    onClick={() => {
+                      if (state && a.record?.validUntil && performance.now() < a.record.validUntil)
+                        accounts({
+                          wallet: pending.wallet,
+                          intent: pending.intent,
+                          lifetime: state.lifetime,
+                        })
+                      else void a.refresh()
+                    }}
+                  >
+                    Find original receipt
+                  </Button>
                   <Pair label="Outstanding">
                     {pending.sale_shares
                       ? pending.sale_shares + " shares"
@@ -72,6 +86,9 @@ export function Attention({
                 </>
               )}
               <p>Reconcile this order before retrying.</p>
+              {masked && (
+                <p>Show private details in Profile and settings to locate the original receipt.</p>
+              )}
             </div>
           ) : a.pendingUnverified || !state ? (
             <p role="alert">Order status unverified. Check Accounts.</p>
@@ -79,6 +96,9 @@ export function Attention({
             <p>No pending order reported at {state.observed}.</p>
           )}
           {a.readEnding && <p role="alert">Read access expires soon.</p>}
+          <Button disabled={a.checking} onClick={() => void a.refresh()}>
+            Refresh alerts
+          </Button>
           <Pair label="Blocked accounts">{state?.blocked ?? "Unknown"}</Pair>
           {!masked && (
             <>
