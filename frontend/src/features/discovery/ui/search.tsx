@@ -18,6 +18,35 @@ import { useLookup } from "../state/use-profile"
 import type { Standing } from "../state/use-standing"
 import { markets, periods } from "../model/scope"
 import { Profile } from "./standing"
+export function WatchedProfile({
+  address,
+  zone,
+  research,
+  close,
+}: {
+  address: string
+  zone: string
+  research: Standing
+  close: () => void
+}) {
+  return (
+    <Sheet
+      open
+      onOpenChange={(shown) => {
+        if (!shown) close()
+      }}
+    >
+      <SheetContent className="w-full max-w-[32rem]">
+        <SheetHeader>
+          <SheetTitle>Trader profile</SheetTitle>
+          <SheetDescription>Public profile from your watchlist</SheetDescription>
+        </SheetHeader>
+        <WalletAddress address={address} />
+        <Profile research={research} zone={zone} address={address} />
+      </SheetContent>
+    </Sheet>
+  )
+}
 export function SearchWallet({ research, zone }: { research: Standing; zone: string }) {
   const s = useLookup(research.search)
   const { family, period, category } = research.scope

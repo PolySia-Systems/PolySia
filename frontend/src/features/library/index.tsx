@@ -133,7 +133,8 @@ export default function Library({
   build,
   resume,
   discovery,
-}: Props & { discovery: VisitLink }) {
+  watch,
+}: Props & { discovery: VisitLink; watch: () => void }) {
   const [showHidden, setShowHidden] = useState(false)
   const focusSearch = useRef<() => void>(null)
   const [query, change] = useState("")
@@ -153,11 +154,16 @@ export default function Library({
         <PageTools
           focusSearch={focusSearch}
           end={
-            saved.data?.length ? (
-              <a {...discovery}>
-                Open Discovery <ArrowUpRight aria-hidden />
-              </a>
-            ) : undefined
+            <>
+              <Button variant="ghost" onClick={watch}>
+                Open watchlist
+              </Button>
+              {saved.data?.length ? (
+                <a {...discovery}>
+                  Open Discovery <ArrowUpRight aria-hidden />
+                </a>
+              ) : undefined}
+            </>
           }
           heading={
             <PageHeading headingRef={title} title="Research library" count={saved.data && shown} />

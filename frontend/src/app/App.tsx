@@ -6,6 +6,9 @@ import { useVisits } from "./visits"
 import { destinations, destinationUrl, home, type Destination } from "./destinations"
 import { Navigation, destinationLink } from "@/workspace/navigation"
 import { Overview } from "@/workspace/overview"
+import { useStarredTraders } from "@/workspace/page-tools"
+import { ResearchShortcuts } from "@/workspace/research"
+import { Watchlist } from "@/features/discovery/watchlist"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -69,6 +72,10 @@ function Opening() {
   return loading
 }
 export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
+  const marks = useStarredTraders()
+  const [watching, setWatching] = useState(false)
+  const [profile, showProfile] = useState<string>()
+  const shortcuts = { marks, watch: () => setWatching(true) }
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
@@ -118,6 +125,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const shield = restoring.state !== "ready"
   const accountVisible = wallets && restoring.state !== "checking"
   const researchReady = !!settings.data && !settings.isError && !shield
+  if (!discovering && profile) showProfile(undefined)
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
@@ -145,6 +153,17 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
+  function compareFromTool() {
+    const visit = next(home, target)
+    push(destinationUrl(home, entry.search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+      comparisonVisit: visit,
+      comparisonDismissed: false,
+    })
+  }
   function navigate(tool: Destination, intent?: Target, originId?: string) {
     if (tool === route && run) {
       push("?" + params.toString(), {
@@ -223,6 +242,21 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         />
       }
     >
+      {researchReady && (
+        <>
+          {!discovering && <ResearchShortcuts watch={shortcuts.watch} compare={compareFromTool} />}
+          <Watchlist
+            marks={marks}
+            open={watching}
+            change={setWatching}
+            inspect={(address) => {
+              setWatching(false)
+              showProfile(address)
+              navigate(home)
+            }}
+          />
+        </>
+      )}
       {shield &&
         !independent &&
         !operations &&
@@ -362,10 +396,15 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
+                shortcuts={shortcuts}
+                requestedProfile={profile}
+                consumed={() => showProfile(undefined)}
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
                 resume={() => navigate(home)}
-                restoreComparison={current.anchor?.startsWith("comparison-")}
+                restoreComparison={
+                  entry.state.comparisonVisit === key || current.anchor?.startsWith("comparison-")
+                }
                 restoreInspection={current.anchor}
                 restoreReview={restoreReview}
                 visible={discovering && !shield}
@@ -378,6 +417,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.library || library) && (
             <Surface active={library && !shield}>
               <Library
+                watch={shortcuts.watch}
                 discovery={link(home, "find-trader")}
                 resume={() => navigate("library")}
                 active={library && !shield}

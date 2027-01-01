@@ -1,7 +1,8 @@
 import { TraderTiming } from "@/workspace/copy-progress"
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
-import { SearchWallet } from "./ui/search"
+import { ResearchShortcuts, type ResearchTools } from "@/workspace/research"
+import { SearchWallet, WatchedProfile } from "./ui/search"
 import { useBudgetVisit } from "./state/budget"
 import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
@@ -67,13 +68,7 @@ import {
 import { rankingLabel, marketScope, markets, periods, topics } from "./model/scope"
 import { useRankings, type Activation } from "./state/use-rankings"
 import { AppliedFilters, TraderFilters } from "./ui/filters"
-import {
-  matchesList,
-  PageHeading,
-  PageTools,
-  QuickAccess,
-  useStarredTraders,
-} from "@/workspace/page-tools"
+import { matchesList, PageHeading, PageTools } from "@/workspace/page-tools"
 import { useTableRoom } from "@/components/ui/sidebar"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
@@ -174,6 +169,9 @@ function Loading() {
 
 export function Discovery({
   savedPeriod,
+  shortcuts,
+  requestedProfile,
+  consumed,
   startBudget,
   startWallet,
   zone,
@@ -184,6 +182,9 @@ export function Discovery({
   restoreReview,
   build,
 }: {
+  shortcuts: ResearchTools
+  requestedProfile?: string
+  consumed: () => void
   startBudget?: () => void
   startWallet?: () => void
   savedPeriod: Period
@@ -204,7 +205,7 @@ export function Discovery({
   const [terms, setTerms] = useState({ board: "", buyers: "" })
   const [focusMetric, setFocusMetric] = useState<{ view: string; field: FieldId }>()
   const [filter, onFilter] = useState<PageFilter>(unrestricted)
-  const [stars, star] = useStarredTraders()
+  const [stars, star] = shortcuts.marks
   const actionsGroup = useRef<HTMLDivElement>(null)
   const pendingAction = useRef<string | undefined>(undefined)
   const rememberRankingAction = useCallback(() => {
@@ -526,14 +527,31 @@ export function Discovery({
     setAdvanced(advanced)
   }
   const modeControl = (
-    <Segments
-      label="Discovery mode"
-      className={toolbar.group}
-      itemClassName={toolbar.option + " data-pressed:shadow-none! text-xs! @max-[22rem]:px-1!"}
-      value={advanced ? "advanced" : "standard"}
-      options={{ standard: "Standard", advanced: "Advanced" }}
-      onChange={(mode) => setMode(mode === "advanced")}
-    />
+    <>
+      {(stars.size > 0 || filter.starred) && (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Starred on this page"
+          title="Starred on this page"
+          aria-pressed={filter.starred}
+          onClick={() => {
+            chooseView("table")
+            onFilter((current) => ({ ...current, starred: !current.starred }))
+          }}
+        >
+          <Star aria-hidden className={filter.starred ? "fill-current text-primary" : undefined} />
+        </Button>
+      )}
+      <Segments
+        label="Discovery mode"
+        className={toolbar.group}
+        itemClassName={toolbar.option + " data-pressed:shadow-none! text-xs! @max-[22rem]:px-1!"}
+        value={advanced ? "advanced" : "standard"}
+        options={{ standard: "Standard", advanced: "Advanced" }}
+        onChange={(mode) => setMode(mode === "advanced")}
+      />
+    </>
   )
   const rankingActions = buyerSource ? (
     <div className="flex items-center flex-wrap gap-x-3 ms-auto @max-[36rem]:w-full @max-[36rem]:justify-between @max-[36rem]:gap-x-1">
@@ -622,38 +640,22 @@ export function Discovery({
   ) : null
   return (
     <div id="discovery" className={focused ? "flex h-dvh flex-col pt-1" : "contents"}>
-      <QuickAccess>
-        <hr />
-        <Button
-          className="nav"
-          variant="ghost"
-          aria-label="Watchlist on this page"
-          title="Watchlist on this page"
-          aria-pressed={filter.starred}
-          onClick={() => {
-            chooseView("table")
-            onFilter((current) => ({ ...current, starred: !current.starred }))
-          }}
-        >
-          <Star aria-hidden />
-          <small>Watchlist</small>
-        </Button>
-        <Button
-          className="nav"
-          variant="ghost"
-          id="rail-compare-traders"
-          aria-label="Compare traders"
-          title="Compare"
-          disabled={!hasRows || !!hidden}
-          onClick={(event) => {
-            closePreview()
-            compare(event.currentTarget)
-          }}
-        >
-          <GitCompareArrows aria-hidden />
-          <small>Compare</small>
-        </Button>
-      </QuickAccess>
+      {requestedProfile && (
+        <WatchedProfile
+          address={requestedProfile}
+          zone={zone}
+          research={research}
+          close={consumed}
+        />
+      )}
+      <ResearchShortcuts
+        watch={shortcuts.watch}
+        disabled={!hasRows || !!hidden}
+        compare={(trigger) => {
+          closePreview()
+          compare(trigger)
+        }}
+      />
       <div hidden={focused}>
         <PageTools
           focusSearch={focusSearch}

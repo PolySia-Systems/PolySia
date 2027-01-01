@@ -62,4 +62,11 @@ export function SystemHost() {
   return null
 }
 
+// No trader profile viewer in this replacement feature set.
+export function Watchlist(
+  _props: Record<string, unknown> & { inspect: (address: string) => void }
+) {
+  return null
+}
+
 export default Discovery
