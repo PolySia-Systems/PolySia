@@ -256,6 +256,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           <Watchlist
             marks={marks}
             open={watching}
+            library={() => {
+              setWatching(false)
+              if (!library) navigate("library")
+            }}
             change={setWatching}
             inspect={shortcuts.inspect}
           />

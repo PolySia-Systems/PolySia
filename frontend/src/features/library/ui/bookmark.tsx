@@ -1,5 +1,4 @@
-import { instant } from "@/domain/instant"
-import { fields, studyReadings, type FieldId } from "@/domain/study"
+import { fields, savedReadings, type FieldId } from "@/domain/study"
 import { Label } from "@/components/ui/label"
 import { ObservationSeries } from "@/components/observation-series"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
@@ -36,10 +35,7 @@ export function BookmarkView({
   const review = s.comparison.data
   const disabled = s.busy || !!s.pending || s.discard
   const predictions = r.family === "predictions"
-  const measures =
-    predictions && e.discovery
-      ? studyReadings(r.address, { ...e.discovery, through: instant(r.saved_at) })
-      : {}
+  const measures = savedReadings(r)
   return (
     <div className="grid items-start gap-4 px-4 pb-4 min-w-0 wrap-anywhere text-sm @min-[54rem]:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
       <div className="grid gap-3 min-w-0">

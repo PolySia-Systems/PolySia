@@ -1,5 +1,6 @@
 import { canScale, cumulativeChange, trySignedScale } from "./amounts"
 import type {
+  WorkspaceResponse,
   DiscoveryEvidence,
   Buyer,
   CapturedResearch,
@@ -799,4 +800,11 @@ export function studyReadings(address: string, evidence: Evidence, offline = fal
       ...capturedReadings(c, observed, evidence.through, evidence.basis.panels),
     }
   return offlineReadings(address, evidence)
+}
+
+export function savedReadings(record: WorkspaceResponse["selections"][number]): Readings {
+  const { address, family, saved_at, evidence } = record
+  return family === "predictions" && evidence.discovery
+    ? studyReadings(address, { ...evidence.discovery, through: instant(saved_at) })
+    : {}
 }

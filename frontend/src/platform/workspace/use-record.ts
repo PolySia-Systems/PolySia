@@ -1,8 +1,13 @@
 import { useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
-import { readBack, type ResearchWorkspace } from "@/platform/workspace/query"
+import { workspaceQuery, readBack, type ResearchWorkspace } from "@/platform/workspace/query"
 import { compareEdit } from "@/domain/edits"
+
+const selections = (w: ResearchWorkspace) => w.selections
+export function useSaved(enabled = true) {
+  return useQuery({ ...workspaceQuery, enabled, select: selections })
+}
 
 export function useRecord<T extends { revision: number; receipt?: string }>(
   current: T,

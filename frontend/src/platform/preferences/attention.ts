@@ -56,15 +56,21 @@ export function useOverviewFunds(lifetime: string, row: Access) {
   }
 }
 
+export function useAlertHistory() {
+  const status = useQuery(historyQuery)
+  const current = useCurrent(status.data?.validUntil)
+  const online = useSyncExternalStore(observeNetwork, () => navigator.onLine)
+  const alerts = online && current && !status.error ? status.data?.notifications : undefined
+  return { status, alerts, online }
+}
+
 export function useOverview() {
   const attention = useOrderAttention(true)
   const session = useSession()
   const runtime = useRuntime(session.active)
-  const status = useQuery(historyQuery)
+  const { status, alerts, online } = useAlertHistory()
   const supervised = useQuery(readers)
-  const alertsCurrent = useCurrent(status.data?.validUntil)
   const scansCurrent = useCurrent(supervised.data && supervised.data.requested + 30000)
-  const online = useSyncExternalStore(observeNetwork, () => navigator.onLine)
   // The account owner can be unavailable even while installation holds remain readable.
   const control = useQuery({
     queryKey: ["send-control"],
@@ -97,7 +103,6 @@ export function useOverview() {
     supervised.data?.workspace === runtime.data?.environment
       ? supervised.data
       : undefined
-  const alerts = online && alertsCurrent && !status.error ? status.data?.notifications : undefined
   return {
     record,
     pendingUnverified: !record && !!attention.data?.pending,

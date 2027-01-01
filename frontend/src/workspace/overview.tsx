@@ -323,7 +323,7 @@ export function Overview({
         </section>
       )}
       {(expanded || urgent) && (
-        <div id="account-overview" className="@container grid gap-3 wrap-anywhere">
+        <div id="account-overview" tabIndex={-1} className="@container grid gap-3 wrap-anywhere">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               {!urgent && status}

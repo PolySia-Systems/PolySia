@@ -1,5 +1,6 @@
 import { ScreenControls } from "./privacy"
-import { PrivateDetails } from "@/components/private"
+import { ActivityFeed } from "./activity-feed"
+import { Privacy, PrivateDetails } from "@/components/private"
 import { ActionCenter } from "./shell"
 import { ThemeSwitch, PageToolsSlot } from "./page-tools"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -85,6 +86,7 @@ export function Navigation<T extends string>({
   navigate: (id: T) => void
 }) {
   const { collapsed, setOpen } = useSidebar()
+  const masked = useContext(Privacy)
   const { expanded, expand, alert: needsReview } = useContext(ActionCenter)
   const { setToolbar, setRail } = useContext(PageToolsSlot)
   const session = useSession()
@@ -213,16 +215,9 @@ export function Navigation<T extends string>({
                 variant="ghost"
                 title="Action center"
                 aria-label={alert || owner.dirty ? "Action center · Needs review" : "Action center"}
-                aria-expanded={
-                  route === home && session.active && !owner.dirty
-                    ? expanded
-                    : panel === "Action center"
-                }
-                onClick={() =>
-                  route === home && session.active && !owner.dirty
-                    ? expand(!expanded)
-                    : setPanel("Action center")
-                }
+                aria-haspopup="dialog"
+                aria-expanded={panel === "Action center"}
+                onClick={() => setPanel("Action center")}
               >
                 <Bell aria-hidden />
                 {(alert || owner.dirty) && <span className="attentionDot" />}
@@ -369,29 +364,42 @@ export function Navigation<T extends string>({
                 )}
                 {panel === "Action center" && (
                   <>
+                    {session.active && <ActivityFeed />}
                     {owner.dirty && (
                       <Button variant="outline" onClick={() => setPanel("Profile and settings")}>
                         Resume profile edits
                       </Button>
                     )}
-                    {operations && (
-                      <Button variant="outline" onClick={() => setPanel("System status")}>
-                        System status
-                      </Button>
-                    )}
                     {alert && (
                       <p role="status">Check account restrictions and alerts before continuing.</p>
                     )}
-                    {session.active && (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          setPanel(undefined)
-                          expand(true)
-                          navigate(home)
-                        }}
-                      >
-                        Account overview
+                    {session.active &&
+                      (masked ? (
+                        <Button variant="outline" onClick={() => setPanel("Profile and settings")}>
+                          Private details hidden · Review privacy
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setPanel(undefined)
+                            const collapse = route === home && expanded
+                            expand(!collapse)
+                            if (route !== home) navigate(home)
+                            if (!collapse)
+                              requestAnimationFrame(() =>
+                                document.getElementById("account-overview")?.focus()
+                              )
+                          }}
+                        >
+                          {route === home && expanded
+                            ? "Collapse account overview"
+                            : "Account overview"}
+                        </Button>
+                      ))}
+                    {operations && (
+                      <Button variant="outline" onClick={() => setPanel("System status")}>
+                        System status
                       </Button>
                     )}
                     <p>Matching · {status}</p>
