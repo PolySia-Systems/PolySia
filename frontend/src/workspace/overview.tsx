@@ -203,7 +203,13 @@ export function Overview({
   const urgent = !!record?.pending || pendingUnverified
   const { expanded, flag } = useContext(ActionCenter)
   const attention =
-    urgent || !summary || checking || !alerts || active.length > 0 || state !== "open"
+    urgent ||
+    !summary ||
+    checking ||
+    !alerts ||
+    alerts.mode === "unverified" ||
+    active.length > 0 ||
+    state !== "open"
   useLayoutEffect(() => {
     flag(attention)
     return () => flag(true)

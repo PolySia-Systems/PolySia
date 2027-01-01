@@ -144,6 +144,7 @@ export function useOrders(subject: api.Subject) {
     } finally {
       await Promise.all([
         read.refetch(),
+        client.resetQueries({ queryKey: ["order-attention"] }),
         client.resetQueries({ queryKey: ["account-section", { ...subject, section: "funds" }] }),
       ])
     }

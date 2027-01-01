@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { usePublicText, possibleSecret } from "@/platform/workspace/action"
+export { usePublicText }
 
 export const fields = {
   first: ["First name", 36, "First name"],
@@ -31,6 +33,7 @@ function valid(p: Profile) {
       (k) =>
         typeof p[k] === "string" &&
         p[k].length <= fields[k][1] &&
+        !possibleSecret(p[k]) &&
         !/[\p{Cc}\p{Bidi_Control}]/u.test(p[k])
     ) &&
     (!p.handle || /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(p.handle)) &&

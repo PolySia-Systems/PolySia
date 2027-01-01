@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from time import monotonic, time
 from typing import Annotated, Literal
 
@@ -108,6 +109,7 @@ class Owner:
         self.installation = installation
         self.directory = directory
         self.sessions = {}
+        self.read_slot = Lock()
         with locked(directory) as state:
             # The protected launcher can inspect this non-secret marker while stopped.
             with NamedTemporaryFile(dir=directory, delete=False) as marker:
@@ -150,6 +152,9 @@ class Owner:
             return False
         state = json.loads((self.directory / "access").read_bytes())
         return state.get("generation") == session.generation and state.get("installation") == self.installation
+
+    def session_reference(self, headers):
+        return self.sessions[digest(headers["authorization"][7:])].reference
 
     def _active(self, headers):
         # Caller holds owner_commit. Never use a bearer digest as a display identifier.
@@ -224,6 +229,7 @@ class HostObservation(Strict):
     disk_total: Annotated[int, Field(gt=0)] | None = None
     memory_total: Annotated[int, Field(gt=0)] | None = None
     cpu: HostCpu | None = None
+    remaining_ms: Annotated[int, Field(ge=0, le=120000)] = 0
 
     @model_validator(mode="after")
     def bounded(self):
@@ -240,7 +246,9 @@ def host_observation(installation, path=HOST_SAMPLE):
     try:
         with path.open("rb") as stream:
             raw = json.loads(stream.read(1025))
-        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 120:
+        age = time() - raw["observed"]
+        if raw.pop("installation") == installation and 0 <= age < 120:
+            raw["remaining_ms"] = int((120 - age) * 1000)
             for family in (4, 6):
                 value = raw["ipv" + str(family)]
                 if value is not None and ip_address(value).version != family:
@@ -350,6 +358,12 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--help"]:
         print("Protected console: issue | revoke | settings-check | settings-restore REVIEW. "
               "Check the installation and affected keys before restoring the preceding settings revision.")
+    elif len(sys.argv)==4 and sys.argv[1]=="read-access":
+        from polysia.api.read_handoff import deliver
+        try:
+            deliver(DIRECTORY, *sys.argv[2:], sys.stdin.buffer, print)
+        except (ValueError, OSError):
+            sys.exit("No matching read request. Return to Accounts.")
     elif len(sys.argv)==4 and sys.argv[1]=="pickup":
         try:
             print(json.dumps(pickup(*sys.argv[2:])))

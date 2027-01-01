@@ -10,6 +10,7 @@ import {
   thumbnail,
   type Profile,
   type useProfile,
+  usePublicText,
 } from "@/platform/preferences/profile"
 import alpine from "./summit.svg"
 import lagoon from "./lagoon.svg"
@@ -43,6 +44,7 @@ export function Portrait({ profile: p, large = false }: { profile: Profile; larg
 
 export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> }) {
   const { draft, setDraft, dirty } = owner
+  const safe = usePublicText()
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -67,7 +69,7 @@ export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> 
         value={draft[key]}
         placeholder={placeholder}
         issue={key === "handle" ? issue : undefined}
-        onChange={(event) => edit({ [key]: event.target.value })}
+        {...safe.field((value) => edit({ [key]: value }))}
       />
     )
   }
@@ -169,6 +171,7 @@ export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> 
         {field("space")}
         {field("server")}
       </div>
+      {safe.warning && <p role="alert">{safe.warning}</p>}
       {error && (
         <p role="alert" className="text-destructive">
           {error}

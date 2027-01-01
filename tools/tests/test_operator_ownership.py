@@ -1106,7 +1106,7 @@ class UpdaterOwnership(unittest.TestCase):
                 "shadow_match_worker", "shadow_public", "shadow_worker", "joint_shadow", "joint_tape",
                 "joint_source", "joint_exposure", "joint_coverage", "joint_forward", "account_access", "execution",
                 "read_limits", "read_operator", "release_request", "backup", "backup_contract", "backup_capacity",
-                "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner",
+                "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner", "api/read_handoff",
                 "execution_evidence", "execution_host", "execution_worker", "execution_session")),
         })
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA

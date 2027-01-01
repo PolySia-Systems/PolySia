@@ -157,17 +157,19 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       setPending(undefined)
     }
   }
-  async function enroll(key: string, replacing: boolean, delegated: boolean, hours: number) {
+  const [readCode, setReadCode] = useState<string>()
+  async function enroll(replacing: boolean, delegated: boolean, hours: number) {
     if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
     attempt.current = operation
     setChecking(true)
     setIssue("")
+    setReadCode(operation.slice(0, 8))
     setExisting(undefined)
     try {
       let duplicate: string | undefined
       const saved = await api
-        .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated, hours)
+        .connect(scope.lifetime, operation, replacing ? row : undefined, delegated, hours)
         .catch((error: unknown) => {
           duplicate = api.duplicate(error)
           return undefined
@@ -209,6 +211,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       select(current.wallet)
     } finally {
       attempt.current = null
+      setReadCode(undefined)
       setChecking(false)
     }
   }
@@ -264,6 +267,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     hidePrivate,
     row,
     busy,
+    readCode,
     enroll,
     requestSigner,
     resolveSigner,

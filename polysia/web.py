@@ -130,11 +130,19 @@ async def owner_sessions(request: Request):
 async def end_session(request: Request, body: owner.SessionTarget):
     if not request.app.state.installed or not request.app.state.owner:
         raise Refusal(403)
-    with owner_commit(request):
+    pending = None
+    with owner_commit(request, write=True) as state:
+        entry = state.get("connection")
+        if entry and entry.get("initiator") == body.reference:
+            pending = accounts.host.SigningRequest.model_validate(entry["request"])
         if not request.app.state.owner.end_session(request.headers, body):
             raise Refusal(409)
+        if pending:
+            state.pop("connection")
         request.state.ended_current = body.current
-        return owner.SignedOut(signed_out=True)
+    if pending:
+        accounts.host.cancel_connection(pending)
+    return owner.SignedOut(signed_out=True)
 
 
 @operations.post("/api/sign-out", **operation("signOut", "save", response_model=owner.SignedOut, limit=0))

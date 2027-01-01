@@ -23,10 +23,10 @@ Add-Type -AssemblyName System.Windows.Forms
 $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
 $common = @('-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes',
     '-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3')
+Add-Type -AssemblyName Microsoft.VisualBasic
 $firstOpen = !$Server
 if ($firstOpen) {
     # Explorer starts the verified file directly. All subsequent input is graphical.
-    Add-Type -AssemblyName Microsoft.VisualBasic
     $Server = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the verified SSH host or alias.', 'PolySia private connection').Trim()
     if (!$Server) { return }
     if ($Server -cnotmatch '\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z') {
@@ -267,6 +267,7 @@ function Read-ConnectionReply {
 }
 
 function Write-WalletInput {
+    param([switch] $ReadAccess)
     $form = [Windows.Forms.Form]::new()
     $inputBox = [Windows.Forms.TextBox]::new()
     try {
@@ -277,6 +278,10 @@ function Write-WalletInput {
         $label = [Windows.Forms.Label]::new()
         $label.SetBounds(18,15,444,62)
         $label.Text = 'Enter the owner private key for your existing Polymarket Deposit Wallet. Only the worker signs. Connecting does not approve any order. Never share this key in chat.'
+        if ($ReadAccess) {
+            $form.Text = "Read access - $Server - $($target.Substring(24))"
+            $label.Text = 'Enter the matching owner or session key for the read request you started. This key controls funds. The app verifies access in memory. No order permission is granted.'
+        }
         $inputBox.SetBounds(18,80,444,26)
         $inputBox.UseSystemPasswordChar = $true
         $inputBox.AccessibleName = 'Deposit Wallet owner private key'
@@ -289,6 +294,7 @@ function Write-WalletInput {
         $submit.DialogResult = 'OK'
         $submit.SetBounds(353,126,109,34)
         $form.CancelButton = $cancel
+        if ($ReadAccess) { $inputBox.AccessibleName = 'Private read credential' }
         $form.Controls.AddRange(@($label,$inputBox,$cancel,$submit))
         $inputBox.TabIndex = 0
         $valid = $form.ShowDialog() -eq 'OK' -and [regex]::IsMatch($inputBox.Text,'\A(?:0x)?[0-9a-fA-F]{64}\z')
@@ -302,6 +308,26 @@ function Write-WalletInput {
         $form.Dispose()
     }
     return $valid
+}
+
+function Confirm-ReadAccess {
+    Assert-PrivateConnection
+    $code = [Microsoft.VisualBasic.Interaction]::InputBox(
+        'Enter the eight-character request code from Accounts. Never enter a wallet key here.', 'Read access').Trim().ToLowerInvariant()
+    if ($code -cnotmatch '\A[a-f0-9]{8}\z') { return }
+    $tunnel.StandardInput.WriteLine("read $target $script:Revision $code")
+    if ((Read-ConnectionReply) -cne 'ready') {
+        [void][Windows.Forms.MessageBox]::Show('Check your request code, installation and expiry in Accounts.', 'No matching request')
+        return
+    }
+    $valid = Write-WalletInput -ReadAccess
+    $result = Read-ConnectionReply
+    $message = if ($valid -and $result -ceq 'review') {
+        'Return to Accounts to verify read access and the resolved wallet.'
+    } else {
+        'Input not confirmed. Check Accounts before trying again.'
+    }
+    [void][Windows.Forms.MessageBox]::Show($message,'PolySia read access')
 }
 
 function Confirm-WalletConnection {
@@ -420,12 +446,14 @@ try {
         do {
             $answer = Show-ConnectionDialog (
                 "Workspace $($target.Substring(24)) / $script:ProfileName" + [Environment]::NewLine +
-                'Choose Connect wallet after requesting it in Accounts. Closing this window does not stop approved server work.'
-            ) ([ordered]@{ Retry = '&New sign-in'; Cancel = '&Disconnect'; Yes = '&Connect wallet' })
+                'Choose Read access for a short request code, or Connect wallet for a Live request. Disconnecting leaves approved work running.'
+            ) ([ordered]@{ Retry = '&New sign-in'; Cancel = '&Disconnect'; No = '&Read access'; Yes = '&Connect wallet' })
             if ($answer -eq 'Yes') {
                 Confirm-WalletConnection
+            } elseif ($answer -eq 'No') {
+                Confirm-ReadAccess
             }
-        } while ($answer -eq 'Yes')
+        } while ($answer -in @('Yes','No'))
     } while ($answer -eq 'Retry')
 } catch {
     if ($VerifyOnly -and !$firstOpen) { throw $script:Remedy }

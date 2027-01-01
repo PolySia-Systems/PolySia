@@ -171,13 +171,17 @@ SCOPE_LIMIT = 16
 INSTRUCTION_LIMIT = 128
 
 
-class ExistingAccount(Strict):
+class ReadPlan(Strict):
     lifetime: Identifier
     operation: Identifier
-    key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
     delegated: bool = False
     hours: Annotated[int,Field(ge=1,le=MAX_READ_HOURS)] = 1
+
+
+class ExistingAccount(ReadPlan):
+    """Internal provider input, never a request schema."""
+    key: Annotated[str, Field(min_length=64, max_length=66, repr=False)]
 
 
 class ConnectionReceipt(Strict):

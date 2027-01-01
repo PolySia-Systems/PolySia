@@ -11,6 +11,7 @@ from polysia.errors import WorkspaceError
 from polysia.foundation import connect, database_instance, installed_release, order_capability
 from polysia import execution_host as host
 from polysia.api.owner import locked
+from polysia.api import read_handoff
 from polysia.value_types import Identifier, Strict
 
 
@@ -79,7 +80,8 @@ def request_connection(request: Request, body: host.ConnectionPlan):
             pending = host.SigningRequest(**body.model_dump(exclude_unset=True),action="connect",writer=writer,
                 signer=signer,panel=owner.panel(request.headers,body.operation),release=installed_release()["source_revision"],
                 request=ticket.request,session=str(uuid4()),expires_ms=ticket.expires_ms)
-            state["connection"] = dict(request=pending.model_dump(exclude_unset=True),claimed=False)
+            state["connection"] = dict(request=pending.model_dump(exclude_unset=True),claimed=False,
+                                       initiator=owner.session_reference(request.headers))
             return ticket
     except ValueError:
         return problem(409,"Check the installation, wallet, signing limits and current worker.")
@@ -176,12 +178,17 @@ def connection_evidence(peer, venue):
 
 
 @router.post("/connect-account", **operation("connectAccount", "save", response_model=access.ConnectionReceipt, limit=1024))
-def enroll(request: Request, body: access.ExistingAccount):
+def enroll(request: Request, body: access.ReadPlan):
     peer = authorized(request)
     if not isinstance(peer, access.Provider) or not request.app.state.installed:
         raise HTTPException(403)
     try:
-        return peer.enroll(body, request.state.owner_active, authorize=partial(owner_commit, request, fresh=True))
+        key = read_handoff.receive(request.app.state.owner, body.operation, request.state.owner_active)
+    except (OSError, ValueError):
+        return problem(409, "Private input unavailable or expired. Check Accounts before trying again.")
+    try:
+        private = access.ExistingAccount(**body.model_dump(), key=key)
+        return peer.enroll(private, request.state.owner_active, authorize=partial(owner_commit, request, fresh=True))
     except access.ExistingConnection as error:
         return problem(409, "Wallet already connected.", existing_connection=error.operation)
 

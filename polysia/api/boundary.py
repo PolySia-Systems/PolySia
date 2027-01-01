@@ -250,16 +250,16 @@ class Operation(APIRoute):
 
 
 @contextmanager
-def owner_commit(request, *, fresh=False):
+def owner_commit(request, *, fresh=False, write=False):
     """Serialize a short final commit with sign-out and protected host revocation."""
     if request.app.state.installed:
         from polysia.api.owner import locked
         access = request.app.state.owner
-        with locked(access.directory, write=False):
+        with locked(access.directory, write=write) as state:
             if not access.verify(request.headers, fresh=fresh):
                 request.state.owner_denied = True
                 raise HTTPException(403)
-            yield
+            yield state
     else:
         yield
 

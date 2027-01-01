@@ -1,16 +1,18 @@
 """Exercise the installed request gate including stale clients and interrupted responses."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic as clock
 from unittest import TestCase
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from polysia import diagnostics, web
-from polysia.api import owner, research
+from polysia.api import owner, read_handoff, research
 from polysia.storage_schema import DEFAULT_PREFERENCES
 
 SETTINGS = dict(period="week", revision=0, selections=[], drafts=[], linked_runs=[], preferences=DEFAULT_PREFERENCES)
@@ -27,6 +29,40 @@ class OwnerAccess(TestCase):
         self.app.state.owner = owner.Owner("a" * 32, self.directory)
         self.client = self.enterContext(TestClient(self.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
         self.app.dependency_overrides[research.snapshot] = lambda: lambda: SETTINGS
+
+    def test_read_input_is_scoped_private_single_use_and_revocable(self):
+        access = self.app.state.owner
+        secret = "2" * 64
+        replies = []
+        def reply(message, **kwargs):
+            replies.append(message)
+        def deliver(target=access.installation, value=secret):
+            read_handoff.deliver(self.directory, target, "f" * 8, BytesIO((value+"\r\n").encode()), reply)
+        def receive(active):
+            deadline = clock() + 3
+            return read_handoff.receive(access, "f" * 8, lambda: active() and clock() < deadline)
+
+        with self.assertRaises(ValueError):
+            deliver(target="e" * 32)
+        with self.assertRaises(ValueError):
+            receive(lambda: False)
+        with access.read_slot, self.assertRaises(ValueError):
+            receive(lambda: True)
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(receive, lambda: True)
+            deliver()
+            self.assertEqual(future.result(2), secret)
+            self.assertEqual(replies, ["ready", "review"])
+            self.assertFalse((self.directory / "read-ffffffff").exists())
+            replies.clear()
+            future = pool.submit(receive, lambda: not replies)
+            with self.assertRaises((ValueError, OSError)):
+                deliver()
+            with self.assertRaises(ValueError):
+                future.result(2)
+            self.assertEqual(replies, ["ready"])
+        for path in self.directory.iterdir():
+            self.assertNotIn(secret.encode(), path.read_bytes())
 
     def sign_in(self):
         target, code = owner.issue(self.directory)

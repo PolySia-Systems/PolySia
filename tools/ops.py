@@ -1061,32 +1061,42 @@ def connection_channel(project,port):
     """Serve only one fixed, bounded wallet operation on the private SSH tunnel."""
     from workspace import claim, preflight, require
     while message := sys.stdin.buffer.readline(128):
+        read = re.fullmatch(rb"read ([a-f0-9]{32}) ([a-f0-9]{40}) ([a-f0-9]{8})\r?\n", message)
         match = re.fullmatch(rb"connect ([a-f0-9]{32}) ([a-f0-9]{40})\r?\n",message)
-        if not match:
+        if not match and not read:
             return 1
-        target,revision = (part.decode("ascii") for part in match.groups())
+        target,revision = (part.decode("ascii") for part in (read or match).groups()[:2])
         try:
             with claim(project):
                 services = {}
                 preflight(project,"prepare",port,observed=services)
                 current = status(project,port,operational=True,handoff=True)
-                require(current.get("ready") and current.get("live_enabled")
-                        and current.get("installation")==target
-                        and current.get("release",{}).get("source_revision")==revision
-                        and services["shadow-worker"]["HostConfig"]["NetworkMode"]==project+"_default",
-                        "Check the live installation.")
-                commands = [tuple(sorted(v for v in services[name]["Config"]["Env"]
-                    if v.startswith(("POLYSIA_EXECUTION_MODE=","POLYSIA_LIVE_")))) for name in ("app","shadow-worker")]
-                require(commands[0]==commands[1] and "POLYSIA_LIVE_ENABLED=true" in commands[0],
-                        "Worker settings changed.")
-                ticket = subprocess.check_output(["docker","exec",services["app"]["Id"],"python","-m",
-                    "polysia.api.owner","pickup",target,revision],timeout=10,stderr=subprocess.DEVNULL)
-                require(0<len(ticket)<=8100 and ticket.count(b"\n")==1 and ticket.endswith(b"\n"),
-                        "Invalid connection")
-                worker = services["shadow-worker"]["Id"]
-            with subprocess.Popen(["docker","exec","-i",worker,"python","-m","polysia.execution_operator","connect"],
+                if read:
+                    require(current.get("ready") and current.get("installation") == target
+                            and current.get("release", {}).get("source_revision") == revision,
+                            "Check the selected installation.")
+                    command = ["docker", "exec", "-i", services["app"]["Id"], "python", "-m",
+                               "polysia.api.owner", "read-access", target, read[3].decode("ascii")]
+                else:
+                    require(current.get("ready") and current.get("live_enabled")
+                            and current.get("installation")==target
+                            and current.get("release",{}).get("source_revision")==revision
+                            and services["shadow-worker"]["HostConfig"]["NetworkMode"]==project+"_default",
+                            "Check the live installation.")
+                    commands = [tuple(sorted(v for v in services[name]["Config"]["Env"]
+                        if v.startswith(("POLYSIA_EXECUTION_MODE=","POLYSIA_LIVE_")))) for name in ("app","shadow-worker")]
+                    require(commands[0]==commands[1] and "POLYSIA_LIVE_ENABLED=true" in commands[0],
+                            "Worker settings changed.")
+                    ticket = subprocess.check_output(["docker","exec",services["app"]["Id"],"python","-m",
+                        "polysia.api.owner","pickup",target,revision],timeout=10,stderr=subprocess.DEVNULL)
+                    require(0<len(ticket)<=8100 and ticket.count(b"\n")==1 and ticket.endswith(b"\n"),
+                            "Invalid connection")
+                    worker = services["shadow-worker"]["Id"]
+                    command = ["docker","exec","-i",worker,"python","-m","polysia.execution_operator","connect"]
+            with subprocess.Popen(command,
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
-                child.stdin.write(ticket)
+                if not read:
+                    child.stdin.write(ticket)
                 child.stdin.flush()
                 require(child.stdout.readline(16)==b"ready\n","No pending connection.")
                 print("ready",flush=True)

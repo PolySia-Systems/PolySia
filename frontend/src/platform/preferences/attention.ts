@@ -22,7 +22,7 @@ function observeNetwork(wake: () => void) {
 
 export function useOrderAttention(observe = false) {
   return useQuery({
-    queryKey: ["account-section", "attention"],
+    queryKey: ["order-attention"],
     queryFn: ({ signal }) => outstanding(signal),
     refetchInterval: (q) => (observe && !q.state.error ? 25000 : false),
     retry: false,

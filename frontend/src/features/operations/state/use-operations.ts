@@ -62,7 +62,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     try {
       await changeControl(change)
     } finally {
-      await control.refetch()
+      await Promise.all([control.refetch(), client.resetQueries({ queryKey: ["order-attention"] })])
     }
   })
   const notice = useQuery({

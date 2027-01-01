@@ -515,6 +515,7 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect.poll(() => read("members"), { timeout: 30000 }).toHaveLength(3)
     const members: string[] = read("members")
     let page = initial
+    let installation = ""
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     const desk = () => page.getByRole("region", { name: "Account orders" })
     const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
@@ -525,9 +526,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       await page.goto("/")
       const code = page.getByLabel("One-time owner code")
       await code.waitFor()
-      const [, token] = docker("exec", fixture, "python", "-m", "polysia.api.owner", "issue").split(
+      const [target, token] = docker("exec", fixture, "python", "-m", "polysia.api.owner", "issue").split(
         " "
       )
+      installation = target
       await code.fill(token)
       await button("Sign in").click()
       await link("Accounts")
@@ -586,9 +588,32 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(page.getByText(/Isolated profile/)).toBeVisible()
     await button("Add Polymarket account").click()
     await expect(page.getByLabel("Read access in hours")).toHaveValue("1")
-    await page.getByLabel("Polymarket account private key").fill("2".repeat(64))
-    const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"))
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    const request = page.waitForRequest((r) => r.url().endsWith("/api/connect-account"))
+    const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"), {
+      timeout: 30000,
+    })
     await button("Connect account").click()
+    const plan = (await request).postDataJSON()
+    expect(Object.keys(plan).sort()).toEqual(["delegated", "lifetime", "operation"])
+    const code = page.locator("[data-read-request]")
+    await expect(code).toHaveText(plan.operation.slice(0, 8))
+    const reply = execFileSync(
+      "docker",
+      [
+        "exec",
+        "-i",
+        process.env.POLYSIA_TEST_FIXTURE!,
+        "python",
+        "-m",
+        "polysia.api.owner",
+        "read-access",
+        installation,
+        plan.operation.slice(0, 8),
+      ],
+      { encoding: "utf8", input: "2".repeat(64) + "\n", timeout: 20000 }
+    )
+    expect(reply.trim()).toBe("ready\nreview")
     const receipt = await (await connected).json()
     expect(receipt.account.wallet).toBe(account)
     expect(Number(receipt.cash)).toBe(24)

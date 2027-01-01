@@ -206,7 +206,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           density={signedIn && !!settings.data && !shield && <Density />}
           connectAccount={
             signedIn && !shield
-              ? () => navigate("wallets", undefined, "connect-account")
+              ? () => {
+                  chooseWallet(null)
+                  navigate("wallets", undefined, "connect-account")
+                }
               : undefined
           }
           systemHost={signedIn && <SystemHost />}

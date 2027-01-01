@@ -6090,57 +6090,6 @@
         "title": "ExecutionLeg",
         "type": "object"
       },
-      "ExistingAccount": {
-        "additionalProperties": false,
-        "properties": {
-          "delegated": {
-            "default": false,
-            "title": "Delegated",
-            "type": "boolean"
-          },
-          "hours": {
-            "default": 1,
-            "maximum": 24.0,
-            "minimum": 1.0,
-            "title": "Hours",
-            "type": "integer"
-          },
-          "key": {
-            "maxLength": 66,
-            "minLength": 64,
-            "title": "Key",
-            "type": "string",
-            "writeOnly": true
-          },
-          "lifetime": {
-            "format": "uuid",
-            "title": "Lifetime",
-            "type": "string"
-          },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
-            "type": "string"
-          },
-          "replace": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Subject"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "lifetime",
-          "operation",
-          "key"
-        ],
-        "title": "ExistingAccount",
-        "type": "object"
-      },
       "ExitCoverage": {
         "additionalProperties": false,
         "description": "Cumulative minima for one full reduction per opening at the observed fee rates.",
@@ -7226,6 +7175,13 @@
               }
             ],
             "title": "Observed"
+          },
+          "remaining_ms": {
+            "default": 0,
+            "maximum": 120000.0,
+            "minimum": 0.0,
+            "title": "Remaining Ms",
+            "type": "integer"
           },
           "uptime_seconds": {
             "anyOf": [
@@ -12050,6 +12006,49 @@
           }
         },
         "title": "ReadPatch",
+        "type": "object"
+      },
+      "ReadPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "delegated": {
+            "default": false,
+            "title": "Delegated",
+            "type": "boolean"
+          },
+          "hours": {
+            "default": 1,
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Hours",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "replace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Subject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "lifetime",
+          "operation"
+        ],
+        "title": "ReadPlan",
         "type": "object"
       },
       "ReadStatus": {
@@ -19719,7 +19718,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ExistingAccount"
+                "$ref": "#/components/schemas/ReadPlan"
               }
             }
           },

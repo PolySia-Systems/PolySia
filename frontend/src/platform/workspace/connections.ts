@@ -286,17 +286,15 @@ export async function finishSigner(body: ConnectionTicket) {
 export async function connect(
   lifetime: string,
   operation: string,
-  key: string,
   replace?: Access,
   delegated = false,
   hours = 1
 ) {
   const { data } = await connectAccount({
-    ...policy(),
+    ...policy(undefined, 115000),
     body: {
       lifetime,
       operation,
-      key,
       delegated,
       ...(hours !== 1 ? { hours } : {}),
       ...(replace
