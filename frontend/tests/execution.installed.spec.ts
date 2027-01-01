@@ -526,9 +526,14 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       await page.goto("/")
       const code = page.getByLabel("One-time owner code")
       await code.waitFor()
-      const [target, token] = docker("exec", fixture, "python", "-m", "polysia.api.owner", "issue").split(
-        " "
-      )
+      const [target, token] = docker(
+        "exec",
+        fixture,
+        "python",
+        "-m",
+        "polysia.api.owner",
+        "issue"
+      ).split(" ")
       installation = target
       await code.fill(token)
       await button("Sign in").click()
@@ -644,6 +649,21 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
         await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.250000 pUSD$/)
     }
     expect(read("custody").cash).toBe("26.25")
+    await test.step("Privacy removes private views and downloads without withdrawing the grant", async () => {
+      await button("Profile and settings").click()
+      await button("Hide private details").click()
+      await page.keyboard.press("Escape")
+      await expect(page.getByText(/Linked accounts and downloads hidden/)).toBeVisible()
+      await expect(balance).toHaveCount(0)
+      await expect(button("Check funds")).toHaveCount(0)
+      await expect(button("Download orders")).toHaveCount(0)
+      await expect(page.getByText(account, { exact: true })).toHaveCount(0)
+      await button("Profile and settings").click()
+      await button("Show private details").click()
+      await page.keyboard.press("Escape")
+      await expect(button("Check funds")).toBeVisible()
+      expect(read("custody").cash).toBe("26.25")
+    })
     await review(1)
     await expect.poll(() => read("observed")).toEqual({ version: 1, receipts: 0 })
     await button("Inspect orders").click()
@@ -801,6 +821,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(page.getByRole("region", { name: "Installation controls" })).toContainText(
       "Live halted"
     )
+    await button("Profile and settings").click()
+    await button("Lock now").click()
+    await expect(page.getByLabel("One-time owner code")).toBeVisible()
+    await expect(page.getByRole("region", { name: "Installation controls" })).toHaveCount(0)
   } finally {
     docker("stop", worker)
   }

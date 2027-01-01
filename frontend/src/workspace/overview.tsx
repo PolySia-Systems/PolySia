@@ -1,3 +1,4 @@
+import { Privacy } from "@/components/private"
 import { useContext, useLayoutEffect } from "react"
 import { ActionCenter } from "./shell"
 import { buyCeiling } from "@/domain/capacity"
@@ -201,6 +202,7 @@ export function Overview({
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
+  const masked = useContext(Privacy)
   const { expanded, flag } = useContext(ActionCenter)
   const attention =
     urgent ||
@@ -239,6 +241,18 @@ export function Overview({
         }`
       : "Unresolved order. It may still fill."
   const StatusIcon = blocked || !state ? ShieldAlert : ShieldCheck
+  if (masked)
+    return (
+      <section aria-label="Owner overview" data-entry-decision={urgent ? "order" : "normal"}>
+        <p role="status">
+          {stateLabel} · Private details hidden.{" "}
+          {urgent
+            ? "Unresolved order may still fill. Show details to review it."
+            : "Check restrictions before acting."}{" "}
+          <a {...operations}>Operations</a>
+        </p>
+      </section>
+    )
   const status = (
     <h2
       className={

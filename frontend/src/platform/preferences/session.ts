@@ -2,7 +2,13 @@ import { useQuery } from "@tanstack/react-query"
 import { readiness } from "@/platform/workspace/readiness"
 import { useSyncExternalStore } from "react"
 import { snapshot, subscribe, activeSessions } from "@/platform/workspace/access"
-export { enter, exitWorkspace, endSession, type SessionItem } from "@/platform/workspace/access"
+export {
+  enter,
+  exitWorkspace,
+  endSession,
+  lockThisTab,
+  type SessionItem,
+} from "@/platform/workspace/access"
 
 export function useSession() {
   return useSyncExternalStore(subscribe, snapshot)

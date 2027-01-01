@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "@/components/theme.css"
+import { OwnerScreen } from "@/workspace/privacy"
 import { App } from "./App"
 import { SignIn } from "./SignIn"
 import { useSession } from "@/platform/preferences/session"
@@ -27,7 +28,9 @@ function Entry() {
   return session.target && !session.active ? (
     <SignIn target={session.target} />
   ) : (
-    <App signedIn={session.active} />
+    <OwnerScreen>
+      <App signedIn={session.active} />
+    </OwnerScreen>
   )
 }
 

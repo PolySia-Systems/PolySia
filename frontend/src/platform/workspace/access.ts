@@ -4,8 +4,9 @@ import { leave, open, lock, snapshot } from "@/platform/transport/session"
 export { snapshot, subscribe } from "@/platform/transport/session"
 
 export async function enter(installation: string, code: string) {
+  const started = Date.now()
   const result = await signIn({ ...policy(), body: { installation, code } })
-  open(result.data)
+  open(result.data, started)
 }
 
 export async function exitWorkspace() {
@@ -40,5 +41,24 @@ export async function endSession({ reference, current }: SessionItem) {
     // Discard only the caller's in-memory credentials when the response was lost.
     if (current && before === snapshot() && before.active && before.target)
       lock(before.target, !confirmed)
+  }
+}
+
+// Unmount private views first. A failed or delayed revocation must still clear local authority.
+export async function lockThisTab() {
+  const prior = snapshot()
+  if (!prior.active || !prior.target) return
+  const stop = () => {
+    if (snapshot() === prior && prior.target) lock(prior.target, true)
+  }
+  const timer = window.setTimeout(stop, 4000)
+  try {
+    const current = (await activeSessions(AbortSignal.timeout(3500))).find((s) => s.current)
+    if (current && snapshot() === prior) await endSession(current)
+  } catch {
+    // A changed installation or lost response is never confirmation.
+  } finally {
+    clearTimeout(timer)
+    stop()
   }
 }

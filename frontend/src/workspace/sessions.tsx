@@ -14,14 +14,16 @@ function label(session: SessionItem) {
 
 export function SessionControls() {
   const list = useSessionList()
-  const [selected, select] = useState<SessionItem | "all">()
+  const [selected, select] = useState<SessionItem | "all" | { others: SessionItem[] }>()
   const [busy, working] = useState(false)
   const [message, notify] = useState("")
   const items = list.isError ? undefined : list.data
   const target =
     selected === "all"
       ? "all"
-      : items?.find((s) => s.reference === selected?.reference && s.current === selected?.current)
+      : selected && "others" in selected
+        ? selected
+        : items?.find((s) => s.reference === selected?.reference && s.current === selected?.current)
 
   async function end() {
     if (!target || busy) return
@@ -32,12 +34,21 @@ export function SessionControls() {
         await exitWorkspace()
         return
       }
+      if ("others" in target) {
+        for (const item of target.others) await endSession(item)
+        notify("Reviewed sessions ended. Any newer sign-ins remain active.")
+        return
+      }
       await endSession(target)
       if (!target.current) notify("Ended " + label(target) + ".")
     } catch {
-      notify("Sign-out unconfirmed. Refresh the list before trying again.")
+      notify(
+        target !== "all" && "others" in target
+          ? "Some sessions may have ended. Check the refreshed list."
+          : "Sign-out unconfirmed. Refresh the list before trying again."
+      )
     } finally {
-      if (target !== "all" && !target.current) await list.refetch()
+      if (target !== "all" && ("others" in target || !target.current)) await list.refetch()
       select(undefined)
       working(false)
     }
@@ -91,6 +102,15 @@ export function SessionControls() {
           </Button>
         </div>
       ))}
+      {items && items.length > 1 && (
+        <Button
+          variant="outline"
+          disabled={busy || list.isFetching}
+          onClick={() => select({ others: items.filter((item) => !item.current) })}
+        >
+          Sign out other sessions
+        </Button>
+      )}
       <Button
         variant="outline"
         disabled={busy}
@@ -109,9 +129,11 @@ export function SessionControls() {
           <strong>
             {target === "all"
               ? "Sign out of every session, including this tab?"
-              : target.current
-                ? "Sign out of this tab only?"
-                : "End " + label(target) + " only?"}
+              : "others" in target
+                ? "End these other sessions only? " + target.others.map(label).join(", ")
+                : target.current
+                  ? "Sign out of this tab only?"
+                  : "End " + label(target) + " only?"}
           </strong>
           <div className="flex gap-2 flex-wrap">
             <Button variant="outline" disabled={busy} onClick={() => select(undefined)}>

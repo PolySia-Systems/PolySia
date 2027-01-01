@@ -1,3 +1,5 @@
+import { ScreenControls } from "./privacy"
+import { PrivateDetails } from "@/components/private"
 import { ActionCenter } from "./shell"
 import { ThemeSwitch, PageToolsSlot } from "./page-tools"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -343,7 +345,9 @@ export function Navigation<T extends string>({
                         : "No verified check"}
                     </p>
                     <p>Service readiness does not grant trading access.</p>
-                    {systemHost}
+                    {systemHost && (
+                      <PrivateDetails label="Host details">{systemHost}</PrivateDetails>
+                    )}
                     <Button
                       variant="outline"
                       disabled={runtime.isFetching}
@@ -403,6 +407,7 @@ export function Navigation<T extends string>({
                 )}
                 {panel === "Profile and settings" && (
                   <>
+                    {session.active && <ScreenControls />}
                     <ProfileEditor owner={owner} />
                     {settings && destination(settings)}
                     {session.active && <SessionControls />}

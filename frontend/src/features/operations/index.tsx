@@ -1,3 +1,4 @@
+import { PrivateDetails } from "@/components/private"
 import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
@@ -393,16 +394,18 @@ export default function Operations({
               <Limits control={s.limits} />
             </div>
           )}
-          {installed && active && !s.moved && <PrivateEvidence state={s} />}
-          {installed && active && !s.moved && (
-            <Collapsible>
-              <CollapsibleTrigger>Copy coverage and delays</CollapsibleTrigger>
-              <CollapsibleContent>
-                <CopyBreakdown />
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-          <Maintenance state={s} />
+          <PrivateDetails label="Private diagnostics and maintenance downloads">
+            {installed && active && !s.moved && <PrivateEvidence state={s} />}
+            {installed && active && !s.moved && (
+              <Collapsible>
+                <CollapsibleTrigger>Copy coverage and delays</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <CopyBreakdown />
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+            <Maintenance state={s} />
+          </PrivateDetails>
         </div>
       </div>
     </div>
