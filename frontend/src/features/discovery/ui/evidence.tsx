@@ -574,6 +574,7 @@ export function Comparison({
   summary,
   columns,
   expansion,
+  saveAction,
   board,
   selection,
   zone,
@@ -588,6 +589,7 @@ export function Comparison({
   displayed: Trader[]
   summary: ReturnType<typeof comparisonView>
   expansion: ReactNode
+  saveAction: ReactNode
   columns?: Columns
 }) {
   const { picks, toggle } = selection
@@ -618,13 +620,19 @@ export function Comparison({
   const budget =
     board.family === "predictions" ? (
       <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-2">
-        <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
-          Check budget in Builder
-        </Button>
+        <div className="flex items-center flex-wrap gap-2 w-full @min-[40rem]:w-auto">
+          <Button id="comparison-budget" className="flex-1 @min-[40rem]:flex-none" onClick={build}>
+            Check budget in Builder
+          </Button>
+          {saveAction}
+        </div>
         <span className="text-caption text-muted-foreground">Sizing only. No order is placed.</span>
       </div>
     ) : (
-      <p>Budget checks and drafts are available for Predictions only.</p>
+      <div className="flex flex-wrap gap-2 items-center justify-between">
+        <p>Budget checks and drafts are available for Predictions only.</p>
+        {saveAction}
+      </div>
     )
   return (
     <>

@@ -1403,56 +1403,60 @@ export function Discovery({
                 displayed={displayed}
                 summary={summary!}
                 columns={detailColumns}
-                expansion={
-                  <>
-                    {comparison.rows.length >= 2 && (
-                      <Button
-                        variant="outline"
-                        disabled={
-                          !!isStale ||
-                          awaitingBoard ||
-                          !!board.stale ||
-                          !summary?.shared ||
-                          comparison.earlier ||
-                          comparison.earlierSample ||
-                          comparison.picks.some(
-                            (pick) => pick.board.stale || pick.board.sort !== board.sort
-                          )
-                        }
-                        onClick={() => {
-                          const group = comparisonGroup(
-                            comparison.picks,
-                            { ...marketScope(family, period, sort, category ?? undefined), cursor },
-                            buyerSource ? observation.savedWindow : undefined,
-                            summary?.days ? observation.options : { plot: "copy", omit: false }
-                          )
-                          if (!restorePicks(group, board)) {
-                            reportUnavailable(true)
-                            return
-                          }
-                          saveComparison({
-                            key: group.key,
-                            title: group.title,
-                            detail: group.detail,
-                            url: group.url,
-                            restore: () => requestGroup(group),
-                          })
-                          openLibrary()
-                        }}
-                      >
-                        Save to library
-                      </Button>
-                    )}
+                saveAction={
+                  comparison.rows.length >= 2 && (
                     <Button
-                      type="button"
-                      className={fullComparison ? "" : "max-[68rem]:hidden"}
-                      variant="ghost"
-                      id="expand-comparison"
-                      onClick={() => expand("comparison")}
+                      variant="outline"
+                      aria-label="Save to library"
+                      className="px-3"
+                      disabled={
+                        !!isStale ||
+                        awaitingBoard ||
+                        !!board.stale ||
+                        !summary?.shared ||
+                        comparison.earlier ||
+                        comparison.earlierSample ||
+                        comparison.picks.some(
+                          (pick) => pick.board.stale || pick.board.sort !== board.sort
+                        )
+                      }
+                      onClick={() => {
+                        const group = comparisonGroup(
+                          comparison.picks,
+                          { ...marketScope(family, period, sort, category ?? undefined), cursor },
+                          buyerSource ? observation.savedWindow : undefined,
+                          summary?.days ? observation.options : { plot: "copy", omit: false }
+                        )
+                        if (!restorePicks(group, board)) {
+                          reportUnavailable(true)
+                          return
+                        }
+                        saveComparison({
+                          key: group.key,
+                          title: group.title,
+                          detail: group.detail,
+                          url: group.url,
+                          restore: () => requestGroup(group),
+                        })
+                        openLibrary()
+                      }}
                     >
-                      {fullComparison ? "Restore comparison" : "Expand comparison"}
+                      <span>
+                        Save<span className="@max-[22rem]:hidden"> to library</span>
+                      </span>
                     </Button>
-                  </>
+                  )
+                }
+                expansion={
+                  <Button
+                    type="button"
+                    className={fullComparison ? "" : "max-[68rem]:hidden"}
+                    variant="ghost"
+                    id="expand-comparison"
+                    onClick={() => expand("comparison")}
+                  >
+                    {fullComparison ? "Restore comparison" : "Expand comparison"}
+                  </Button>
                 }
                 board={board}
                 selection={comparison}
