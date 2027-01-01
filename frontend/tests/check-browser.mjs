@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 // An unreviewed journey has no qualifying digest. Neither a missing file nor
 // a receipt for a different submission can establish installed coverage.
 export const reviewed = {
-  controlled: "42850b143cbfd4813b335188746d3c53924bde0e283dae40511f8bc9313ab69c",
+  controlled: "fae64c15ac6275e583478aecaf751bfc4e77980b681bd4a211dda42894e6566e",
   research: "a411d0aba623c3c6550fe94d51dbc3311853a92b5130196d82c87b731fb6d4a6",
   shadow: "7a6b13594c71a18ee1616012dfc9f83e03d493bc766dfe40110a4d21acd02522",
   execution: "8737c9758bc9212fb1ab71cfaec447e0b47d08892950bc642da92057c0301bd8",
