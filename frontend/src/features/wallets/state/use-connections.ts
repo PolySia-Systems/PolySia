@@ -7,7 +7,50 @@ export { usePublicText as useLocalName } from "@/platform/workspace/action"
 import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
 
-export function useConnections(id: string | null, select: (id: string | null) => void) {
+// Keep the panel ticket in the authenticated workspace when private views unmount.
+// Only non-secret request metadata lives here. Never restart a pending action on remount.
+export function useAccessHandoff(id: string | null) {
+  const [checking, setChecking] = useState(false)
+  const [issue, setIssue] = useState("")
+  const [existing, setExisting] = useState<string>()
+  const attemptRef = useRef<string | null>(null)
+  useLayoutEffect(
+    () => () => {
+      attemptRef.current = null
+    },
+    [id]
+  )
+  const [pending, setPending] = useState<{
+    ticket: api.ConnectionTicket
+    plan: api.ConnectionPlan
+    deadline: number
+    cancelUntil: number
+  }>()
+  const [notice, explain] = useState("")
+  const [readCode, setReadCode] = useState<string>()
+  return {
+    checking,
+    setChecking,
+    issue,
+    setIssue,
+    existing,
+    setExisting,
+    attemptRef,
+    pending,
+    setPending,
+    notice,
+    explain,
+    readCode,
+    setReadCode,
+  }
+}
+export type Handoff = ReturnType<typeof useAccessHandoff>
+
+export function useConnections(
+  id: string | null,
+  select: (id: string | null) => void,
+  handoff: Handoff
+) {
   const client = useQueryClient()
   const records = useDirectory()
   const [present, setPresent] = useState(navigator.onLine)
@@ -45,23 +88,30 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       ? { ...selected, status: "expired" as const }
       : selected
   const action = useAction(api.decide)
-  const [checking, setChecking] = useState(false)
-  const [issue, setIssue] = useState("")
-  const [existing, setExisting] = useState<string>()
-  const attempt = useRef<string | null>(null)
-  useLayoutEffect(
-    () => () => {
-      attempt.current = null
-    },
-    [id]
-  )
-  const [pending, setPending] = useState<{
-    ticket: api.ConnectionTicket
-    plan: api.ConnectionPlan
-    deadline: number
-  }>()
-  const [notice, explain] = useState("")
+  const {
+    checking,
+    setChecking,
+    issue,
+    setIssue,
+    existing,
+    setExisting,
+    attemptRef,
+    pending,
+    setPending,
+    notice,
+    explain,
+    readCode,
+    setReadCode,
+  } = handoff
   const waiting = useCurrent(pending?.deadline)
+  // Finish conservatively from submission. Keep cancellation for the entire
+  // possible server window, including time spent waiting for the request.
+  const cancellable = useCurrent(pending?.cancelUntil)
+  useEffect(() => {
+    if (!pending || cancellable || checking) return
+    setPending(undefined)
+    explain("Request window ended. Check account status before requesting a new connection.")
+  }, [checking, pending, cancellable, setPending, explain])
   const prepared = scope?.signing.find(
     (s) => s.session === row?.session && s.wallet === row?.wallet
   )
@@ -76,7 +126,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     (!row || (!row.paused && !row.delegation))
 
   async function requestSigner(limits: api.ConnectionPlan["scope"]) {
-    if (busy || pending || attempt.current || scope?.execution !== "live") return
+    if (busy || pending || attemptRef.current || scope?.execution !== "live") return
     const operation = crypto.randomUUID()
     const lifetime = scope.lifetime
     const plan = {
@@ -91,31 +141,34 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         : {}),
     }
     const deadline = performance.now() + 90000
-    attempt.current = operation
+    attemptRef.current = operation
     setChecking(true)
     explain("")
     try {
       const ticket = await api.requestSigner(plan)
-      if (attempt.current === operation) setPending({ ticket, plan, deadline })
+      // Selection changes fence publication, but must never orphan cancellation.
+      // A single busy handoff serializes requests across panel remounts.
+      setPending({ ticket, plan, deadline, cancelUntil: performance.now() + 90000 })
     } catch {
       explain(
         "Request unconfirmed. Check limits, sign-in and worker status. A pending request expires in 90 seconds."
       )
     } finally {
-      attempt.current = null
+      attemptRef.current = null
       setChecking(false)
     }
   }
 
   async function resolveSigner(cancel: boolean) {
-    if (!pending || busy || attempt.current || (!cancel && !(matches && waiting))) return
+    if (!pending || busy || attemptRef.current || (!cancel && !(matches && waiting))) return
     const { ticket, plan } = pending
-    attempt.current = ticket.operation
+    attemptRef.current = ticket.operation
     setChecking(true)
     explain("")
     try {
       if (cancel) {
         await api.cancelSigner(ticket)
+        setPending(undefined)
         explain("Request cancelled. No spending permission granted.")
         return
       }
@@ -123,7 +176,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       await client.cancelQueries({ queryKey: ["account-section"] })
       client.removeQueries({ queryKey: ["account-section"] })
       const verified = await refreshDirectory()
-      if (attempt.current !== ticket.operation) return
+      if (attemptRef.current !== ticket.operation) return
       const result = verified?.accounts.find(
         (a) => a.operation === ticket.operation && a.status === "readable"
       )
@@ -141,6 +194,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         )
         return
       }
+      setPending(undefined)
       select(result.wallet)
       explain(
         verified.signing.some((s) => s.session === result.session)
@@ -152,31 +206,31 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         "Reply unconfirmed. Verify account status. Unfinished requests expire after 90 seconds."
       )
     } finally {
-      attempt.current = null
+      attemptRef.current = null
       setChecking(false)
-      setPending(undefined)
     }
   }
-  async function enroll(key: string, replacing: boolean, delegated: boolean, hours: number) {
-    if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
+  async function enroll(replacing: boolean, delegated: boolean, hours: number) {
+    if (busy || attemptRef.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
-    attempt.current = operation
+    attemptRef.current = operation
     setChecking(true)
     setIssue("")
+    setReadCode(operation.slice(0, 8))
     setExisting(undefined)
     try {
       let duplicate: string | undefined
       const saved = await api
-        .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated, hours)
+        .connect(scope.lifetime, operation, replacing ? row : undefined, delegated, hours)
         .catch((error: unknown) => {
           duplicate = api.duplicate(error)
           return undefined
         })
-      if (attempt.current !== operation) return
+      if (attemptRef.current !== operation) return
       await client.cancelQueries({ queryKey: ["account-section"] })
       client.removeQueries({ queryKey: ["account-section"] })
       const readback = await records.refetch()
-      if (attempt.current !== operation) return
+      if (attemptRef.current !== operation) return
       if (
         !replacing &&
         duplicate &&
@@ -208,7 +262,8 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       }
       select(current.wallet)
     } finally {
-      attempt.current = null
+      attemptRef.current = null
+      setReadCode(undefined)
       setChecking(false)
     }
   }
@@ -264,6 +319,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     hidePrivate,
     row,
     busy,
+    readCode,
     enroll,
     requestSigner,
     resolveSigner,

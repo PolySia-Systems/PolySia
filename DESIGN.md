@@ -2,7 +2,11 @@
 
 ## Overview
 
-Operate. Refine the approved hierarchy, density and palette in place. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
+Premier Plus is the approved source of the workspace hierarchy, layout, density and palette. Transfer its structure and styles directly. Bind the existing state, typed operations and protections to those elements. Preserve operability and keyboard access. Retire each superseded presentation at the same boundary. Check the compiled output against the approved source using equivalent inputs. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
+
+## Verify the design source
+
+Obtain the owner-provided offline file named `PolySia-Premier-Plus.html` from the execution workspace under outputs. On a clean checkout request the matching artifact from the owner if missing. Run `Get-FileHash -Algorithm SHA256 -LiteralPath .\outputs\PolySia-Premier-Plus.html` there, or use sha256sum on the same file. The required SHA-256 is `7af800f290a8191f704639e4bde4b8634d03ea4d5cfdff376f1f7e549c3a0680`. Keep sample data and scripts outside the app. A prior release or screen capture cannot replace the verified reference.
 
 ## Colors
 

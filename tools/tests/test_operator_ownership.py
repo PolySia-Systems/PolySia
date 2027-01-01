@@ -311,7 +311,8 @@ class OperatorOwnership(unittest.TestCase):
             pickup.assert_not_called()
             launch.assert_not_called()
             self.services["shadow-worker"]["HostConfig"]["NetworkMode"]=PROJECT+"_default"
-            pickup.return_value = b"{}\n"
+            pickup.side_effect = [b"{}\n", b"accepted\n", b"{}\n", subprocess.CalledProcessError(1,"revoked"),
+                                  b"{}\n", b"different\n"]
             child = launch.return_value.__enter__.return_value
             child.stdout.readline.side_effect = [b"ready\n",b"review\n"]
             child.wait.return_value = 0
@@ -319,6 +320,19 @@ class OperatorOwnership(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0],["docker","exec","-i","shadow-worker",
                 "python","-m","polysia.execution_operator","connect"])
             self.assertEqual(child.stdin.write.call_count,2)
+            self.assertEqual(pickup.call_args.args[0][6],"accept-input")
+            for _ in range(2):
+                child.reset_mock()
+                child.stdout.readline.side_effect = [b"ready\n"]
+                self.assertEqual(submit(request+b"2"*64+b"\n"),(0,"ready\nheld\n"))
+                child.stdin.write.assert_called_once_with(b"{}\n")
+            child.reset_mock()
+            child.stdout.readline.side_effect = [b"ready\n",b"review\n"]
+            read = f"read {target} {REVISION} abcdef12\n".encode()
+            self.assertEqual(submit(read+b"2"*64+b"\n"),(0,"ready\nreview\n"))
+            self.assertEqual(launch.call_args.args[0],["docker","exec","-i","app","python","-m",
+                "polysia.api.owner","read-access",target,"abcdef12"])
+            child.stdin.write.assert_called_once_with(b"2"*64+b"\n")
 
     def test_a_restarted_worker_cannot_resolve_without_recent_progress(self):
         import alerts
@@ -1106,7 +1120,7 @@ class UpdaterOwnership(unittest.TestCase):
                 "shadow_match_worker", "shadow_public", "shadow_worker", "joint_shadow", "joint_tape",
                 "joint_source", "joint_exposure", "joint_coverage", "joint_forward", "account_access", "execution",
                 "read_limits", "read_operator", "release_request", "backup", "backup_contract", "backup_capacity",
-                "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner",
+                "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner", "api/read_handoff",
                 "execution_evidence", "execution_host", "execution_worker", "execution_session")),
         })
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA

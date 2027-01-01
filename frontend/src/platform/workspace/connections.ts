@@ -256,7 +256,15 @@ export async function outstanding(signal: AbortSignal) {
             (sample.observation_ms !== null && sample.admission_ms >= sample.observation_ms))
       )
   }
-  return { ...data, validUntil: started + 30000 }
+  const expiry = data.snapshot?.read_expires
+  const observed = instant(data.snapshot?.observed ?? "")
+  const end = instant(expiry ?? "")
+  // Optional reminders must never obscure a pending order or extend a read grant.
+  const readDeadline =
+    observed !== undefined && end !== undefined && end > observed
+      ? displayDeadline(started, observed, end)
+      : undefined
+  return { ...data, readDeadline, validUntil: started + 30000 }
 }
 
 export async function requestSigner(body: ConnectionPlan) {
@@ -286,17 +294,15 @@ export async function finishSigner(body: ConnectionTicket) {
 export async function connect(
   lifetime: string,
   operation: string,
-  key: string,
   replace?: Access,
   delegated = false,
   hours = 1
 ) {
   const { data } = await connectAccount({
-    ...policy(),
+    ...policy(undefined, 115000),
     body: {
       lifetime,
       operation,
-      key,
       delegated,
       ...(hours !== 1 ? { hours } : {}),
       ...(replace

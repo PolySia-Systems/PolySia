@@ -1,11 +1,12 @@
-import { useCurrent } from "@/platform/workspace/use-directory"
+import { useCurrent, refreshAttention } from "@/platform/workspace/use-directory"
 import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
-import { readiness, historyQuery } from "@/platform/workspace/readiness"
+import { useAlertHistory } from "@/platform/workspace/use-alert-history"
+import { readiness } from "@/platform/workspace/readiness"
 import { readControl } from "@/platform/workspace/connections"
 import {
   changeControl,
@@ -54,21 +55,15 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   useEffect(() => {
     if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
   }, [active, client])
-  const host = useQuery({
-    enabled: false,
-    queryKey: ["host-details"],
-    gcTime: 0,
-    queryFn: ({ signal }) => hostDetails(signal),
-    retry: false,
-  })
-  const history = useQuery({ ...historyQuery, enabled: false })
+  const host = useHostObservation()
+  const { status: history, history: recentHistory } = useAlertHistory(false)
   const [attempted, setAttempted] = useState<SendCommand>()
   const protect = useAction(async (change: SendCommand) => {
     setAttempted(change)
     try {
       await changeControl(change)
     } finally {
-      await control.refetch()
+      await Promise.all([control.refetch(), refreshAttention(client)])
     }
   })
   const notice = useQuery({
@@ -238,6 +233,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     protect,
     host,
     history,
+    recentHistory,
     limits,
     health,
     notice,
@@ -309,3 +305,21 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   }
 }
 export type OperationsState = ReturnType<typeof useOperations>
+
+export function useHostObservation() {
+  const query = useQuery({
+    enabled: false,
+    queryKey: ["host-details"],
+    gcTime: 0,
+    queryFn: ({ signal }) => hostDetails(signal),
+    retry: false,
+  })
+  const current = useCurrent(query.data?.validUntil)
+  return {
+    data: current ? query.data : undefined,
+    expired: !!query.data?.observed && !current,
+    error: query.error,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
+  }
+}

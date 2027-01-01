@@ -18,7 +18,18 @@ import { Button } from "@/components/ui/button"
 import type { useTabAppearance } from "@/platform/preferences/settings"
 
 export function useStarredTraders() {
-  return useTabMarks("polysia.discovery.stars", isWalletAddress)
+  const [marks, toggle] = useTabMarks("polysia.discovery.stars", isWalletAddress)
+  // Public labels improve tab search. Only addresses go to session storage.
+  const [names, remember] = useState<ReadonlyMap<string, string>>(() => new Map())
+  function star(address: string, label?: string) {
+    if (!isWalletAddress(address)) return
+    const next = new Map(names)
+    if (!marks.has(address) && label) next.set(address, label)
+    else next.delete(address)
+    remember(next)
+    toggle(address)
+  }
+  return [marks, star, names] as const
 }
 
 export const TabTheme = createContext<ReturnType<typeof useTabAppearance> | null>(null)
@@ -45,7 +56,7 @@ export function ThemeSwitch() {
         setSwitching(true)
         theme.change(light ? "light" : "dark")
       }}
-      className="relative text-muted-foreground hover:text-primary"
+      className="hit relative text-muted-foreground hover:text-primary"
     >
       <Sun
         aria-hidden
@@ -62,17 +73,33 @@ export function ThemeSwitch() {
 // Keep a single field mounted as the header reflows. Its query and keyboard
 // handling still belong to the visible list, never to the navigation shell.
 export const PageToolsSlot = createContext<{
+  rail?: HTMLDivElement | null
+  setRail?: (node: HTMLDivElement | null) => void
   toolbar: HTMLDivElement | null
   setToolbar?: (node: HTMLDivElement | null) => void
 }>({ toolbar: null })
 
+export function QuickAccess({ children }: { children: ReactNode }) {
+  const { rail } = useContext(PageToolsSlot)
+  return rail
+    ? createPortal(
+        <div role="group" aria-label="Quick access">
+          {children}
+        </div>,
+        rail
+      )
+    : null
+}
 // Filtering never issues a lookup. Keep the query together with the list it describes.
 export function matchesList(query: string, ...parts: (string | null | undefined)[]) {
   const term = query.trim().toLowerCase()
   return !term || parts.some((part) => part?.toLowerCase().includes(term))
 }
 
-export function PageTools({
+export function ListHeader({
+  discovery,
+  basis,
+  period,
   text,
   heading,
   focusSearch,
@@ -85,6 +112,9 @@ export function PageTools({
   actions,
   end,
 }: {
+  discovery?: boolean
+  basis?: ReactNode
+  period?: ReactNode
   focusSearch?: Ref<() => void>
   heading: ReactNode
   text: {
@@ -214,42 +244,28 @@ export function PageTools({
   const show = expanded || !!query
   const collapsed = !!source && !fit.search && !show
   return (
-    <div
-      ref={bar}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[59rem]:py-4 [@media(max-height:47rem)]:py-2"
-    >
-      {/* The existing container queries publish their fit before focus moves. */}
-      <span
-        ref={probe}
-        aria-hidden
-        className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
-      />
-      {heading && (
-        <div
-          className={
-            source ? "flex items-center me-2 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
-          }
-        >
-          {heading}
+    <div id={discovery ? "heading" : undefined} ref={bar} className="listHeading">
+      {heading}
+      {basis && <div className="headingContext">{basis}</div>}
+      <div className="headbtn">
+        <div ref={sourceControls} className="flex items-center min-w-0">
+          <span
+            ref={probe}
+            data-filter-probe=""
+            aria-hidden
+            className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
+          />
+          {source?.(fit.source)}
         </div>
-      )}
-      {source && (
-        <div ref={sourceControls} className="contents">
-          {source(fit.source)}
-        </div>
-      )}
-      {end}
+        {period}
+        {actions}
+        {end}
+      </div>
       {toolbar &&
         createPortal(
           <>
-            <div
-              hidden={collapsed}
-              className="relative isolate before:absolute before:pointer-events-none before:-z-10 before:inset-x-0 before:inset-y-face-inset before:rounded-control before:border before:border-divider before:bg-background before:transition-colors hover:before:border-input focus-within:before:border-accent-blue focus-within:before:ring-3 focus-within:before:ring-picked min-w-[min(100%,14rem)] flex-1 max-w-[clamp(15rem,23vw,25.625rem)] me-auto @max-[53rem]:order-last @max-[53rem]:basis-full @max-[53rem]:max-w-none"
-            >
-              <Search
-                aria-hidden
-                className="size-4 absolute top-1/2 -translate-y-1/2 start-3 text-muted-foreground pointer-events-none @max-[18rem]:hidden"
-              />
+            <div id="searchBox" hidden={collapsed} className="relative isolate min-w-0">
+              <Search aria-hidden className="size-4 text-muted-foreground pointer-events-none" />
               <Input
                 ref={input}
                 type="text"
@@ -302,7 +318,7 @@ export function PageTools({
             {collapsed && (
               <Button
                 ref={trigger}
-                className="ms-auto"
+                className="hit ms-auto"
                 size="icon"
                 variant="ghost"
                 aria-label={label}
@@ -312,11 +328,6 @@ export function PageTools({
               >
                 <Search aria-hidden />
               </Button>
-            )}
-            {actions && (
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 @max-[53rem]:order-last @max-[53rem]:basis-full @min-[53rem]:ms-auto">
-                {actions}
-              </div>
             )}
           </>,
           toolbar
@@ -337,7 +348,7 @@ export function PageHeading({
   headingRef?: Ref<HTMLHeadingElement>
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2.5 @max-[25rem]:gap-1">
+    <div className="title flex min-w-0 flex-wrap items-center gap-2.5 @max-[25rem]:gap-1">
       <h1
         id={id}
         ref={headingRef}
@@ -348,6 +359,7 @@ export function PageHeading({
       </h1>
       {count !== undefined && (
         <span
+          id={id === "rankings-heading" ? "count" : undefined}
           aria-hidden={count === null || undefined}
           className={
             "min-w-[4ch] rounded-md bg-control px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-muted-foreground " +

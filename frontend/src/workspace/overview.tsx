@@ -1,3 +1,7 @@
+import { useActivityNotices, ReadReminder } from "./privacy"
+import { Privacy } from "@/components/private"
+import { useContext, useLayoutEffect } from "react"
+import { ActionCenter } from "./shell"
 import { buyCeiling } from "@/domain/capacity"
 import { Fragment } from "react"
 import { ArrowUpRight, CircleAlert, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react"
@@ -170,10 +174,15 @@ function AccountSummary({
 }
 
 export function Overview({
+  visible,
   accounts,
   operations,
   ...selection
-}: Selection & { accounts: (intent?: string) => VisitLink; operations: VisitLink }) {
+}: Selection & {
+  visible: boolean
+  accounts: (intent?: string) => VisitLink
+  operations: VisitLink
+}) {
   const {
     record,
     pendingUnverified,
@@ -184,6 +193,7 @@ export function Overview({
     scans,
     session,
     connections,
+    readEnding,
   } = useOverview()
   const active = alerts?.events.filter((e) => e.active) ?? []
   const lastPoll =
@@ -191,9 +201,49 @@ export function Overview({
       ? Math.min(...scans.holders.map((h) => h.last_poll_ms!))
       : undefined
   const summary = record?.snapshot
+  useActivityNotices(
+    summary && [summary.connections, summary.blocked].join("/"),
+    alerts && [alerts.mode, ...active.map((e) => e.reference).sort()].join("/")
+  )
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
+  const masked = useContext(Privacy)
+  const { expanded, flag, reportConnection, noteOrders } = useContext(ActionCenter)
+  const connected = !!summary && summary.connections > summary.blocked
+  useLayoutEffect(() => {
+    reportConnection(connected && !masked)
+    return () => reportConnection(false)
+  }, [reportConnection, connected, masked])
+  useLayoutEffect(() => {
+    if (expanded && visible && !masked && summary && !pendingUnverified) noteOrders(true)
+  }, [expanded, visible, masked, summary, pendingUnverified, noteOrders])
+  const attention =
+    urgent ||
+    !summary ||
+    checking ||
+    !alerts ||
+    alerts.mode === "unverified" ||
+    active.length > 0 ||
+    state !== "open"
+  const message =
+    [
+      urgent ? "An unresolved order may still fill. Review it in Accounts." : "",
+      state === "halted"
+        ? "Live halted for all accounts."
+        : state === "entries_paused"
+          ? "New entries paused for all accounts."
+          : "",
+      readEnding ? "Read access ends in under five minutes." : "",
+    ]
+      .filter(Boolean)
+      .join(" ") || (attention ? "Check account restrictions and alerts before continuing." : "")
+  useLayoutEffect(() => {
+    flag(message)
+    return () => flag("Checking restrictions and alerts.")
+  }, [message, flag])
+  const reminder = readEnding && !masked ? <ReadReminder /> : null
+  if (!visible) return reminder
   const blocked = state === "halted" || state === "entries_paused"
   const stateLabel = state
     ? state === "halted"
@@ -218,6 +268,18 @@ export function Overview({
         }`
       : "Unresolved order. It may still fill."
   const StatusIcon = blocked || !state ? ShieldAlert : ShieldCheck
+  if (masked)
+    return (
+      <section aria-label="Owner overview" data-entry-decision={urgent ? "order" : "normal"}>
+        <p role="status">
+          {stateLabel} · Private details hidden.{" "}
+          {urgent
+            ? "Unresolved order may still fill. Show details to review it."
+            : "Check restrictions before acting."}{" "}
+          <a {...operations}>Operations</a>
+        </p>
+      </section>
+    )
   const status = (
     <h2
       className={
@@ -233,7 +295,7 @@ export function Overview({
     <section
       aria-label="Owner overview"
       data-entry-decision={urgent ? "order" : record || !checking ? "normal" : undefined}
-      className="@container grid gap-2 border-b pb-3 text-caption wrap-anywhere"
+      className="@container grid gap-2 empty:hidden text-caption wrap-anywhere"
     >
       {urgent && (
         <section
@@ -287,80 +349,85 @@ export function Overview({
           )}
         </section>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {!urgent && status}
-          <span className="text-muted-foreground">
-            Installation {session.target?.slice(-8)} · v{session.version}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!urgent && <a {...accounts()}>Account access</a>}
-          <a {...operations}>Controls and alerts</a>
-          <Button
-            variant="ghost"
-            disabled={checking}
-            focusableWhenDisabled
-            onClick={() => void refresh()}
-          >
-            <RefreshCw aria-hidden /> Refresh overview
-          </Button>
-        </div>
-      </div>
-      {fallback && (
-        <p role="status" className="text-warning">
-          Installation revision {fallback.revision} · Account access and outstanding orders
-          unverified.
-        </p>
-      )}
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-muted-foreground">
-        {summary && (
-          <p>
-            <span className="font-medium text-foreground">
-              {summary.connections
-                ? summary.connections +
-                  " connections · " +
-                  summary.blocked +
-                  " paused or unavailable"
-                : "No connected account"}
-            </span>
-            {" · As of "}
-            {utc(summary.observed)} · Separate trading permission required
-          </p>
-        )}
-        <p>
-          Alerts{" "}
-          <span className={active.length ? "font-medium text-warning" : "text-foreground"}>
-            {alerts?.mode ?? "unverified"}
-          </span>
-          {alerts?.observed && <> · {utc(alerts.observed * 1000)}</>}
-          {active.length > 0 && (
-            <> · Needs attention · {active.map((e) => e.category).join(", ")}</>
+      {reminder}
+      {(expanded || urgent) && (
+        <div id="account-overview" tabIndex={-1} className="@container grid gap-3 wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              {!urgent && status}
+              <span className="text-muted-foreground">
+                Installation {session.target?.slice(-8)} · v{session.version}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!urgent && <a {...accounts()}>Account access</a>}
+              <a {...operations}>Controls and alerts</a>
+              <Button
+                variant="ghost"
+                disabled={checking}
+                focusableWhenDisabled
+                onClick={() => void refresh()}
+              >
+                <RefreshCw aria-hidden /> Refresh overview
+              </Button>
+            </div>
+          </div>
+          {fallback && (
+            <p role="status" className="text-warning">
+              Installation revision {fallback.revision} · Account access and outstanding orders
+              unverified.
+            </p>
           )}
-        </p>
-        {scans ? (
-          <p>
-            {scans.holders.length} Shadow subscriptions
-            {lastPoll !== undefined
-              ? " · Oldest last poll " + utc(lastPoll)
-              : scans.holders.length
-                ? " · Polls unverified"
-                : ""}
-          </p>
-        ) : (
-          summary && <p>{summary.supervised} Shadow subscriptions · Polls unverified</p>
-        )}
-      </div>
-      {!!connections && (
-        <AccountSummary
-          {...selection}
-          work={summary?.work ?? []}
-          restricted={
-            !summary ||
-            state !== "open" ||
-            (urgent && (!item || item.wallet === selection.selected))
-          }
-        />
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-muted-foreground">
+            {summary && (
+              <p>
+                <span className="font-medium text-foreground">
+                  {summary.connections
+                    ? summary.connections +
+                      " connections · " +
+                      summary.blocked +
+                      " paused or unavailable"
+                    : "No connected account"}
+                </span>
+                {" · As of "}
+                {utc(summary.observed)} · Separate trading permission required
+              </p>
+            )}
+            <p>
+              Alerts{" "}
+              <span className={active.length ? "font-medium text-warning" : "text-foreground"}>
+                {alerts?.mode ?? "unverified"}
+              </span>
+              {alerts?.observed && <> · {utc(alerts.observed * 1000)}</>}
+              {active.length > 0 && (
+                <> · Needs attention · {active.map((e) => e.category).join(", ")}</>
+              )}
+            </p>
+            {scans ? (
+              <p>
+                {scans.holders.length} Shadow subscriptions
+                {lastPoll !== undefined
+                  ? " · Oldest last poll " + utc(lastPoll)
+                  : scans.holders.length
+                    ? " · Polls unverified"
+                    : ""}
+              </p>
+            ) : (
+              summary && <p>{summary.supervised} Shadow subscriptions · Polls unverified</p>
+            )}
+          </div>
+          {!!connections && (
+            <AccountSummary
+              {...selection}
+              work={summary?.work ?? []}
+              restricted={
+                !summary ||
+                state !== "open" ||
+                (urgent && (!item || item.wallet === selection.selected))
+              }
+            />
+          )}
+        </div>
       )}
     </section>
   )
@@ -368,14 +435,15 @@ export function Overview({
 
 export function OrderWarning() {
   const status = useOrderAttention()
-  if (status.isError || status.isPaused)
-    return <p role="status">Order status unavailable. Check account access before acting.</p>
+  const unavailable = status.isError || status.isPaused
   if (status.data?.pending)
     return (
       <Alert>
-        An unresolved order may still fill, even after disconnection. Check account access to review
-        it before acting again.
+        {unavailable && "Current status unverified. "}An unresolved order may still fill, even after
+        disconnection. Check account access to review it before acting again.
       </Alert>
     )
+  if (unavailable)
+    return <p role="status">Order status unavailable. Check account access before acting.</p>
   return null
 }

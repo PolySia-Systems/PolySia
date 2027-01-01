@@ -1,5 +1,5 @@
 import { createContext, useSyncExternalStore } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import * as api from "./connections"
 
 export const ApprovalReference = createContext<{
@@ -27,10 +27,32 @@ export function useCurrent(deadline?: number) {
   )
 }
 
+// A directory read may report an outstanding order before the slower overview.
+// Hold only a change marker. Discard an overlapping negative response.
+const evidence = new WeakMap<QueryClient, object>()
+type Attention = Awaited<ReturnType<typeof api.outstanding>>
+function unresolved(): Attention {
+  return { pending: true, readDeadline: undefined, validUntil: 0 }
+}
+export async function readAttention(client: QueryClient, signal: AbortSignal) {
+  const prior = evidence.get(client)
+  const result = await api.outstanding(signal)
+  return !result.pending && prior !== evidence.get(client) ? unresolved() : result
+}
 export function useDirectory() {
+  const client = useQueryClient()
   return useQuery({
     queryKey: ["connections"],
-    queryFn: ({ signal }) => api.offers(signal),
+    queryFn: async ({ signal }) => {
+      const scope = await api.offers(signal)
+      if (!signal.aborted && (scope.outstanding?.length || scope.more_outstanding)) {
+        evidence.set(client, {})
+        const key = ["order-attention"]
+        if (!client.getQueryData<Attention>(key)?.pending)
+          client.setQueryData<Attention>(key, unresolved())
+      }
+      return scope
+    },
     gcTime: 0,
     retry: false,
     refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
@@ -63,4 +85,16 @@ export function useSection(
     refetchInterval: more ? false : 15000,
     refetchOnWindowFocus: !more,
   })
+}
+
+// Preserve only the unresolved bit until a definitive read. An invalidated
+// restriction or private order must not survive as current evidence.
+export async function refreshAttention(client: import("@tanstack/react-query").QueryClient) {
+  const queryKey = ["order-attention"]
+  await client.cancelQueries({ queryKey })
+  client.setQueryData<Awaited<ReturnType<typeof api.outstanding>>>(
+    queryKey,
+    (previous) => previous && { pending: previous.pending, readDeadline: undefined, validUntil: 0 }
+  )
+  await client.invalidateQueries({ queryKey })
 }

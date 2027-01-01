@@ -1,3 +1,4 @@
+export { useSaved } from "@/platform/workspace/use-record"
 import { isWalletAddress } from "@/domain/wallet"
 import { possibleSecret } from "@/platform/workspace/action"
 export { usePublicText as useFilterText } from "@/platform/workspace/action"

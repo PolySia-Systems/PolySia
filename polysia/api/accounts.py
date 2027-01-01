@@ -1,6 +1,6 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
 from functools import partial
-from time import time_ns
+from time import monotonic, time_ns
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -10,7 +10,8 @@ from polysia.api.boundary import ERRORS, Operation, operation, owner_commit, pro
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect, database_instance, installed_release, order_capability
 from polysia import execution_host as host
-from polysia.api.owner import locked
+from polysia.api.owner import FRESH, locked
+from polysia.api import read_handoff
 from polysia.value_types import Identifier, Strict
 
 
@@ -72,14 +73,19 @@ def request_connection(request: Request, body: host.ConnectionPlan):
                 signer = row.signer
         with locked(owner.directory) as state:
             now = time_ns()//1_000_000
+            panel = owner.panel(request.headers, body.operation)
+            actor = owner.session(request.headers)
+            if monotonic()+90 >= actor.started+FRESH:
+                return problem(409, "Use a new owner code for a full 90-second connection window.")
             prior = state.get("connection")
-            if prior and prior["request"]["expires_ms"]>now:
+            if prior and prior["request"]["expires_ms"]>now and prior.get("until",0)>monotonic():
                 return problem(409,"Finish or cancel the pending connection in Accounts.")
             ticket = ConnectionTicket(request=str(uuid4()),operation=body.operation,expires_ms=now+90_000)
             pending = host.SigningRequest(**body.model_dump(exclude_unset=True),action="connect",writer=writer,
-                signer=signer,panel=owner.panel(request.headers,body.operation),release=installed_release()["source_revision"],
+                signer=signer,panel=panel,release=installed_release()["source_revision"],
                 request=ticket.request,session=str(uuid4()),expires_ms=ticket.expires_ms)
-            state["connection"] = dict(request=pending.model_dump(exclude_unset=True),claimed=False)
+            state["connection"] = dict(request=pending.model_dump(exclude_unset=True), claimed=False,
+                                       initiator=actor.reference, until=actor.started+FRESH)
             return ticket
     except ValueError:
         return problem(409,"Check the installation, wallet, signing limits and current worker.")
@@ -89,7 +95,7 @@ def take_connection(request,body,*,cancel=False):
     owner = request.app.state.owner
     with locked(owner.directory) as state:
         entry = state.get("connection")
-        execution.require(entry and (cancel or entry["claimed"]),"No current connection")
+        execution.require(entry and (cancel or entry.get("accepted")),"No current connection")
         pending = host.SigningRequest.model_validate(entry["request"])
         execution.require((pending.request,pending.operation,pending.expires_ms)==
                           (body.request,body.operation,body.expires_ms)
@@ -176,12 +182,17 @@ def connection_evidence(peer, venue):
 
 
 @router.post("/connect-account", **operation("connectAccount", "save", response_model=access.ConnectionReceipt, limit=1024))
-def enroll(request: Request, body: access.ExistingAccount):
+def enroll(request: Request, body: access.ReadPlan):
     peer = authorized(request)
     if not isinstance(peer, access.Provider) or not request.app.state.installed:
         raise HTTPException(403)
     try:
-        return peer.enroll(body, request.state.owner_active, authorize=partial(owner_commit, request, fresh=True))
+        key = read_handoff.receive(request.app.state.owner, body.operation, request.state.owner_active)
+    except (OSError, ValueError):
+        return problem(409, "Private input unavailable or expired. Check Accounts before trying again.")
+    try:
+        private = access.ExistingAccount(**body.model_dump(), key=key)
+        return peer.enroll(private, request.state.owner_active, authorize=partial(owner_commit, request, fresh=True))
     except access.ExistingConnection as error:
         return problem(409, "Wallet already connected.", existing_connection=error.operation)
 

@@ -12,7 +12,8 @@ export function useRankings(
   savedPeriod: Period,
   singlePane = () => false,
   visible = true,
-  restoreComparison = false
+  restoreComparison = false,
+  resumePublished = false
 ) {
   const { focus, trail, advance, previous, ...route } = useRankingPage(
     savedPeriod,
@@ -20,16 +21,26 @@ export function useRankings(
     visible,
     restoreComparison
   )
-  const { page, buyerSource } = route
+  const { page, buyerSource, freshEntry, resumePublication } = route
+  const [opening, start] = useState(resumePublished && freshEntry && visible)
+  const resolveDefault = opening && freshEntry && visible
+  const discovery = useSample(visible && (buyerSource || resolveDefault))
+  const { sample, subject, setSubject } = discovery
+  // Only resume verified local evidence on entry. Explicit URLs and subsequent
+  // navigation always win. Failure or no observation opens the public ranking.
+  if (opening && (!resolveDefault || discovery.error || (discovery.status && !sample?.rows.length)))
+    start(false)
+  useLayoutEffect(() => {
+    if (resolveDefault && sample?.discovery && sample.rows.length && !discovery.error)
+      resumePublication()
+  }, [resolveDefault, sample, discovery.error, resumePublication])
   const client = useQueryClient()
   const query = useQuery({
-    enabled: visible && !buyerSource,
+    enabled: visible && !buyerSource && !resolveDefault,
     staleTime: 30000,
     queryKey: ["rankings", search(page)],
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
-  const discovery = useSample(visible && buyerSource)
-  const { sample, subject, setSubject } = discovery
   const result = buyerSource ? sample : undefined
   // A buyer sheet belongs to the exact snapshot and wallet opened in this tab.
   // Restoring browser history alone cannot authorize a different row's actions.

@@ -114,6 +114,37 @@ async def sign_in(request: Request, body: owner.SignIn):
     return result
 
 
+@operations.get("/api/owner-sessions", **operation("ownerSessions", response_model=owner.ActiveSessions))
+async def owner_sessions(request: Request):
+    if not request.app.state.installed or not request.app.state.owner:
+        raise Refusal(403)
+    with owner_commit(request):
+        result = request.app.state.owner.active_sessions(request.headers)
+        if not result:
+            raise Refusal(403)
+        return result
+
+
+@operations.post("/api/end-session", **operation("endOwnerSession", "save",
+                                                 response_model=owner.SignedOut, limit=128))
+async def end_session(request: Request, body: owner.SessionTarget):
+    if not request.app.state.installed or not request.app.state.owner:
+        raise Refusal(403)
+    pending = None
+    with owner_commit(request, write=True) as state:
+        entry = state.get("connection")
+        if entry and entry.get("initiator") == body.reference:
+            pending = accounts.host.SigningRequest.model_validate(entry["request"])
+        if not request.app.state.owner.end_session(request.headers, body):
+            raise Refusal(409)
+        if pending:
+            state.pop("connection")
+        request.state.ended_current = body.current
+    if pending:
+        accounts.host.cancel_connection(pending)
+    return owner.SignedOut(signed_out=True)
+
+
 @operations.post("/api/sign-out", **operation("signOut", "save", response_model=owner.SignedOut, limit=0))
 async def sign_out(request: Request):
     if not request.app.state.owner:
@@ -202,6 +233,7 @@ def alert_status(installation):
 
 
 class RecentDiagnostics(Strict):
+    notification_valid_ms: Annotated[int, Field(ge=0, le=30000)]
     notifications: AlertStatus
     entries: list[Diagnostic]
     truncated: bool
@@ -212,7 +244,13 @@ class RecentDiagnostics(Strict):
 def recent_diagnostics(request: Request):
     if not request.app.state.installed:
         raise Refusal(403)
-    return dict(diagnostics.recent(),notifications=alert_status(request.app.state.owner.installation))
+    from time import time
+    status = alert_status(request.app.state.owner.installation)
+    # Bound client display by the remaining age of the host observation.
+    remaining = 30000
+    if status.mode == "enabled":
+        remaining = max(0, min(remaining, int((status.observed + 180 - time()) * 1000)))
+    return dict(diagnostics.recent(), notifications=status, notification_valid_ms=remaining)
 
 
 @operations.get("/api/host", **operation("hostObservation", response_model=owner.HostObservation))

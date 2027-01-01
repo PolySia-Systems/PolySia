@@ -49,6 +49,22 @@ def child_output():
 
 
 class OperatorContract(unittest.TestCase):
+    def test_cpu_uses_interval_without_guest_duplicate_idle_or_virtual_wait(self):
+        class Kernel:
+            def __init__(self, last):
+                self.lines = iter(("cpu 100 1 4 1000 3 2 3 4 5 0", last))
+
+            def open(self):
+                return StringIO(next(self.lines))
+
+        with patch("time.sleep"), patch.object(ops, "monotonic", side_effect=[100, 100.25] * 5):
+            self.assertEqual(ops.cpu_sample(Kernel("cpu 110 2 6 1010 4 3 4 5 12 1")),
+                             dict(busy=15, total=27, elapsed_ms=250))
+            for last in ("cpu 110 2 6 1000 2 3 4 5", "cpu 100 1 4 1000 3 2 3 4",
+                         "cpu short", "cpu0 110 2 6 1010 4 3 4 5"):
+                self.assertIsNone(ops.cpu_sample(Kernel(last)))
+
+
     def test_missing_docker_requires_install_not_companion_repair(self):
         with (patch.object(sys, "platform", "linux"), patch("ops.platform.machine", return_value="x86_64"),
               patch("ops.shutil.which", return_value=None), self.assertRaisesRegex(ops.InstallError, "repeat Quick Install")):

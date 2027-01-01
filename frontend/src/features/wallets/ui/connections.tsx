@@ -24,7 +24,13 @@ import { formatDecimal } from "@/financial/decimal"
 import { buyCeiling } from "@/domain/capacity"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
-import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
+import {
+  type Handoff,
+  useConnections,
+  useAccount,
+  useLocalName,
+  type Access,
+} from "../state/use-connections"
 import { PermissionLayout, type AccountArea } from "./permission-layout"
 import { Exposure } from "./exposure"
 import { Statement, useStatementSelection, type Inventory } from "./statement"
@@ -317,14 +323,11 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
           className="grid gap-3 max-w-xl"
           onSubmit={(event) => {
             event.preventDefault()
-            const input = event.currentTarget.elements.namedItem("signer") as HTMLInputElement
-            const key = input.value.trim()
-            input.value = ""
             show(null)
             const duration = event.currentTarget.elements.namedItem(
               "hours"
             ) as HTMLInputElement | null
-            void enroll(key, form !== "add", form === "session", duration?.valueAsNumber ?? 1)
+            void enroll(form !== "add", form === "session", duration?.valueAsNumber ?? 1)
           }}
         >
           <h3>
@@ -365,35 +368,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
               description="Choose 1 to 24 hours in memory. Disconnect at any time. No automatic renewal or order permission."
             />
           )}
-          <Collapsible>
-            <CollapsibleTrigger>Which key do I need?</CollapsibleTrigger>
-            <CollapsibleContent>
-              Use the owner signer for the intended wallet. A public address, API key or session key
-              cannot prove ownership. The{" "}
-              <a
-                className="underline"
-                target="_blank"
-                rel="noreferrer"
-                href="https://help.polymarket.com/en/articles/13364258-how-do-i-export-my-key"
-              >
-                Polymarket export guide
-              </a>{" "}
-              covers email sign-in. Verify the signer before use. Never share it in chat or support.
-            </CollapsibleContent>
-          </Collapsible>
-          <InputField
-            name="signer"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            required
-            pattern="(0x)?[0-9a-fA-F]{64}"
-            label={
-              form === "session"
-                ? "Polymarket session private key"
-                : "Polymarket account private key"
-            }
-          />
+          <p>
+            Continue in the private launcher. Choose Read access and enter the short request code
+            shown here. Only enter the key in the launcher.
+          </p>
           <div className="flex gap-2">
             <Button type="submit" disabled={busy}>
               {form === "add" ? "Connect account" : "Verify and replace access"}
@@ -403,6 +381,22 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             </Button>
           </div>
         </form>
+      )}
+      {connection.readCode && (
+        <div role="status" className="grid gap-2 rounded-control border p-3">
+          <h3>Continue in the private launcher</h3>
+          <p>
+            Choose Read access and enter this code now. Requests last up to 90 seconds and can end
+            sooner if a fresh sign-in is required.
+          </p>
+          <code data-read-request="" className="text-xl tracking-widest">
+            {connection.readCode}
+          </code>
+          <p>
+            Cancel there to stop the request. Enter the matching wallet key only in the launcher. No
+            order permission is granted.
+          </p>
+        </div>
       )}
       {issue && <Alert>{issue}</Alert>}
       {connection.duplicate && row && (
@@ -1074,17 +1068,19 @@ function ReceiptLink({ wallet, intent }: { wallet: string; intent: string }) {
 }
 
 export function Connections({
+  handoff,
   priorityIntent,
   wallet,
   select,
   adding,
 }: {
+  handoff: Handoff
   priorityIntent?: string
   wallet: string | null
   select: (id: string | null) => void
   adding: boolean
 }) {
-  const connection = useConnections(wallet, select)
+  const connection = useConnections(wallet, select, handoff)
   const { scope, present, row, busy, failed, denied, records } = connection
   const section = useRef<HTMLDivElement>(null)
   const focused = useRef<HTMLElement | null>(null)
@@ -1232,7 +1228,7 @@ export function Connections({
           )}
           {scope.mode === "provider" && !connection.ticket && (
             <ExistingAccount
-              key={row?.session ?? "add"}
+              key={row?.session ?? (adding && !wallet ? "new" : "add")}
               connection={connection}
               adding={adding && !wallet && scope.execution !== "live"}
             />

@@ -86,6 +86,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await page.goto("/?tool=operations")
   await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
   await expect(page.getByText("Not blocked", { exact: true })).toBeVisible()
+  await button(page, "Timings").click()
   await page.getByText("Investigate & export diagnostics").click()
   const preview = page.locator("pre")
   await expect(preview).toContainText(reference)
@@ -130,6 +131,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
   await expect(preview).toContainText("schema_mismatch")
+  await button(page, "Overview").click()
   await button(page, "Service details").click()
   await expect(page.getByText("Database unknown · Schema 999")).toBeVisible()
   await page.route(
@@ -182,13 +184,21 @@ test("Discovery mounts on its first visit and survives leaving it", async ({ pag
   const navigation = page.getByRole("navigation", { name: "Workspace" })
   const discovery = navigation.locator('a[href="/"]')
   await page.goto("/?tool=operations")
+  await expect(page.getByRole("heading", { level: 1, name: "Command Center" })).toBeVisible()
+  await button(page, "Maintenance").press("Enter")
   await expect(page.getByText("Private backup", { exact: true })).toBeVisible()
-  expect(await starReads()).toBe(0)
+  // Watchlist is shared across tools. Only the Discovery surface is lazy.
+  expect(await starReads()).toBe(1)
+  const surface = page.locator("#discovery")
+  await expect(surface).toHaveCount(0)
+  await expect(button(page, "Watchlist")).toBeVisible()
   await discovery.click()
+  await expect(surface).toHaveCount(1)
   const pick = page.getByRole("checkbox", { name: "Compare Northstar" })
   await pick.click()
   await navigation.locator('a[href="/?tool=operations"]').click()
   await expect(pick).toBeHidden()
+  await expect(surface).toHaveCount(0)
   await discovery.click()
   await expect(pick).toBeChecked()
   expect(await starReads()).toBe(1)
@@ -226,6 +236,7 @@ test("empty backup request verifies actual bytes before offering a file", async 
     })
   })
   await page.goto("/?tool=operations")
+  await button(page, "Maintenance").click()
   await page.getByText("Private backup", { exact: true }).click()
   await expect(
     page.getByText(/under 256 MiB.*under 320 MiB.*python3 tools\/maintenance\.py backup --help/)
@@ -302,6 +313,7 @@ const sampleTasks = {
         [1280, 720, 8],
       ]) {
         await page.setViewportSize({ width: w, height: h })
+        if (w === 1440) await button(page, "Show trader details").click()
         if (w === 1024)
           await expect(page.getByRole("combobox", { name: "Rank by", exact: true })).toBeVisible()
         await expect.poll(fit).toBeGreaterThanOrEqual(min)
@@ -438,7 +450,7 @@ for (const searched of [false, true]) {
         await page.setViewportSize({ width, height: 720 })
         await expect(shell).toHaveAttribute("data-navigation", mode)
       }
-      await page.setViewportSize({ width: 1215, height: 720 })
+      await page.setViewportSize({ width: 1100, height: 720 })
       await signals(page)
       await page.goto("/")
       const field = page.getByRole("textbox", { name: "Filter traders on this page" })
@@ -450,19 +462,25 @@ for (const searched of [false, true]) {
       await expect(dialog.getByRole("link", { name: "Discovery" })).toBeFocused()
       await page.keyboard.press("Tab")
       await expect(dialog.getByRole("link", { name: "Research library" })).toBeFocused()
-      await resize(1216, "wide")
+      await resize(1101, "wide")
       await expect(dialog).toHaveCount(0)
       const nav = page.getByRole("navigation", { name: "Workspace" })
-      await expect(nav.getByRole("link", { name: "Research library" })).toBeFocused()
+      const library = nav.getByRole("link", { name: "Research library" })
+      await expect(library).toBeFocused()
+      // The former transition now stays in the same mode. Both sizes must keep focus.
+      await resize(1215, "wide")
+      await expect(library).toBeFocused()
+      await resize(1216, "wide")
+      await expect(library).toBeFocused()
       await page.keyboard.press("Tab")
       await expect(nav.getByRole("link").nth(2)).toBeFocused()
-      await resize(1215, "rail")
+      await resize(1100, "rail")
       await expect(nav.getByRole("link").nth(2)).toBeFocused()
-      await resize(980, "bar")
+      await resize(740, "bar")
       await expect(menu).toBeFocused()
       await resize(1100, "rail")
       await expect(menu).toBeFocused()
-      await resize(980, "bar")
+      await resize(740, "bar")
       await expect(menu).toBeFocused()
       await menu.press("Enter")
       await page.keyboard.press("Escape")
@@ -471,7 +489,7 @@ for (const searched of [false, true]) {
       await expect(field).toBeFocused()
       await resize(1100, "rail")
       await expect(field).toBeFocused()
-      await resize(1216, "wide")
+      await resize(1101, "wide")
       await expect(field).toBeFocused()
       if (searched) await expect(field).toHaveValue("North")
     }
@@ -1023,6 +1041,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
     })
   )
   await page.goto("/?tool=operations")
+  await button(page, "Maintenance").click()
   const review = button(page, "Review staged release"),
     confirm = button(page, "Request staged release")
   await expect(page.getByText(/Maintenance held.*settlements/)).toBeVisible()
@@ -1109,7 +1128,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
     })
   )
   await page.goto("/?tool=operations")
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check worker progress")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Check worker progress", exact: true })
+  ).toBeVisible()
   const holder = page.getByRole("button", { name: new RegExp(target) })
   await expect(page.getByRole("button", { name: "Inspect Independent activity" })).toBeVisible()
   await expect(holder).toContainText("Check the gap")
@@ -1120,15 +1141,19 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   degraded = true
   lag = 1000
   await button(page, "Refresh status").click()
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic collection degraded")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Diagnostic collection degraded", exact: true })
+  ).toBeVisible()
   await expect(holder).toContainText("2026-12-14 23:59:59.005 UTC")
   await expect(holder).not.toContainText("Check the gap")
+  await button(page, "Timings").click()
   await page.getByText("Investigate & export diagnostics").click()
   const summary = page.locator("pre")
   await expect(summary).toContainText('"application_ready": true')
   await expect(summary).toContainText('"telemetry": "degraded"')
   await expect(summary).not.toContainText("PRIVATE-MARKER")
   await expect(summary).not.toContainText(target)
+  await button(page, "Overview").click()
   // The last poll crosses the three-scan boundary before the next refresh.
   lag = 25000
   await button(page, "Refresh status").click()
@@ -1139,7 +1164,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   lag = 1000
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Application ready", exact: true })
+  ).toBeVisible()
   const refresh = button(page, "Refresh status")
   await expect(refresh).toBeEnabled()
   await refresh.focus()
@@ -1180,7 +1207,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   for (const [name, path] of [
     ["Edit strategy rules in Builder", "builder"],
     ["Review shared allocations", "shared"],
-    ["Inspect public read limits in Operations", "operations"],
+    ["Inspect public read limits in Operations", "operations&section=controls"],
   ]) {
     await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
       "href",
@@ -1195,12 +1222,13 @@ test("application readiness leaves old polls and diagnostic loss visible", async
     const opened = page.context().waitForEvent("page")
     await link.click(options)
     const tab = await opened
-    await expect(tab).toHaveURL(/\/\?tool=operations$/)
+    await expect(tab).toHaveURL(/\/\?tool=operations&section=controls$/)
     await tab.close()
     await expect(page).toHaveURL(/tool=settings/)
     await expect(compact).toHaveAttribute("aria-pressed", "true")
   }
   await link.press("Enter")
+  await expect(button(page, "Controls")).toHaveAttribute("aria-pressed", "true")
   await expect(controls).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goBack()
@@ -1215,9 +1243,19 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   const backToSpacing = button(page, "Back to table spacing")
   const reviewHeading = page.getByRole("heading", { name: "One unsaved change" })
   const zone = page.getByLabel("Time zone · IANA")
-  await page.setViewportSize({ width: 815, height: 844 })
+  await page.setViewportSize({ width: 867, height: 844 })
+  const reviewBoundary = await zone.evaluate((field) => {
+    let host = field.parentElement
+    while (host && !getComputedStyle(host).containerName.split(" ").includes("preferences")) {
+      host = host.parentElement
+    }
+    if (!host) throw new Error("Missing preferences container")
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    return Math.ceil(innerWidth - host.getBoundingClientRect().width + 49 * rem)
+  })
+  await page.setViewportSize({ width: reviewBoundary - 1, height: 844 })
   await reviewSpacing.focus()
-  await page.setViewportSize({ width: 816, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary, height: 844 })
   await expect(reviewSpacing).toBeFocused()
   await reviewSpacing.press("Enter")
   await expect(reviewHeading).toBeFocused()
@@ -1227,9 +1265,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await reviewSpacing.press("Enter")
   await expect(reviewHeading).toBeFocused()
   await expect(button(page, "Save defaults")).toBeInViewport({ ratio: 1 })
-  await page.setViewportSize({ width: 815, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary - 1, height: 844 })
   await backToSpacing.focus()
-  await page.setViewportSize({ width: 816, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary, height: 844 })
   await expect(backToSpacing).toBeFocused()
   await backToSpacing.press("Enter")
   await expect(compact).toBeFocused()

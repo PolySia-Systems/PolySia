@@ -27,6 +27,31 @@ OTHER = "sha256:" + "c" * 64
 PROJECT = "polysia-candidate-qa"
 
 
+class MonitoringMount(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "Linux release permissions")
+    def test_graphical_monitor_reads_its_static_mount_under_private_umask(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            mount = Path("deploy/monitoring/provisioning")
+            config = mount / "datasources/local.yaml"
+            (root/config).parent.mkdir(parents=True)
+            (root/config).write_text("apiVersion: 1")
+            with tarfile.open(root/"source.tar", "w") as archive:
+                archive.add(root/config, arcname=str(config))
+            private = root/"private"
+            private.mkdir(mode=0o700)
+            original = os.umask(0o077)
+            try:
+                supply.unpack(root/"source.tar", private)
+            finally:
+                os.umask(original)
+            for path in (mount, config.parent):
+                self.assertEqual((private/path).stat().st_mode & 0o777, 0o755)
+            for folder in (private, private/mount.parent):
+                self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((private/config).stat().st_mode & 0o777, 0o644)
+
+
 class CandidateHandoff(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()

@@ -43,15 +43,16 @@ export function useAboveViewport(requireWhole = false) {
   const observe = useCallback(
     (node: HTMLElement | null) => {
       if (!node) return
+      const top = document.getElementById("masthead")?.getBoundingClientRect().height ?? 0
       const observer = new IntersectionObserver(
         ([entry]) => {
           setAbove(
             requireWhole
-              ? entry.boundingClientRect.top < 0
-              : !entry.isIntersecting && entry.boundingClientRect.bottom <= 0
+              ? entry.boundingClientRect.top < top
+              : !entry.isIntersecting && entry.boundingClientRect.bottom <= top
           )
         },
-        { threshold: requireWhole ? [0, 1] : 0 }
+        { threshold: requireWhole ? [0, 1] : 0, rootMargin: "-" + top + "px 0px 0px" }
       )
       observer.observe(node)
       return () => observer.disconnect()
@@ -411,8 +412,9 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
                 <h3>Trader and copy results</h3>
                 <p>
                   Lifetime is the trader’s realized result in USDC. Copy PnL shows a simulation in
-                  USD. Its total covers the full recorded interval. Daily bars show the last 14
-                  completed UTC days, so their sum can differ from the total.
+                  USD. The selected period applies to recorded Copy PnL in Overview and All 17. Full
+                  replay covers the entire recorded interval. Daily bars show the last 14 completed
+                  UTC days, so their sum can differ from the total.
                 </p>
                 <h3>Recent markets</h3>
                 <p>
@@ -572,6 +574,7 @@ export function Comparison({
   summary,
   columns,
   expansion,
+  saveAction,
   board,
   selection,
   zone,
@@ -586,6 +589,7 @@ export function Comparison({
   displayed: Trader[]
   summary: ReturnType<typeof comparisonView>
   expansion: ReactNode
+  saveAction: ReactNode
   columns?: Columns
 }) {
   const { picks, toggle } = selection
@@ -610,18 +614,25 @@ export function Comparison({
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
   const follow = !!columns && picks.some((p) => p.board.discovery) && picks.length === 2
-  const recorded = (columns?.overview || columns?.question === "all") && summary.days
+  // The validity of a replay depends on the selected receipts, independent of the visible table preset.
+  const recorded = columns && summary.days
   const summarized = !!recorded && !columns?.pair.dates
   const budget =
     board.family === "predictions" ? (
       <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-2">
-        <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
-          Check budget in Builder
-        </Button>
+        <div className="flex items-center flex-wrap gap-2 w-full @min-[40rem]:w-auto">
+          <Button id="comparison-budget" className="flex-1 @min-[40rem]:flex-none" onClick={build}>
+            Check budget in Builder
+          </Button>
+          {saveAction}
+        </div>
         <span className="text-caption text-muted-foreground">Sizing only. No order is placed.</span>
       </div>
     ) : (
-      <p>Budget checks and drafts are available for Predictions only.</p>
+      <div className="flex flex-wrap gap-2 items-center justify-between">
+        <p>Budget checks and drafts are available for Predictions only.</p>
+        {saveAction}
+      </div>
     )
   return (
     <>
@@ -671,7 +682,11 @@ export function Comparison({
       {summarized && columns && <ReplaySubjects columns={columns} summary={summary} />}
       {columns && picks.length > 1 && <ColumnEvidence columns={columns} subjects={picks} />}
       {recorded ? (
-        <ReplayWindow summary={summary} key={picks.map((p) => p.row.address).join("/")} />
+        <ReplayWindow
+          results={columns.results}
+          summary={summary}
+          key={picks.map((p) => p.row.address).join("/")}
+        />
       ) : (
         (picks.length === 2 || !summary.gap) && <Difference summary={summary} />
       )}

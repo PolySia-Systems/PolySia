@@ -52,4 +52,21 @@ export function Discovery(_props: Record<string, unknown>) {
   )
 }
 
+// Replacing the whole feature tree also replaces its density sheet.
+export function Density() {
+  const { data } = usePreferences()
+  return <span>{data?.tableSpacing}</span>
+}
+
+export function SystemHost() {
+  return null
+}
+
+// No trader profile viewer in this replacement feature set.
+export function Watchlist(
+  _props: Record<string, unknown> & { inspect: (address: string) => void }
+) {
+  return null
+}
+
 export default Discovery

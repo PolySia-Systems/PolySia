@@ -1,3 +1,4 @@
+import { PrivateDetails } from "@/components/private"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -21,6 +22,13 @@ type Props = {
 }
 
 export function FundingReview(props: Props) {
+  return (
+    <PrivateDetails label="Funding plans and manual orders">
+      <Funding {...props} />
+    </PrivateDetails>
+  )
+}
+function Funding(props: Props) {
   const [opened, open] = useState(!!props.suggested)
   return (
     <section

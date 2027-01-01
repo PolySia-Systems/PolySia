@@ -2,6 +2,8 @@
 
 Use [current state](docs/project-state.md) to locate the relevant [requirements](POLYSIA_MASTER_PLAN.md), [implementation owners](docs/architecture.md) and [acceptance evidence](docs/acceptance.md#requirement-map). Read only what affects the task. Follow applicable subdirectory instructions.
 
+For workspace changes, check the direct Premier Plus transfer in [DESIGN.md](DESIGN.md#verify-the-design-source) before and after each section. Verify the rendered heading, controls, table contents and real actions against the approved structure. Reject a return to the superseded layout even when outer region names match. Keep validated behavior and safety controls.
+
 For new interface design, use only the authorized clean tree, current requirements and owner-provided references. Earlier interface source, identity assets and design evidence are not design inputs. Separately authorized recovery may use matching release evidence.
 
 ## Execution

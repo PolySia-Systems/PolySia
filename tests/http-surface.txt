@@ -13,6 +13,7 @@ GET /api/joint-report
 GET /api/joint-source
 GET /api/market-rules
 GET /api/order-attention
+GET /api/owner-sessions
 GET /api/read-limits
 GET /api/release-status
 GET /api/resolve-wallet
@@ -41,6 +42,7 @@ POST /api/check-stable
 POST /api/connect-account
 POST /api/connection
 POST /api/draft
+POST /api/end-session
 POST /api/entry-example
 POST /api/explore-sample
 POST /api/finish-live-connection

@@ -1,3 +1,6 @@
+import { useTableRoom } from "@/components/ui/sidebar"
+import { useAccessHandoff } from "./state/use-connections"
+import { PrivateDetails } from "@/components/private"
 import {
   ChevronRight,
   Eye,
@@ -340,7 +343,9 @@ export default function Wallets({
   anchor,
 }: Props) {
   const s = useWallets(active)
+  const handoff = useAccessHandoff(tradingWallet)
   const [connecting, connect] = useState(false)
+  useTableRoom(active && connecting)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
   if (active && (accountEntry || reviewWallet || priorityIntent) && opened !== visit) {
@@ -383,39 +388,44 @@ export default function Wallets({
     <div className="grid gap-3 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <PageHeading title="Accounts" />
-        <div className="flex flex-wrap gap-2">
-          {!connecting && (
+        <PrivateDetails label="Linked accounts and downloads">
+          <div className="flex flex-wrap gap-2">
+            {!connecting && (
+              <Button
+                onClick={() => {
+                  add(true)
+                  chooseWallet(null)
+                  connect(true)
+                }}
+              >
+                <WalletIcon aria-hidden /> Connect Polymarket account
+              </Button>
+            )}
             <Button
+              variant="outline"
+              aria-expanded={connecting}
               onClick={() => {
-                add(true)
-                chooseWallet(null)
-                connect(true)
+                add(false)
+                connect(!connecting)
               }}
             >
-              <WalletIcon aria-hidden /> Connect Polymarket account
+              <ShieldCheck aria-hidden />
+              {connecting ? "Hide account details" : "Check account access"}
             </Button>
-          )}
-          <Button
-            variant="outline"
-            aria-expanded={connecting}
-            onClick={() => {
-              add(false)
-              connect(!connecting)
-            }}
-          >
-            <ShieldCheck aria-hidden />
-            {connecting ? "Hide account details" : "Check account access"}
-          </Button>
-        </div>
+          </div>
+        </PrivateDetails>
       </div>
-      {!connecting && <OrderWarning />}
+      <OrderWarning key={connecting ? "open" : "closed"} />
       {connecting && (
-        <Connections
-          priorityIntent={priorityIntent}
-          wallet={tradingWallet}
-          select={chooseWallet}
-          adding={adding}
-        />
+        <PrivateDetails label="Private account details">
+          <Connections
+            handoff={handoff}
+            priorityIntent={priorityIntent}
+            wallet={tradingWallet}
+            select={chooseWallet}
+            adding={adding}
+          />
+        </PrivateDetails>
       )}
       <section className="flex items-center flex-wrap gap-x-5 gap-y-2 border-b @max-[40rem]:pb-3">
         <h2

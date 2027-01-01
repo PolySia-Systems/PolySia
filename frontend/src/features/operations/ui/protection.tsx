@@ -109,8 +109,7 @@ export function Protection({ state: s }: Props) {
 export function PrivateEvidence({ state: s }: Props) {
   const [filter, setFilter] = useState("")
   const [copied, say] = useState("")
-  const host = s.host.error || s.host.isFetching ? undefined : s.host.data
-  const history = s.history.error ? undefined : s.history.data
+  const history = s.recentHistory
   const notifications = history?.notifications
   const entries = history?.entries.filter((e) =>
     [e.reference, e.reason, e.scope].some((value) => value.includes(filter.trim()))
@@ -125,55 +124,7 @@ export function PrivateEvidence({ state: s }: Props) {
   }
   return (
     <Card as="section" className="p-5 gap-2 text-sm">
-      <Collapsible
-        onOpenChange={(open) => {
-          if (open) void s.host.refetch()
-        }}
-      >
-        <CollapsibleTrigger>Private host details</CollapsibleTrigger>
-        <CollapsibleContent className="grid gap-2">
-          <p>
-            Historical sample at private connection, valid only at the time shown. Routes may have
-            changed. Reconnect with the private launcher for a new observation. Browser and
-            execution egress can differ.
-          </p>
-          {host?.observed ? (
-            <>
-              <p>
-                {utc(host.observed * 1000)} · Worker revision {host.worker_revision}
-              </p>
-              <p>
-                Uptime {host.uptime_seconds} s · Free disk {host.disk_free} bytes · Available memory{" "}
-                {host.memory_available} bytes
-              </p>
-              {[
-                ["IPv4", host.ipv4],
-                ["IPv6", host.ipv6],
-              ].map(([label, address]) => (
-                <div key={label}>
-                  {label} · <bdi>{address ?? "Unknown"}</bdi>{" "}
-                  {address && (
-                    <Button variant="outline" onClick={() => void copy(address)}>
-                      Copy {label}
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </>
-          ) : (
-            <p>
-              {s.host.isFetching ? "Checking…" : "No recent host sample. IPv4 and IPv6 unknown."}
-            </p>
-          )}
-          <Button
-            variant="outline"
-            disabled={s.host.isFetching}
-            onClick={() => void s.host.refetch()}
-          >
-            Check saved observation
-          </Button>
-        </CollapsibleContent>
-      </Collapsible>
+      <HostEvidence observation={s.host} copy={copy} />
       <Collapsible
         onOpenChange={(open) => {
           if (open) void s.history.refetch()
@@ -267,5 +218,112 @@ export function PrivateEvidence({ state: s }: Props) {
       </Collapsible>
       <p role="status">{copied}</p>
     </Card>
+  )
+}
+
+function capacity(available: number | null, total?: number | null) {
+  if (available == null) return "Unknown"
+  const gib = (bytes: number) => (bytes / 1073741824).toFixed(2) + " GiB"
+  return total == null
+    ? gib(available) + " available"
+    : gib(available) + " of " + gib(total) + " available"
+}
+
+export function HostEvidence({
+  observation,
+  copy,
+}: {
+  observation: Props["state"]["host"]
+  copy: (value: string) => Promise<void>
+}) {
+  const host = observation.error || observation.isFetching ? undefined : observation.data
+  return (
+    <Collapsible
+      onOpenChange={(open) => {
+        if (open) void observation.refetch()
+      }}
+    >
+      <CollapsibleTrigger>Private host details</CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2">
+        <p>
+          Historical sample at private connection, valid only at the time shown. Routes may have
+          changed. Reconnect with the private launcher for a new observation. Browser and execution
+          egress can differ.
+        </p>
+        {host?.observed ? (
+          <>
+            <p className="text-caption text-muted-foreground">
+              Observed {utc(host.observed * 1000)}
+            </p>
+            <dl className="grid gap-3 rounded-control border p-3 tabular-nums [&_dt]:text-caption [&_dt]:text-muted-foreground [&_dd]:font-medium">
+              <div>
+                <dt>CPU busy</dt>
+                <dd>
+                  {host.cpu
+                    ? ((100 * host.cpu.busy) / host.cpu.total).toFixed(1) +
+                      "% over " +
+                      host.cpu.elapsed_ms +
+                      " ms"
+                    : "Unknown"}
+                </dd>
+              </div>
+              <div>
+                <dt>Memory</dt>
+                <dd>{capacity(host.memory_available, host.memory_total)}</dd>
+              </div>
+              <div>
+                <dt>Installation disk</dt>
+                <dd>{capacity(host.disk_free, host.disk_total)}</dd>
+              </div>
+              <div>
+                <dt>Host uptime</dt>
+                <dd>
+                  {host.uptime_seconds == null
+                    ? "Unknown"
+                    : Math.floor(host.uptime_seconds / 3600) +
+                      " h " +
+                      Math.floor((host.uptime_seconds % 3600) / 60) +
+                      " min"}
+                </dd>
+              </div>
+              <div>
+                <dt>Worker revision</dt>
+                <dd className="wrap-anywhere">{host.worker_revision ?? "Unknown"}</dd>
+              </div>
+            </dl>
+            {[
+              ["IPv4", host.ipv4],
+              ["IPv6", host.ipv6],
+            ].map(([label, address]) => (
+              <div key={label}>
+                {label} · <bdi>{address ?? "Unknown"}</bdi>{" "}
+                {address && (
+                  <Button variant="outline" onClick={() => void copy(address)}>
+                    Copy {label}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </>
+        ) : (
+          <p>
+            {observation.isFetching
+              ? "Checking…"
+              : observation.error
+                ? "Host details unavailable. Check your private connection and retry."
+                : observation.expired
+                  ? "Host observation expired or clocks disagree. Reconnect for a fresh sample."
+                  : "No recent host sample. IPv4, IPv6, CPU, memory and disk unknown."}
+          </p>
+        )}
+        <Button
+          variant="outline"
+          disabled={observation.isFetching}
+          onClick={() => void observation.refetch()}
+        >
+          Check saved observation
+        </Button>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

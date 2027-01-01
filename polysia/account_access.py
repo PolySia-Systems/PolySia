@@ -101,6 +101,8 @@ class AttentionSnapshot(Strict):
     connections: int
     blocked: int
     supervised: int
+    # Earliest usable read window only. This conveys no signing or execution authority.
+    read_expires: Time = None
     work: Annotated[list[AccountWork], Field(max_length=16)] = None
     # The first priority claim is one wallet's original reserve, never portfolio cash.
     priority: Outstanding | None
@@ -171,13 +173,17 @@ SCOPE_LIMIT = 16
 INSTRUCTION_LIMIT = 128
 
 
-class ExistingAccount(Strict):
+class ReadPlan(Strict):
     lifetime: Identifier
     operation: Identifier
-    key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
     delegated: bool = False
     hours: Annotated[int,Field(ge=1,le=MAX_READ_HOURS)] = 1
+
+
+class ExistingAccount(ReadPlan):
+    """Internal provider input, never a request schema."""
+    key: Annotated[str, Field(min_length=64, max_length=66, repr=False)]
 
 
 class ConnectionReceipt(Strict):
@@ -668,7 +674,10 @@ class Provider:
         scope = directory(self,db)
         blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
         work = host.account_work(db,scope) if hasattr(host,'account_work') else []
+        next_read = min((datetime.fromisoformat(row.expires) for row in scope.accounts
+                         if row.status == 'readable' and not row.paused), default=None)
         return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
+            **({"read_expires": next_read.isoformat()} if next_read else {}),
             lifetime=scope.lifetime,observed=scope.verified_at,restriction=state,supervised=running,work=work,
             connections=len(scope.accounts),blocked=blocked,priority=item))
 

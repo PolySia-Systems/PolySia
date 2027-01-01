@@ -88,9 +88,9 @@ const headings: Record<FieldId, [string, number]> = {
 // Stable relative widths keep adjacent plots aligned with their PnL and
 // leave enough room for a marked wallet, star and local priority place.
 const overviewWidths: Partial<Record<FieldId, number>> = {
-  wallet: 222,
+  wallet: 210,
   priority: 72,
-  realized: 98,
+  realized: 90,
   leader_curve: 105,
   copy_net: 88,
   daily_copy: 88,
@@ -157,11 +157,12 @@ type Props = {
   holdDifferences?: boolean
   benchmark?: Trader
   overview?: boolean
+  featured?: boolean
   filtered?: boolean
   contained?: boolean
   favorites?: {
     stars: ReadonlySet<string>
-    star: (address: string) => void
+    star: (address: string, label?: string) => void
     onlyStarred: boolean
     toggleStarred: () => void
   }
@@ -286,6 +287,7 @@ function Pick({
       title={label}
     >
       <Checkbox
+        data-act="pick"
         uncheckedIcon={!disabled ? <Plus className="size-3.5" /> : undefined}
         className="size-[1.625rem] rounded-control border-border text-muted-foreground bg-transparent dark:bg-transparent group-hover:text-primary group-hover:border-primary data-checked:bg-primary dark:data-checked:bg-primary data-checked:text-primary-foreground group-hover:data-checked:text-primary-foreground"
         checked={row.getIsSelected()}
@@ -310,35 +312,71 @@ function Inspect({ row }: { row: { original: Trader } }) {
     favorites,
     overview,
     gridFields,
+    featured,
   } = useRanking()
-  const lead = priority
-  // Use one score per identity. Preserve a personal layout's explicit order.
+  // Keep the score beside the identity and the selected readings below it.
   const promoteScore = gridFields?.[0] === "priority"
-  const showScore =
-    promoteScore ||
-    (overview && lead && lead !== "priority" && layout && !layout.hidden.includes("priority"))
-  const details = promoteScore ? gridFields?.slice(1) : gridFields
-  const chart =
-    lead === "copy_net" ? "daily_copy" : lead === "realized" ? "leader_curve" : undefined
-  const pairedWin =
-    lead === "copy_net" ? "copy_wins" : lead === "recent_net" ? "recent_wins" : undefined
-  const supporting =
-    layout && pairedWin && visible(layout).includes(pairedWin)
-      ? read(row.original, pairedWin)
-      : undefined
-  const spark = layout && chart && !layout.hidden.includes(chart) && read(row.original, chart)
+  const visibleDetails = promoteScore ? gridFields?.slice(1) : gridFields
+  // A rank-only row can have lifetime earnings with no history series.
+  // Show the actual amount with its own label, never a synthesized plot.
+  const details = visibleDetails?.map((id) =>
+    (overview || featured) &&
+    layout &&
+    !layout.hidden.includes("realized") &&
+    id === "leader_curve" &&
+    layout?.sort !== "leader_curve" &&
+    !visibleDetails.includes("realized") &&
+    !read(row.original, id).series?.length &&
+    read(row.original, "realized").value !== undefined
+      ? "realized"
+      : id
+  )
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
+  const rankOnly = board.discovery && !buyer && !places && row.original.rank != null
   const pressed = useRef<{ board: Board; metric?: FieldId } | null>(null)
   return (
     <>
-      <div className="flex items-center min-w-0">
+      <div className="identity flex items-center min-w-0">
+        {favorites && (
+          <Button
+            size="icon"
+            variant="plain"
+            aria-pressed={favorites.stars.has(row.original.address)}
+            aria-label={"Star " + wallets.name(row.original)}
+            title="Star in this tab"
+            data-act="star"
+            className="fav relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
+            onClick={() => favorites.star(row.original.address, wallets.name(row.original))}
+          >
+            <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
+          </Button>
+        )}
+        {rankOnly && (
+          <span
+            className="ord shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+            title="Rank only · Leaderboard"
+            aria-hidden
+          >
+            #{row.original.rank}
+          </span>
+        )}
+        {places && (
+          <span
+            aria-hidden
+            className="ord w-8 shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+          >
+            <Rank rank={places.get(row.original.address) ?? null} />
+          </span>
+        )}
         <Button
+          data-act="detail"
+          data-id={row.original.address}
           id={"inspect-" + row.original.address}
           aria-keyshortcuts={layout ? "ArrowLeft ArrowRight" : undefined}
           variant="plain"
           size="plain"
           className={
-            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start active:translate-none! after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
+            "person flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start active:translate-none! after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
             (layout ? "py-1 font-normal" : "")
           }
           onPointerDown={(event) => {
@@ -362,19 +400,16 @@ function Inspect({ row }: { row: { original: Trader } }) {
           }}
         >
           <span className="sr-only">Inspect</span>
-          {places && (
-            <span
-              aria-hidden
-              className="w-8 shrink-0 text-center text-xs tabular-nums text-muted-foreground"
-            >
-              <Rank rank={places.get(row.original.address) ?? null} />
-            </span>
-          )}
           <span className="min-w-0 flex-1">
             {layout?.hidden.includes("wallet") ? (
               <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
             ) : (
-              <Identity row={row.original} compact wallets={wallets} showMark={!!gridFields} />
+              <Identity
+                row={row.original}
+                compact
+                wallets={wallets}
+                showMark={!!gridFields || !layout}
+              />
             )}
             {places?.has(row.original.address) && (
               <span className="sr-only">
@@ -385,7 +420,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
             {board.discovery && (
               <small
                 className={
-                  !buyer || buyer.unattributed_buy_at || (priority && !overview && !supporting)
+                  !rankOnly && (!buyer || buyer.unattributed_buy_at)
                     ? "block text-xs font-normal text-muted-foreground"
                     : "sr-only"
                 }
@@ -402,49 +437,23 @@ function Inspect({ row }: { row: { original: Trader } }) {
               </small>
             )}
           </span>
-          {showScore && (
+          {promoteScore && (
             <span className="flex items-center justify-end gap-2 shrink-0">
               <span className="sr-only">Priority</span>
               <ReadingValue id="priority" dense result={read(row.original, "priority")} />
             </span>
           )}
-          {spark && spark.series && chart && (
-            <span className="w-[19%] shrink-0 @max-[22rem]:hidden self-center">
-              <span className="sr-only">{chart === "daily_copy" ? "14 days" : "Trend"}</span>
-              <ReadingValue id={chart} dense result={spark} />
-            </span>
-          )}
-          {lead && (
-            <span className="text-end min-w-0 shrink-0 wrap-anywhere w-[31%] @max-[22rem]:w-[38%]">
-              <span className="sr-only @max-[18rem]:not-sr-only @max-[18rem]:block text-muted-foreground text-xs font-normal">
-                {fields[lead][0]}
-              </span>
-              <ReadingValue id={lead} dense result={read(row.original, lead)} />
-              {supporting && pairedWin && (
-                <span className="flex items-center justify-end gap-1 text-muted-foreground text-xs leading-tight flex-wrap">
-                  <span>{pairedWin === "copy_wins" ? "Win" : "Recent win"}</span>
-                  <ReadingValue id={pairedWin} result={supporting} dense supporting />
-                </span>
-              )}
-            </span>
-          )}
         </Button>
-        {favorites && (
-          <Button
-            size="icon"
-            variant="plain"
-            aria-pressed={favorites.stars.has(row.original.address)}
-            aria-label={"Star " + wallets.name(row.original)}
-            title="Star in this tab"
-            className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
-            onClick={() => favorites.star(row.original.address)}
-          >
-            <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
-          </Button>
-        )}
       </div>
       {details && details.length > 0 && (
-        <span className="grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 -me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:gap-x-1.5 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden">
+        <span
+          className={
+            (overview
+              ? "mgrid grid "
+              : "grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 @max-[25rem]:gap-x-1.5 ") +
+            "-me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden"
+          }
+        >
           {details.map((id) => (
             <span
               key={id}
@@ -546,8 +555,11 @@ const centered = new Set<FieldId>(["priority", "leader_curve", "daily_copy"])
 function fieldTitle(id: FieldId) {
   return function Title() {
     const { dense, board, results, compatible, layout, sortPage, read, displayed } = useRanking()
-    const title =
-      dense && id === "leader_curve"
+    const period =
+      id === "copy_net" && board.rows.length ? read(board.rows[0], id).replayDays : undefined
+    const title = period
+      ? "PnL · " + period + "D"
+      : dense && id === "leader_curve"
         ? trendLabel(displayed ?? board.rows, read)
         : dense
           ? headings[id][0]
@@ -560,6 +572,8 @@ function fieldTitle(id: FieldId) {
       return (
         <Button
           variant="sort"
+          data-act="sort"
+          data-value={id}
           size="plain"
           className={
             "ms-auto w-full text-xs hover:underline underline-offset-4 gap-0.5 font-medium " +
@@ -581,7 +595,14 @@ function fieldTitle(id: FieldId) {
         </Button>
       )
     return (
-      <span className="text-muted-foreground" title={fields[id][0] + " · " + fields[id][2]}>
+      <span
+        className="text-muted-foreground"
+        title={
+          period
+            ? "Simulated copy PnL · " + period + " completed UTC days"
+            : fields[id][0] + " · " + fields[id][2]
+        }
+      >
         {title}
       </span>
     )
@@ -591,17 +612,63 @@ const measures = ids
   .filter((id) => id !== "wallet")
   .map((id) => column.display({ id, header: fieldTitle(id), cell: measure(id) }))
 
+// Premier phoneCards. Use the same readings as the table. On a public-only
+// board, keep the selected metric and fill from the available public columns.
+function phoneCards(
+  fields: FieldId[],
+  overview?: boolean,
+  featured?: boolean,
+  selected?: FieldId,
+  sort?: FieldId | null
+): FieldId[] {
+  if (!overview && !featured) return fields
+  const values: FieldId[] = ["leader_curve", "copy_net", "copy_wins"]
+  if (!overview) values.push("profit_gap")
+  const summary = overview
+    ? [...new Set([...values, ...fields])]
+        .filter((k) => k !== "priority" && fields.includes(k))
+        .slice(0, 3)
+    : values
+  if (
+    sort &&
+    sort !== "priority" &&
+    sort !== "wallet" &&
+    !summary.includes(sort) &&
+    (!overview || fields.includes(sort))
+  )
+    summary[summary.length - 1] = sort
+  if (selected && selected !== "priority" && !summary.includes(selected)) summary[1] = selected
+  return fields.includes("priority") ? ["priority", ...summary] : summary
+}
+
 function presentationState(
   layout: TableLayout | undefined,
   room: number,
   rem: number,
-  overview = false
+  overview = false,
+  tablet = false
 ) {
-  const order = layout ? visible(layout).filter((k) => k !== "wallet") : []
+  const selected = layout ? visible(layout).filter((k) => k !== "wallet") : []
+  // The preset keeps its full state. Only the displayed columns change at tablet width.
+  const projected =
+    tablet &&
+    overview &&
+    room >= rem * 38 &&
+    room < rem * 57 &&
+    layout &&
+    !Object.keys(layout.widths).length &&
+    (!layout.pinned || layout.pinned === "wallet")
+  const core: FieldId[] = ["priority", "realized", "leader_curve", "copy_net", "copy_wins"]
+  const order =
+    projected && selected.length > core.length && selected.some((k) => k === "copy_net")
+      ? selected.filter(
+          (k) => core.includes(k) || k === layout.sort || (k === "daily_copy" && room >= rem * 47)
+        )
+      : selected
   const narrow =
-    room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36) ||
+    (!projected && room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36)) ||
     (!!layout && !!layout.widths.wallet && room < layout.widths.wallet + rem * 14)
-  const dense = !!layout && order.length >= 9 && !narrow
+  const dense = !!layout && (order.length >= 9 || !!projected) && !narrow
   // The standard projection pairs each result with its plot. Allocate room
   // for those pairs before widening counts. A custom layout always keeps its
   // explicit sizes and every selected field, including during local scrolling.
@@ -678,13 +745,17 @@ function presentationState(
 }
 export const Rankings = memo(function Rankings(props: Props) {
   const { board, selection, active, layout, benchmark } = props
-  const [[room, rem], setRoom] = useState([0, 16])
+  const [[room, rem, viewport], setRoom] = useState([0, 16, 0])
   const [surface, setSurface] = useState<HTMLTableElement | null>(null)
   const measureHost = useCallback((el: HTMLTableElement) => {
     setSurface(el)
     const host = el.parentElement!
     const scan = () =>
-      setRoom([host.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize)])
+      setRoom([
+        host.clientWidth,
+        parseFloat(getComputedStyle(document.documentElement).fontSize),
+        window.innerWidth,
+      ])
     const observer = new ResizeObserver(scan)
     observer.observe(host)
     observer.observe(el)
@@ -694,15 +765,19 @@ export const Rankings = memo(function Rankings(props: Props) {
       setSurface(null)
     }
   }, [])
-  const view = presentationState(layout, room, rem, props.overview)
+  const view = presentationState(
+    layout,
+    room,
+    rem,
+    props.overview || props.featured,
+    viewport > 740
+  )
   const read = observeRows(board, props.results)
-  // Standard prioritizes scanning. Advanced reveals the selected fields in
-  // the same order as the desktop table without a second display preference.
+  // The Premier overview promotes the score and four readings on phones.
+  // All other advanced views preserve the complete selected field order.
   const { focusMetric, setFocusMetric } = props
   const narrowFields = view.measures
   const scope = narrowFields.join("|")
-  const gridFields =
-    view.narrow && !props.overview && narrowFields.length ? narrowFields : undefined
   const priority = props.overview
     ? focusMetric?.view === scope
       ? focusMetric.field
@@ -710,10 +785,13 @@ export const Rankings = memo(function Rankings(props: Props) {
         ? "copy_net"
         : narrowFields[0]
     : undefined
+  const gridFields = narrowFields.length
+    ? phoneCards(narrowFields, props.overview, props.featured, priority, layout?.sort)
+    : undefined
   const sort = layout?.sort
   const paused = sort && orderHeld(board, sort, props.results, props.compatible)
   const places =
-    props.overview &&
+    (props.overview || props.featured) &&
     !props.filtered &&
     !view.narrow &&
     sort === "priority" &&
@@ -750,7 +828,6 @@ export const Rankings = memo(function Rankings(props: Props) {
     (props.overview ||
       view.narrow ||
       (sort && (paused || (trackOrder && clippedOrder) || layout?.hidden.includes(sort))))
-  const showDaily = priority === "copy_net" && narrowFields.includes("daily_copy")
   const cellClass = (key: string, header = false) => {
     if (layout && key === "pick" && view.narrow)
       return (
@@ -809,9 +886,10 @@ export const Rankings = memo(function Rankings(props: Props) {
   }
   const { rowSelection, canToggle } = selection
   const relative = !!benchmark
+  const simple = !board.discovery && !!props.overview
   const wallets = useMemo(() => traderIdentities(board.rows), [board.rows])
   const columns = useMemo(() => {
-    const available = board.discovery ? [] : metricOptions(board.family)
+    const available = board.discovery ? [] : simple ? [board.sort] : metricOptions(board.family)
     const [primary, ...secondaryMetrics] = rankedMetrics(board)
     const peaks = new Map(
       available.map((metric) => [metric, maximum(board.rows.map((r) => r[metric]))])
@@ -852,14 +930,16 @@ export const Rankings = memo(function Rankings(props: Props) {
           cell: ({ row }) => {
             return (
               <>
-                <span className="hidden @max-[18rem]:inline">
+                <span data-amount-label="" className="hidden @max-[18rem]:inline">
                   {metrics[metric]} · {board.definitions[metric].unit}{" "}
                 </span>
-                <MetricValue
-                  kind={presentation[metric]}
-                  decimals={scales.get(metric)}
-                  value={row.original[metric]}
-                />
+                <span className="marketAmount">
+                  <MetricValue
+                    kind={presentation[metric]}
+                    decimals={scales.get(metric)}
+                    value={row.original[metric]}
+                  />
+                </span>
                 <span className="@max-[36rem]:hidden block">
                   <ValueBar
                     value={row.original[metric]}
@@ -872,7 +952,8 @@ export const Rankings = memo(function Rankings(props: Props) {
                     Δ <RelativeValue row={row.original} metric={metric} />
                   </span>
                 )}
-                {metric === primary &&
+                {!simple &&
+                  metric === primary &&
                   secondaryMetrics.map((secondary) => (
                     <small
                       key={secondary}
@@ -918,7 +999,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
-  }, [board, relative])
+  }, [board, relative, simple])
   const table = useTable({
     features,
     data: props.displayed ?? board.rows,
@@ -978,17 +1059,29 @@ export const Rankings = memo(function Rankings(props: Props) {
             : undefined
         }
         style={layout && !view.narrow ? { minWidth: view.width } : undefined}
+        data-traders={layout ? "study" : "market"}
         density={layout ? "comparison" : "rankings"}
         contained={props.contained}
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
       >
+        {layout && !view.narrow && (
+          <colgroup>
+            {table
+              .getHeaderGroups()
+              .flatMap((group) => group.headers)
+              .map(({ column }) => (
+                <col key={column.id} style={{ width: view.style(column.id)?.width }} />
+              ))}
+          </colgroup>
+        )}
         <TableHeader className="@max-[18rem]:hidden">
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id} className="bg-muted">
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
+                  data-col={header.column.id}
                   ref={trackOrder && header.column.id === sort ? observeHeading : undefined}
                   style={view.style(header.column.id)}
                   className={
@@ -1025,9 +1118,7 @@ export const Rankings = memo(function Rankings(props: Props) {
                       className={
                         "relative min-h-target items-center justify-between gap-1 " +
                         (places ? "ps-[4.75rem] " : "ps-target ") +
-                        (showDaily
-                          ? "grid grid-cols-[minmax(0,1fr)_19%_31%] @max-[22rem]:flex"
-                          : "flex")
+                        "flex"
                       }
                     >
                       {props.favorites && (
@@ -1048,15 +1139,7 @@ export const Rankings = memo(function Rankings(props: Props) {
                         </Button>
                       )}
                       <span className="flex items-center justify-between gap-1 min-w-0 flex-1">
-                        <span
-                          className={
-                            priority && showOrder
-                              ? showDaily
-                                ? "@max-[22rem]:sr-only"
-                                : "sr-only"
-                              : undefined
-                          }
-                        >
+                        <span className={priority && showOrder ? "sr-only" : undefined}>
                           {props.favorites?.onlyStarred ? (
                             "Starred"
                           ) : (
@@ -1075,20 +1158,12 @@ export const Rankings = memo(function Rankings(props: Props) {
                           />
                         )}
                       </span>
-                      {showDaily && (
-                        <span
-                          title="14 completed UTC days"
-                          className="text-center text-muted-foreground font-medium @max-[22rem]:hidden"
-                        >
-                          14D
-                        </span>
-                      )}
                       {priority && setFocusMetric && (
                         <ChoiceMenu<FieldId>
                           label="Visible metric"
                           className={
                             "w-auto justify-self-end border-0 bg-transparent text-xs! py-0 px-0! gap-1 shadow-none " +
-                            (showDaily ? "max-w-full" : "max-w-[78%]")
+                            "max-w-[78%]"
                           }
                           selectedLabel={metricLabel(priority)}
                           options={
@@ -1113,24 +1188,35 @@ export const Rankings = memo(function Rankings(props: Props) {
           {table.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
+              data-row={row.id}
               data-wallet={row.id}
               data-current={row.id === active}
               data-picked={row.getIsSelected()}
               aria-current={row.id === active ? "true" : undefined}
               className="group relative isolate data-[picked=true]:bg-picked data-[picked=true]:hover:bg-picked @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
             >
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  style={view.style(cell.column.id)}
-                  className={
-                    "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
-                    cellClass(cell.column.id)
-                  }
-                >
-                  <FlexRender cell={cell} />
-                </TableCell>
-              ))}
+              {row.getVisibleCells().map((cell) => {
+                const identity = !!layout && cell.column.id === "name"
+                const Cell = identity ? TableHead : TableCell
+                return (
+                  <Cell
+                    scope={identity ? "row" : undefined}
+                    data-col={cell.column.id}
+                    data-id={row.id}
+                    key={cell.id}
+                    data-reading-role={
+                      layout ? undefined : cell.column.id === board.sort ? "value" : cell.column.id
+                    }
+                    style={view.style(cell.column.id)}
+                    className={
+                      "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
+                      cellClass(cell.column.id)
+                    }
+                  >
+                    <FlexRender cell={cell} />
+                  </Cell>
+                )
+              })}
             </TableRow>
           ))}
         </TableBody>

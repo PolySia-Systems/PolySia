@@ -136,15 +136,15 @@ export default function Shared({
         </>
       )}
       <div hidden={!!id}>
-        <div className="mb-3">
+        <div className="wtop">
           <PageHeading title="Forward & Replay" count={matches?.length} />
           <p className="mt-1 text-caption text-muted-foreground">
             Shadow simulations · Two strategies share one cash balance. Independent runs stay
             separate.
           </p>
         </div>
-        <div className="grid gap-6 grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] items-start @max-[58rem]:grid-cols-1">
-          <section className="@container grid gap-2 content-start min-w-0 text-sm">
+        <div className="wsplit formgrid">
+          <section className="wpanel @container grid gap-2 content-start text-sm">
             <h2 className="flex items-center gap-2 min-h-12 text-base border-b">
               <Layers aria-hidden className="size-4 text-primary" />
               Shared accounts
@@ -295,17 +295,19 @@ export default function Shared({
               labels={["Previous page", "Next page"]}
             />
           </section>
-          <Start
-            s={state}
-            open={open}
-            builder={
-              builder && (
-                <a {...builder} className={buttonVariants()}>
-                  Open Builder
-                </a>
-              )
-            }
-          />
+          <div className="wpanel">
+            <Start
+              s={state}
+              open={open}
+              builder={
+                builder && (
+                  <a {...builder} className={buttonVariants()}>
+                    Open Builder
+                  </a>
+                )
+              }
+            />
+          </div>
         </div>
       </div>
     </div>

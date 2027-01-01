@@ -1,7 +1,7 @@
 import * as React from "react"
-import { PanelLeft, Menu } from "lucide-react"
-import { cn } from "cn"
-import { Button, buttonVariants } from "./button"
+import { TableSpacing } from "./table"
+import { PanelLeft } from "lucide-react"
+import { Button } from "./button"
 import {
   Sheet,
   SheetTitle,
@@ -12,8 +12,9 @@ import {
 } from "./sheet"
 import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
 
-const railRem = 64
-const wideRem = 76
+const tabletRem = 740.5 / 16
+const railRem = 921 / 16
+const wideRem = 1101 / 16
 type Mode = "bar" | "rail" | "wide"
 type SidebarContextProps = {
   mode: Mode
@@ -46,12 +47,22 @@ export function useTableRoom(needed: boolean | "focus") {
   }, [needed, requestRoom])
 }
 
-function SidebarProvider({ children }: { children: React.ReactNode }) {
+function SidebarProvider({
+  children,
+  research = false,
+}: {
+  children: React.ReactNode
+  research?: boolean
+}) {
+  const spacing = React.useContext(TableSpacing)
+  const [tight, setTight] = React.useState(false)
+  const compact = spacing === "compact" || (spacing === "auto" && tight)
+  const [tablet, setTablet] = React.useState(false)
   const [mode, setMode] = React.useState<Mode>("bar")
   const [preference, setPreference] = React.useState<boolean>()
   const [room, requestRoom] = React.useState<boolean | "focus">(false)
   const [limited, setLimited] = React.useState(false)
-  const collapsed = preference ?? (room && limited)
+  const collapsed = preference ?? limited
   const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
   const unit = React.useRef<HTMLSpanElement>(null)
@@ -84,6 +95,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     function update() {
       const rem = unit.current!.getBoundingClientRect().width
       const width = root.clientWidth / rem
+      setTablet(width >= tabletRem && width < railRem)
       const next = width >= wideRem ? "wide" : width >= railRem ? "rail" : "bar"
       const active = document.activeElement
       if (previous !== next) {
@@ -96,7 +108,10 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         setMode(next)
         if (next === "wide") setOpen(false)
       }
-      setLimited(width < 99)
+      setTight(
+        width < tabletRem ? innerHeight < 680 : innerHeight < 845 || content.clientWidth < 1140
+      )
+      setLimited((research && width < 84.375) || (Boolean(room) && width < 87.5))
       // Larger text can move a focused receipt below the viewport even
       // when the available width in pixels has not changed.
       const before = dimensions
@@ -120,17 +135,19 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         active.scrollIntoView({ block: height > window.innerHeight ? "start" : "nearest" })
     }
     const observer = new ResizeObserver(update)
+    window.addEventListener("resize", update)
     observer.observe(root)
     observer.observe(unit.current!)
     observer.observe(content)
     update()
     return () => {
+      window.removeEventListener("resize", update)
       observer.disconnect()
       visibility.disconnect()
       root.removeEventListener("focusin", trackFocus)
       root.removeEventListener("focusout", trackFocus)
     }
-  }, [])
+  }, [room, research])
   React.useLayoutEffect(() => {
     const destination = pending.current
     pending.current = null
@@ -165,8 +182,13 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
           ref={ref}
           data-slot="sidebar-wrapper"
           data-navigation={mode}
+          data-tablet={tablet || undefined}
           data-table-focus={value.focused || undefined}
-          className="group/workspace relative grid min-h-svh w-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_1fr] items-start"
+          id="shell"
+          data-density={spacing}
+          className={
+            "group/workspace" + (compact ? " compact" : "") + (value.collapsed ? "" : " open")
+          }
         >
           <span ref={unit} aria-hidden className="absolute w-[1rem] h-0 pointer-events-none" />
           {children}
@@ -187,41 +209,30 @@ function Sidebar({
 }) {
   const { mode, collapsed, open, setOpen, focused } = useSidebar()
   if (focused) return null
-  const bar = mode === "bar"
-  const overlay = mode !== "wide"
   return (
-    <Sheet open={overlay && open} onOpenChange={setOpen}>
+    <Sheet open={mode !== "wide" && open} onOpenChange={setOpen}>
       {header}
-      {/* The trigger belongs to Workspace navigation and aligns with the brand.
-          Keep the rail sticky without covering a scrolled table or its headings. */}
-      <nav
-        aria-label="Workspace"
-        data-slot="sidebar"
-        data-state={collapsed ? "collapsed" : "expanded"}
-        className={cn(
-          "group/sidebar z-10 col-start-1 row-start-1",
-          bar
-            ? "absolute start-0 top-0"
-            : "pointer-events-none sticky top-0 row-span-2 flex h-svh flex-col",
-          !bar && (mode === "rail" || collapsed ? "w-rail" : "w-sidebar")
-        )}
-      >
-        <div className="pointer-events-auto flex h-masthead w-[calc(var(--rail)-1rem)] shrink-0 items-center justify-start ps-1 border-b bg-sidebar">
-          <SidebarTrigger location={location} />
-        </div>
-        {!bar && !open && (
-          <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-e bg-sidebar px-2.5 py-3.5 [scrollbar-width:thin] motion-safe:transition-colors">
-            {children}
-          </div>
-        )}
-      </nav>
-      {overlay && (
+      {mode !== "bar" && (
+        <nav
+          aria-label="Workspace"
+          data-slot="sidebar"
+          id="rail"
+          data-state={collapsed ? "collapsed" : "expanded"}
+        >
+          {!open && children}
+        </nav>
+      )}
+      {mode !== "wide" && (
         <SheetContent data-workspace-menu side="left" className="w-72 max-w-full">
           <SheetHeader>
             <SheetTitle>Menu</SheetTitle>
             <SheetDescription>Workspace · {location}</SheetDescription>
           </SheetHeader>
-          <nav aria-label="Workspace">{children}</nav>
+          <nav aria-label="Workspace" className="railDrawer">
+            {/* A closing sheet stays mounted for its transition. The rail owns
+                the shortcut portal again as soon as the menu closes. */}
+            {open && children}
+          </nav>
         </SheetContent>
       )}
     </Sheet>
@@ -235,6 +246,7 @@ function SidebarTrigger({ location }: { location: string }) {
       <SheetTrigger
         render={
           <Button
+            id="panel"
             data-navigation-trigger
             className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
             variant="ghost"
@@ -243,13 +255,14 @@ function SidebarTrigger({ location }: { location: string }) {
           />
         }
       >
-        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeft aria-hidden />}
+        <PanelLeft aria-hidden />
       </SheetTrigger>
     )
   return (
     <Button
       variant="ghost"
       size="icon"
+      id="panel"
       data-navigation-trigger
       title={collapsed ? "Expand navigation" : "Collapse navigation"}
       className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
@@ -261,64 +274,6 @@ function SidebarTrigger({ location }: { location: string }) {
     </Button>
   )
 }
-function SidebarHeader({ className, ...props }: React.ComponentProps<"header">) {
-  return (
-    <header
-      data-slot="sidebar-header"
-      data-sidebar="header"
-      className={cn(
-        "col-span-full row-start-1 flex min-h-masthead min-w-0 flex-wrap items-center gap-1 border-b bg-sidebar",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sidebar-content"
-      data-sidebar="content"
-      className={cn("flex flex-1 flex-col gap-4 [@media(max-height:47rem)]:gap-2.5", className)}
-      {...props}
-    />
-  )
-}
-
-function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sidebar-group"
-      data-sidebar="group"
-      className={cn("flex flex-col gap-1", className)}
-      {...props}
-    />
-  )
-}
-
-function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
-  return (
-    <ul
-      data-slot="sidebar-menu"
-      data-sidebar="menu"
-      className={cn("flex flex-col gap-0.5", className)}
-      {...props}
-    />
-  )
-}
-
-function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
-  return (
-    <li
-      data-slot="sidebar-menu-item"
-      data-sidebar="menu-item"
-      className={cn("group/menu-item relative", className)}
-      {...props}
-    />
-  )
-}
-
 function SidebarMenuLink({
   isActive,
   tooltip,
@@ -331,13 +286,7 @@ function SidebarMenuLink({
       data-sidebar="menu-link"
       data-active={isActive}
       aria-current={isActive ? "page" : undefined}
-      className={cn(
-        buttonVariants({ variant: "ghost", size: collapsed ? "icon" : "default" }),
-        "gap-2.5 rounded-panel [&_svg:not([class*='size-'])]:size-[1.1875rem] text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active forced-colors:data-[active=true]:outline-2",
-        collapsed
-          ? "mx-auto flex w-full"
-          : "w-full justify-start px-2.5 text-start @max-[12rem]:px-1 @max-[12rem]:[&_svg]:hidden"
-      )}
+      className={isActive ? "nav current" : "nav"}
       {...props}
     >
       {children}
@@ -350,14 +299,4 @@ function SidebarMenuLink({
     </Tooltip>
   )
 }
-export {
-  SidebarProvider,
-  Sidebar,
-  SidebarHeader,
-  SidebarContent,
-  SidebarGroup,
-  SidebarMenu,
-  SidebarMenuItem,
-  SidebarMenuLink,
-  useSidebar,
-}
+export { SidebarProvider, Sidebar, SidebarTrigger, SidebarMenuLink, useSidebar }

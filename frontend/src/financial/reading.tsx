@@ -71,14 +71,14 @@ export function DailyBars({
   return (
     <svg
       aria-hidden
-      viewBox="0 0 84 32"
+      viewBox={"0 0 " + series.length * 6 + " 32"}
       className={ceiling !== undefined ? "w-full h-14" : "ms-auto size-full max-w-36 h-9"}
       preserveAspectRatio="none"
     >
       {marker !== undefined && (
         <rect x={6 * marker} width={6} height={32} className="fill-primary" opacity=".23" />
       )}
-      <path d="M0 16H84" stroke="currentColor" opacity=".22" />
+      <path d={"M0 16H" + series.length * 6} stroke="currentColor" opacity=".22" />
       {values.map((n, i) => {
         const x = i * 6 + 1
         if (n === undefined)
@@ -184,6 +184,10 @@ function scanLabel(raw: string, n: bigint, signed: boolean, average = false) {
           : 3
       : 0
   if (!places && !average) return formatDecimal(raw, signed && !!abs)
+  if (places === 3 && abs >= 100_000n * scale) {
+    const tenths = (abs + 50n * scale) / (100n * scale)
+    return prefix + String(tenths / 10n) + "." + String(tenths % 10n) + "K"
+  }
   const divisor = (scale * 10n ** BigInt(places)) / 100n
   const cents = (abs + divisor / 2n) / divisor
   if (!cents && abs) return formatDecimal(raw, signed)

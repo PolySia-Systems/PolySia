@@ -6,6 +6,7 @@ type Status = {
   changed?: boolean
   uncertain?: boolean
   version?: string
+  expires?: number
 }
 let status: Status = { active: false }
 let access: Access | undefined
@@ -41,10 +42,11 @@ export function lock(target: string, uncertain = false) {
   replace({ target: status.target ?? target, active: false, changed, uncertain })
 }
 
-export function open(value: Access) {
+export function open(value: Access, started = Date.now()) {
   if (value.installation !== status.target || status.changed) throw new Error("Target changed")
-  replace({ target: value.installation, active: true, version: value.version }, value)
-  deadline = setTimeout(() => lock(value.installation), value.lifetime * 1000)
+  const expires = started + value.lifetime * 1000
+  replace({ target: value.installation, active: true, version: value.version, expires }, value)
+  deadline = setTimeout(() => lock(value.installation), Math.max(0, expires - Date.now()))
 }
 
 export function leave(uncertain: boolean) {

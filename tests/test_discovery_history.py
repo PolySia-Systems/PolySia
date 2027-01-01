@@ -38,6 +38,24 @@ def page(index, now, wallet=3):
 START = 1796000000000
 
 
+class DailyHistory(TestCase):
+    def test_completed_prefix_requires_unbroken_coverage_and_marked_balances(self):
+        from polysia.discovery_copy import DAY, Ledger, daily, daily_receipt
+
+        base = Ledger().snapshot()
+        points = {DAY: dict(base, cash_usd="11.000001", allocated_usd="10.00")}
+        def history(hole=None):
+            covered = {d * DAY for d in range(90) if d != hole}
+            return daily_receipt(daily(points, 0, 90 * DAY, covered, 90))
+
+        self.assertEqual(history(), dict(prior_daily=["1000001"] + ["0"] * 75, daily=["0"] * 14))
+        self.assertEqual(history(59), dict(prior_daily=["0"] * 16, daily=["0"] * 14))
+        self.assertEqual(history(60), dict(daily=["0"] * 14))
+        self.assertEqual(history(89), dict(daily=["0"] * 13 + [None]))
+        points[89 * DAY] = dict(base, disputed=True)
+        self.assertEqual(history(), dict(daily=["0"] * 12 + [None, None]))
+
+
 class EventIdentity(TestCase):
     def test_matched_event_rejects_noncanonical_links(self):
         from polysia.discovery_capture import MatchedEvent
@@ -964,6 +982,15 @@ class Scheduled(TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected recent replay window"):
             discovery_copy.CopyResult.model_validate({**copy.model_dump(), "recent": copy.full})
         self.assertEqual(copy.daily, ["2980000", "-4040000"] + ["0"] * 12)
+        self.assertNotIn("prior_daily", copy.model_dump())
+        for size in (30, 90):
+            receipt = dict(copy.model_dump(), prior_daily=["0"] * (size - 14),
+                           start_ms=(copy.through_ms // discovery_copy.DAY - size) * discovery_copy.DAY)
+            self.assertEqual(discovery_copy.CopyResult.model_validate(receipt).model_dump(), receipt)
+            for invalid in (dict(interrupted=True), dict(prior_daily=["0"] * 17),
+                          dict(daily=[None] + copy.daily[1:]), dict(start_ms=receipt["start_ms"] + 1)):
+                with self.assertRaisesRegex(ValueError, "unverified daily history"):
+                    discovery_copy.CopyResult.model_validate({**receipt, **invalid})
         self.assertEqual(copy.fees, "60000", msg="Attribute fees once to the paired replay")
         self.assertEqual(
             (copy.return_percent.numerator, copy.return_percent.denominator), ("-106000000", "100000000")

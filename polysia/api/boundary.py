@@ -204,7 +204,10 @@ class Operation(APIRoute):
                             return finish(response, started)
                         request.state.owner_active = lambda: access.verify(request.headers, fresh=fresh)
                     response = await handle(bounded)
-                    if request.app.state.installed and protected and scope != "signOut" and not request.state.owner_active():
+                    self_exit = (scope == "endOwnerSession" and response.status_code == 200
+                                 and getattr(request.state, "ended_current", False))
+                    if (request.app.state.installed and protected and scope != "signOut"
+                            and not self_exit and not request.state.owner_active()):
                         if scope == "prepareBackup" and hasattr(response, "resources"):
                             response.resources.close()
                         response = problem(403, "Owner access ended. Check the original workspace.", unknown=True)
@@ -247,16 +250,16 @@ class Operation(APIRoute):
 
 
 @contextmanager
-def owner_commit(request, *, fresh=False):
+def owner_commit(request, *, fresh=False, write=False):
     """Serialize a short final commit with sign-out and protected host revocation."""
     if request.app.state.installed:
         from polysia.api.owner import locked
         access = request.app.state.owner
-        with locked(access.directory, write=False):
+        with locked(access.directory, write=write) as state:
             if not access.verify(request.headers, fresh=fresh):
                 request.state.owner_denied = True
                 raise HTTPException(403)
-            yield
+            yield state
     else:
         yield
 

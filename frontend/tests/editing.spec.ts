@@ -111,7 +111,7 @@ async function setup(page: Page) {
         })
       }
       default:
-        throw Error("Unexpected API request")
+        throw Error("Unexpected API request " + new URL(req.url()).pathname)
     }
   })
   return { a, b, c, saved, data, writes, assessed, board }
@@ -362,9 +362,9 @@ async function contradictoryPairs(page: Page) {
   await button(page, "Advanced · Entry rules and protection").click()
   await button(page, "Customize this draft").click()
   const inspectDraft = button(page, "Inspect inactive draft")
-  await page.setViewportSize({ width: 943, height: 844 })
+  await page.setViewportSize({ width: 995, height: 844 })
   await inspectDraft.focus()
-  await page.setViewportSize({ width: 944, height: 844 })
+  await page.setViewportSize({ width: 996, height: 844 })
   await expect(inspectDraft).toBeFocused()
   await page.keyboard.press("Tab")
   await expect(inspectDraft).toBeHidden()
@@ -1959,7 +1959,13 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
     tickets.set(body.operation, ticket)
     return route.fulfill({ json: ticket })
   })
+  let disrupted = false
+  let prompting = true
   await page.route("**/api/cancel-live-connection", (r) => {
+    if (!disrupted) {
+      disrupted = true
+      return r.abort("connectionreset")
+    }
     const ticket = r.request().postDataJSON()
     expect(ticket).toEqual(tickets.get(requests[0]))
     tickets.delete(ticket.operation)
@@ -1968,6 +1974,10 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
   await page.route("**/api/finish-live-connection", (r) => {
     const ticket = r.request().postDataJSON()
     expect(ticket).toEqual(tickets.get(requests[1]))
+    if (prompting) {
+      prompting = false
+      return r.fulfill({ status: 409, json: {} })
+    }
     tickets.delete(ticket.operation)
     account.operation = ticket.operation
     scope.accounts = [account]
@@ -2019,8 +2029,13 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
   }
   await request()
   await button(page, "Cancel request").click()
+  await expect(panel).toContainText("Reply unconfirmed")
+  await button(page, "Cancel request").click()
   await expect(panel).toContainText("Request cancelled")
   await request()
+  await button(page, "Finish connection").click()
+  await expect(panel).toContainText("Connection unconfirmed")
+  await expect(button(page, "Cancel request")).toBeEnabled()
   await button(page, "Finish connection").click()
   await expect(panel).toContainText("Signer prepared")
   await expect(panel).toContainText(account.wallet)
@@ -2694,6 +2709,7 @@ test("the signed-in overview keeps only the selected grant when an older positio
         snapshot: {
           lifetime: scope.lifetime,
           observed,
+          read_expires: new Date(Date.parse(observed) + 230000).toISOString(),
           connections: 2,
           blocked: 0,
           supervised: 0,
@@ -2762,6 +2778,7 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await code.fill("a".repeat(16))
   await button(page, "Sign in").press("Enter")
   const overview = page.getByRole("region", { name: "Owner overview" })
+  await expect(page.getByText(/A read window ends in under five minutes/)).toBeVisible()
   const warning = overview.getByRole("region", { name: "Order requiring attention" })
   await expect(warning).toContainText("5.050000 pUSD")
   const inspectRisk = warning.getByRole("link", {
@@ -2833,7 +2850,68 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await expect(page.getByText(/The original instruction is no longer in this list/)).toBeVisible()
   await page.goBack()
   await expect(inspectRisk).toBeFocused()
+  await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+  await inspect.press("Enter")
+  await expect(button(page, "Hide account details")).toBeVisible()
+  await button(page, "Profile and settings").click()
+  await button(page, "Hide private details").click()
+  await page.keyboard.press("Escape")
+  const masked = page.getByText(/An unresolved order may still fill/)
+  await expect(masked).toBeVisible()
+  await page.route("**/api/order-attention", (route) => route.abort("connectionreset"))
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(masked).toContainText("Current status unverified")
+  await expect(page.locator("main:visible")).not.toContainText(intent)
+  await expect(page.locator("main:visible")).not.toContainText(account.wallet)
+  await page.getByRole("link", { name: "PolySia home", exact: true }).click()
+  await page.getByRole("button", { name: /^Action center/ }).press("Enter")
+  const center = page.getByRole("dialog", { name: "Action center" })
+  await expect(center).toContainText("An unresolved order may still fill.")
+  await center.getByRole("button", { name: "Recent" }).click()
+  await expect(center).not.toContainText(intent)
+  await expect(center).not.toContainText(account.wallet)
+  await center.getByRole("button", { name: /Review privacy/ }).click()
+  await expect(button(page, "Show private details")).toBeVisible()
   expect(commands).toEqual([])
+})
+
+test("directory-first risk survives loss of both reads while no private evidence is retained", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account } = await accountFixture(page)
+  scope.mode = "provider"
+  const intent = crypto.randomUUID()
+  Object.assign(scope, {
+    outstanding: [{ wallet: account.wallet, intent, status: "uncertain", reserve: "4.000000" }],
+    more_outstanding: false,
+  })
+  let lost = false
+  await page.route("**/api/order-attention", (r) =>
+    lost ? r.abort("connectionreset") : r.fulfill({ json: { pending: false } })
+  )
+  await page.goto("/?tool=wallets")
+  await expect(button(page, "Check account access")).toBeVisible()
+  const notice = page.getByText(/An unresolved order may still fill/)
+  await expect(notice).toHaveCount(0)
+  await button(page, "Check account access").click()
+  await expect(
+    page.getByText("Order status unknown. It may still fill.", { exact: true })
+  ).toBeVisible()
+  await expect(notice).toBeVisible()
+  lost = true
+  const interrupted = page.waitForRequest("**/api/connections")
+  await page.route("**/api/connections", (r) => r.abort("connectionreset"))
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await interrupted
+  await expect(
+    page
+      .getByRole("region", { name: "Account permission" })
+      .getByRole("button", { name: "Retry", exact: true })
+  ).toBeVisible()
+  await expect(notice).toContainText("Current status unverified")
+  await expect(page.locator("main:visible")).not.toContainText(intent)
+  await expect(page.locator("main:visible")).not.toContainText(account.wallet)
 })
 
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({
@@ -2856,9 +2934,11 @@ test("local removal preserves the original unresolved order while a second walle
     more_outstanding: false,
   })
   let pending = true
+  let lost = false
   let checks = 0
   await page.route("**/api/order-attention", (route) => {
     checks++
+    if (lost) return route.abort("connectionreset")
     return route.fulfill({ json: { pending } })
   })
   state.restored = true
@@ -2882,7 +2962,15 @@ test("local removal preserves the original unresolved order while a second walle
   const notice = page.getByText(/An unresolved order may still fill/)
   await expect(notice).toBeVisible()
   await expect(page.locator("body")).not.toContainText(intent)
+  await page.route("**/api/connections", (route) => route.abort("connectionreset"), { times: 1 })
   await button(page, "Check account access").click()
+  const retryDirectory = page
+    .getByRole("region", { name: "Account permission" })
+    .getByRole("button", { name: "Retry", exact: true })
+  await expect(retryDirectory).toBeVisible()
+  await expect(notice).toBeVisible()
+  await expect(page.locator("body")).not.toContainText(intent)
+  await retryDirectory.click()
   const warning = page.getByText("Order status unknown. It may still fill.", { exact: true })
   await expect(warning).toBeVisible()
   await page.getByText("Harbor", { exact: true }).click()
@@ -2910,6 +2998,12 @@ test("local removal preserves the original unresolved order while a second walle
   await expect(risk).not.toContainText(other.wallet)
   scope.accounts = []
   await button(page, "Hide account details").click()
+  await expect(notice).toBeVisible()
+  lost = true
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(notice).toContainText("Current status unverified")
+  await expect(page.locator("body")).not.toContainText(intent)
+  lost = false
   await expect(notice).toBeVisible()
   await page.reload()
   await expect(notice).toBeVisible()
@@ -3248,9 +3342,9 @@ test("a concurrent default already saved is not a change to save again", async (
   })
   const row = page.getByRole("table", { name: "Trader rankings" }).locator("tbody tr").first()
   for (const [label, height] of [
-    ["Standard", "62px"],
-    ["Compact", "54px"],
-    ["Auto", "54px"],
+    ["Standard", "53px"],
+    ["Compact", "46px"],
+    ["Auto", "46px"],
   ] as const) {
     const before = changes.length
     if (label === "Auto") {
@@ -3269,12 +3363,12 @@ test("a concurrent default already saved is not a change to save again", async (
     await expect(row).toHaveCSS("height", height)
     if (label === "Compact") {
       await page.setViewportSize({ width: 1440, height: 980 })
-      await expect(row).toHaveCSS("height", "54px")
+      await expect(row).toHaveCSS("height", "46px")
       const small = await page.addStyleTag({ content: "main {max-width:390px}" })
       await expect(page.getByText(/Compact stays saved/)).toBeVisible()
-      await expect(row).not.toHaveCSS("height", "54px")
+      await expect(row).not.toHaveCSS("height", "46px")
       await small.evaluate((el) => (el as Element).remove())
-      await expect(row).toHaveCSS("height", "54px")
+      await expect(row).toHaveCSS("height", "46px")
       await page.setViewportSize({ width: 1280, height: 720 })
     }
     await page.getByRole("link", { name: "Settings", exact: true }).click()
@@ -4072,6 +4166,7 @@ for (const kind of ["standing", "budget"] as const) {
       })
       await page.goto(standing ? "/" : "/?tool=builder")
       if (standing) {
+        await button(page, "Show trader details").click()
         await button(page, "Standing & public profile").click()
         await button(page, "Review wallet standing").click()
         await button(page, "Save research").click()
@@ -4211,24 +4306,64 @@ test("return from the draft to the chosen wallet and finish by keyboard", async 
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1)
 })
-for (const defaults of [false, true])
+for (const kind of ["private visibility", "defaults", "signed-in defaults"])
   test(
-    "inconclusive workspace " +
-      (defaults ? "defaults" : "private visibility") +
-      " follows navigation until late confirmation",
+    "inconclusive workspace " + kind + " follows navigation until late confirmation",
     async ({ page }) => {
       const { a, data } = await setup(page)
+      const defaults = kind !== "private visibility"
+      const signedIn = kind === "signed-in defaults"
+      if (signedIn) {
+        const installation = crypto.randomUUID().replaceAll("-", "")
+        await page.route(
+          "**/api/workspace",
+          (r) => r.fulfill({ status: 403, headers: { "X-PolySia-Installation": installation } }),
+          { times: 1 }
+        )
+        await page.route("**/api/sign-in", (r) =>
+          r.fulfill({
+            json: { installation, lifetime: 3600, version: "1.2.3", bearer: "b".repeat(64) },
+          })
+        )
+        // Signed-in runtime indicators use the normal read-only preview.
+        for (const endpoint of ["diagnostics", "supervision", "send-control", "explore-sample"]) {
+          await page.route("**/api/" + endpoint, (r) => {
+            expect(r.request().method()).toBe("GET")
+            return r.continue()
+          })
+        }
+      }
       const record = data.selections[0]
       const marker = "Synthetic pending edit"
       let writes = 0
       await page.route(defaults ? "**/api/settings" : "**/api/selection-edit", (r) => {
+        if (signedIn && r.request().method() === "GET") {
+          const { period, preferences, revision, command, change } = data
+          return r.fulfill({ json: { period, preferences, revision, command, change } })
+        }
+        expect(r.request().method()).toBe("POST")
         writes++
         return r.abort("connectionreset")
       })
       await page.goto("/?tool=library")
+      if (signedIn) {
+        await page.getByLabel("One-time owner code").fill("a".repeat(16))
+        await button(page, "Sign in").click()
+      }
       const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name })
       if (defaults) {
         await page.getByRole("link", { name: "Settings", exact: true }).click()
+        if (signedIn) {
+          const start = button(page, "Getting started")
+          await start.press("Enter")
+          const guide = page.getByRole("dialog", { name: "Getting started" })
+          await expect(guide.getByRole("checkbox")).toHaveCount(4)
+          await guide.getByRole("checkbox").first().press("Space")
+          await expect(guide).toContainText("1 of 4 reviewed")
+          await page.keyboard.press("Escape")
+          await expect(start).toBeFocused()
+          await button(page, "Preferences").click()
+        }
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
       } else {
         await summary.click()
@@ -4260,6 +4395,13 @@ for (const defaults of [false, true])
       await resume.click()
       const check = button(page, "Check saved values")
       await expect(check).toBeInViewport()
+      if (signedIn) {
+        await expect(check).toBeFocused()
+        await button(page, "Profile").click()
+        await resume.click()
+        await expect(check).toBeFocused()
+        await expect(check).toBeInViewport()
+      }
       await check.click()
       await expect(page.getByText(/original request cannot be identified/)).toBeVisible()
       if (!defaults) {
@@ -4875,6 +5017,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
       })
     })
     await page.goto("/")
+    await button(page, "Show trader details").click()
     const options = button(page, "Standing & public profile")
     const review = button(page, "Review wallet standing")
     const refresh = button(page, "Refresh standing")

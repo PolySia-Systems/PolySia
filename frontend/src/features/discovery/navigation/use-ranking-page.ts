@@ -168,12 +168,14 @@ export function useRankingPage(
 
   return {
     ...route,
+    freshEntry: !entry.search && !entry.state.context && !entry.state.explicitSource && !focus,
+    resumePublication: useCallback(() => replace({}, "?source=buyers"), [replace]),
     buyerSource: new URLSearchParams(entry.search).get("source") === "buyers",
     changeSource(buyers: boolean) {
       const params = new URLSearchParams(entry.search)
       if (buyers) params.set("source", "buyers")
       else params.delete("source")
-      push("?" + params, { trail, inspected: focus })
+      push("?" + params, { trail, inspected: focus, explicitSource: true })
     },
     focus,
     discardInspection: useCallback(() => replace({ traderVisit: undefined }), [replace]),
@@ -190,12 +192,14 @@ export function useRankingPage(
     inspect,
     close,
     compare: (trigger: HTMLButtonElement) => {
-      opener.current = trigger.id
+      opener.current = trigger.closest("[data-workspace-menu]") ? "panel" : trigger.id
       setComparisonVisit(visit)
     },
     returnFocus: () => {
       const id = opener.current || (restoreComparison ? "compare-traders" : "")
-      const trigger = id ? document.getElementById(id) : null
+      const trigger =
+        (id ? document.getElementById(id) : null) ??
+        (id === "rail-compare-traders" ? document.querySelector("[data-navigation-trigger]") : null)
       return trigger instanceof HTMLButtonElement &&
         !trigger.disabled &&
         trigger.getClientRects().length

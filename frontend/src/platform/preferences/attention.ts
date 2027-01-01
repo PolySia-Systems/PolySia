@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from "react"
-import { historyQuery } from "@/platform/workspace/readiness"
+import { useAlertHistory, observeNetwork } from "@/platform/workspace/use-alert-history"
+export { useAlertHistory }
 import { readers } from "@/platform/workspace/readers"
 import { useRuntime, useSession } from "./session"
 import { useQuery } from "@tanstack/react-query"
-import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
+import {
+  useCurrent,
+  useDirectory,
+  useSection,
+  readAttention,
+} from "@/platform/workspace/use-directory"
 import { scopeLost, type Access, outstanding, readControl } from "@/platform/workspace/connections"
 
 export { useCurrent }
@@ -11,20 +17,14 @@ export type AccountWork = NonNullable<
   NonNullable<Awaited<ReturnType<typeof outstanding>>["snapshot"]>["work"]
 >[number]
 
-function observeNetwork(wake: () => void) {
-  window.addEventListener("offline", wake)
-  window.addEventListener("online", wake)
-  return () => {
-    window.removeEventListener("offline", wake)
-    window.removeEventListener("online", wake)
-  }
-}
-
 export function useOrderAttention(observe = false) {
   return useQuery({
-    queryKey: ["account-section", "attention"],
-    queryFn: ({ signal }) => outstanding(signal),
-    refetchInterval: (q) => (observe && !q.state.error ? 25000 : false),
+    queryKey: ["order-attention"],
+    queryFn: ({ client, signal }) => readAttention(client, signal),
+    refetchInterval: (q) =>
+      observe && (!q.state.error || q.state.data?.pending || !scopeLost(q.state.error))
+        ? 25000
+        : false,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: "always",
@@ -60,11 +60,9 @@ export function useOverview() {
   const attention = useOrderAttention(true)
   const session = useSession()
   const runtime = useRuntime(session.active)
-  const status = useQuery(historyQuery)
+  const { status, alerts, online } = useAlertHistory()
   const supervised = useQuery(readers)
-  const alertsCurrent = useCurrent(status.data?.validUntil)
   const scansCurrent = useCurrent(supervised.data && supervised.data.requested + 30000)
-  const online = useSyncExternalStore(observeNetwork, () => navigator.onLine)
   // The account owner can be unavailable even while installation holds remain readable.
   const control = useQuery({
     queryKey: ["send-control"],
@@ -80,6 +78,11 @@ export function useOverview() {
   const current = useCurrent(attention.data?.validUntil)
   const record =
     !online || attention.isError || attention.isPaused || !current ? undefined : attention.data
+  const beforeWarning = useCurrent(
+    record?.readDeadline === undefined ? undefined : record.readDeadline - 300000
+  )
+  const readable = useCurrent(record?.readDeadline)
+  const readEnding = !beforeWarning && readable
   const controlCurrent = useCurrent(control.data?.validUntil)
   const fallback =
     online &&
@@ -97,9 +100,9 @@ export function useOverview() {
     supervised.data?.workspace === runtime.data?.environment
       ? supervised.data
       : undefined
-  const alerts = online && alertsCurrent && !status.error ? status.data?.notifications : undefined
   return {
     record,
+    readEnding,
     pendingUnverified: !record && !!attention.data?.pending,
     fallback,
     checking,

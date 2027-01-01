@@ -4,6 +4,7 @@ import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
 import { DraftReference, DraftSummary, Terms } from "./terms"
+import { PrivateDetails } from "@/components/private"
 import { FundingReview } from "./allocation"
 import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -132,7 +133,7 @@ export function ActivationReview({
             </p>
           )}
           {existingWallet && (
-            <>
+            <PrivateDetails label="Funding account and order details">
               <p>Review this member with the other allocations and the shared limit.</p>
               <WalletAddress compact address={existingWallet} />
               <Button
@@ -141,7 +142,7 @@ export function ActivationReview({
               >
                 Review orders
               </Button>
-            </>
+            </PrivateDetails>
           )}
         </div>
         <DraftSummary draft={saved} mode="live" />

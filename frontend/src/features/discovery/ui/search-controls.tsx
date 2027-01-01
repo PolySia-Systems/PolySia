@@ -667,7 +667,11 @@ export function SearchControls({
         onOpenChange={setOpen}
       >
         <CollapsibleTrigger
-          title="Scope and limits · History"
+          title={
+            quickCheck
+              ? "Scope and limits · " + limits.units + " attempts · " + limits.minutes + " min"
+              : "Scope and limits · History"
+          }
           className={
             compact
               ? "min-w-target justify-center gap-1 text-muted-foreground text-xs [&>svg:first-child]:hidden"
@@ -683,7 +687,7 @@ export function SearchControls({
               {d.record ? (
                 "History"
               ) : (
-                <span id="one-check-limit">
+                <span id="one-check-limit" className="@max-[36rem]:sr-only">
                   {limits.units} attempts · {limits.minutes} min
                 </span>
               )}

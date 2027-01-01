@@ -233,7 +233,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "e670aaff959e960e4ee7278ba4da34830c16127c754e0d0874c8f425df2483f3",
+    "447f95e287cbaa68b99f529ef11578d687fb187f7afa41f0ec126c580231338b",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.
@@ -486,7 +486,10 @@ test("wallet coverage uses one index and bounded lookups regardless of order", (
     }))
     const result = coverage({ wallets })
     assert.equal(inScope(rows, result), true)
-    assert.deepEqual(rows.map((w) => result.values.get(w.id)?.address), rows.map((w) => w.address))
+    assert.deepEqual(
+      rows.map((w) => result.values.get(w.id)?.address),
+      rows.map((w) => w.address)
+    )
     assert.equal(reads, n)
     for (const change of [{ address: "0x" + "f".repeat(40) }, { revision: 2 }, { label: "Other" }])
       assert.equal(inScope([{ ...rows[0], ...change }, ...rows.slice(1)], result), false)
@@ -834,6 +837,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       copyDuration,
       dailyWindow,
       replayWindows,
+      simulationBasis,
+      periodReadings,
       observed,
       observeRows,
       priorityPlaces,
@@ -1296,10 +1301,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       daily: Array(14).fill("250000"),
     }
     phase = "window boundaries"
-    const showWindows = (patch = {}, duration = false) => {
+    const showWindows = (patch = {}, duration = false, period = 14, common = {}) => {
       const copies = [
-        closed,
-        { ...closed, leader: bob, run: "second", terms: "b".repeat(64), ...patch },
+        { ...closed, ...common },
+        { ...closed, ...common, leader: bob, run: "second", terms: "b".repeat(64), ...patch },
       ]
       const group = copies.map((copy) => ({
         address: copy.leader,
@@ -1314,9 +1319,81 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
       }
+      if (duration === "basis") {
+        assert.equal(simulationBasis(report, [], false).label, "Unavailable")
+        assert.equal(simulationBasis(report, group, true).label, "Unavailable")
+        assert.equal(simulationBasis({ ...report, stale: true }, group, false).label, "Unavailable")
+        const current = { ...report, rows: group }
+        const shadow = new Map([[group[0].address, { copy_net: { value: "7.00", unit: "USD" } }]])
+        assert.equal(observeRows(current, shadow)(group[0], "copy_net").value, "7.00")
+        const detached = simulationBasis(current, group, false, shadow)
+        assert.equal(detached.label, "Unavailable")
+        assert.match(detached.detail, /Shadow/)
+        const other = group[1]
+        assert.equal(observeRows(current, shadow)(other, "copy_net").value, undefined)
+        const filtered = simulationBasis(current, [other], false, shadow)
+        assert.deepEqual(filtered, detached)
+        assert.match(simulationBasis(current, group, false, undefined).detail, /study/)
+        const results = period ? periodReadings(current, period, false) : new Map()
+        if (period && patch.capital === "1") {
+          assert.match(results.get(bob).copy_net.detail, /Starting capital 0\.000001 USD/)
+          assert.doesNotMatch(results.get(alice).copy_net.detail, /Starting capital 0\.000001 USD/)
+        }
+        return simulationBasis(current, group, false, results).label
+      }
+      if (duration === "pages") {
+        // Original selections retain page-specific receipts of the same publication.
+        const [first, second] = group.map((row, i) => ({
+          ...report,
+          rows: [row],
+          discovery: { ...report.discovery, window: { page: i + 1 }, buyers: [row] },
+        }))
+        const projection = periodReadings(second, period, false)
+        const net = (b, index) => observeRows(b, projection)(group[index], "copy_net")
+        assert.equal(net({ ...first, stale: true }, 0).value, undefined)
+        assert.equal(
+          net({ ...first, discovery: { ...first.discovery, revision: "e".repeat(64) } }, 0).value,
+          undefined
+        )
+        assert.equal(
+          net({ ...first, discovery: { ...first.discovery, buyers: [] } }, 0).value,
+          undefined
+        )
+        return [net(first, 0).value, net(second, 1).value]
+      }
+      if (duration === "table") {
+        const sample = { ...report, rows: group }
+        const projection = periodReadings(sample, period, false)
+        const read = observeRows(sample, projection)
+        const missing = periodReadings(sample, period, true)
+        assert.equal(observeRows(sample, missing)(group[0], "copy_net").value, undefined)
+        assert.deepEqual(
+          read(group[0], "daily_copy").series,
+          observeRows(sample, new Map())(group[0], "daily_copy").series
+        )
+        return group.map((row) => read(row, "copy_net").value)
+      }
       if (duration) return copyDuration({ ...report, rows: group }, new Map())
-      return replayWindows(group.map((row) => ({ row, board: report })))
+      return replayWindows(
+        group.map((row) => ({ row, board: report })),
+        period
+      )
     }
+    assert.equal(showWindows({}, "basis", 0, { capital: "100000001" }), "100.000001 USD")
+    assert.equal(showWindows({}, "basis", 14, { capital: "1" }), "0.000001 USD")
+    assert.equal(showWindows({}, "basis", 30), "Unavailable")
+    assert.equal(showWindows({ capital: "1" }, "basis"), "Mixed")
+    assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, "basis"), "Mixed")
+    for (const patch of [
+      { capital: "0" },
+      { capital: "-1" },
+      { interrupted: true },
+      { run: closed.run },
+      { through_ms: closed.through_ms + 86400000 },
+      { daily: closed.daily.with(7, null) },
+      { full: { ...closed.full, outcomes: { ...outcome, net: "77" } } },
+    ])
+      assert.equal(showWindows(patch, "basis"), "Unavailable")
     assert.equal(showWindows({}, true), "15D")
     assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, true), undefined)
     assert.equal(showWindows({ interrupted: true }, true), undefined)
@@ -1330,6 +1407,31 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       { start_ms: closed.start_ms + 1 },
     ])
       assert.equal(showWindows(patch), undefined)
+    const long = { start_ms: closed.through_ms - 91 * day, prior_daily: Array(76).fill("500000") }
+    assert.equal(showWindows({}, false, 14, long)?.[0].total, "3.50")
+    assert.equal(showWindows({}, false, 30, long)?.[0].total, "11.50")
+    assert.equal(showWindows({}, false, 90, long)?.[0].total, "41.50")
+    assert.equal(showWindows({}, false, 90, long)?.[1].without, "41.00")
+    assert.equal(showWindows({}, false, 30, closed), undefined)
+    assert.deepEqual(showWindows({}, "table", 30, long), ["11.50", "11.50"])
+    assert.deepEqual(showWindows({ interrupted: true }, "table", 90, long), ["41.50", undefined])
+    assert.deepEqual(showWindows({}, "table", 90, closed), [undefined, undefined])
+    for (const patch of [
+      { prior_daily: long.prior_daily.slice(1) },
+      { prior_daily: long.prior_daily.slice(-16) },
+      { daily: closed.daily.with(9, null) },
+      { interrupted: true },
+      { prior_daily: long.prior_daily.with(0, null) },
+    ])
+      assert.equal(showWindows(patch, false, 90, long), undefined)
+    assert.deepEqual(showWindows({ prior_daily: Array(16).fill("250000") }, "pages", 30, long), [
+      "11.50",
+      "7.50",
+    ])
+    assert.deepEqual(
+      showWindows(long, "pages", 90, { ...long, prior_daily: Array(16).fill("250000") }),
+      [undefined, "41.50"]
+    )
     phase = "priority panels"
     const first = { event: "1", wallet: bob, control: "3" }
     const second = { event: "2", wallet: controlWallet, control: "4" }

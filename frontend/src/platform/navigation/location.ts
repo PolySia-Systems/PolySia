@@ -25,8 +25,8 @@ export function useLocation(onTraverse?: () => void) {
     history.pushState(state, "", url)
     window.dispatchEvent(new Event("locationcommit"))
   }, [])
-  const replace = useCallback((update: Record<string, unknown>) => {
-    history.replaceState({ ...history.state, ...update }, "")
+  const replace = useCallback((update: Record<string, unknown>, search?: string) => {
+    history.replaceState({ ...history.state, ...update }, "", search ?? location.href)
     window.dispatchEvent(new Event("locationcommit"))
   }, [])
   const pushView = useCallback(

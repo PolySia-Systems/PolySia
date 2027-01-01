@@ -13,6 +13,7 @@ import {
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import {
+  amount,
   activityReading,
   captureFor,
   activityFor,
@@ -25,9 +26,10 @@ export { fields, groups, type Reading, type FieldId } from "@/domain/study"
 export const ids = Object.keys(fields) as FieldId[]
 export const questions = {
   all: "All " + ids.length,
+  overview: "Overview",
   trader: "Trader evidence",
-  copy: "My copy",
-  risk: "Risk",
+  copy: "Copy results",
+  risk: "Exposure",
   personal: "My layout",
 }
 export type Question = keyof typeof questions | "study"
@@ -41,6 +43,21 @@ const leadFields: FieldId[] = [
   "daily_copy",
 ]
 const presets: Record<Question, FieldId[]> = {
+  overview: [
+    "wallet",
+    "priority",
+    "realized",
+    "leader_curve",
+    "copy_net",
+    "daily_copy",
+    "copy_wins",
+    "profit_gap",
+    "profit_factor",
+    "markets",
+    "active_days",
+    "turnover_return",
+    "average_buy",
+  ],
   all: [...leadFields, ...ids.filter((k) => !leadFields.includes(k))],
   study: [
     "wallet",
@@ -60,8 +77,31 @@ const presets: Record<Question, FieldId[]> = {
     "realized",
     "leader_curve",
   ],
-  risk: ["wallet", "opposite_inventory", "markets", "average_buy", "active_days", "profit_gap"],
-  copy: ["wallet", "copy_net", "daily_copy", "copy_wins", "profit_gap", "profit_factor"],
+  risk: [
+    "wallet",
+    "priority",
+    "leader_curve",
+    "profit_gap",
+    "opposite_inventory",
+    "turnover_return",
+    "markets",
+    "average_buy",
+    "active_days",
+    "recent_gap",
+  ],
+  copy: [
+    "wallet",
+    "priority",
+    "copy_net",
+    "daily_copy",
+    "copy_wins",
+    "profit_gap",
+    "profit_factor",
+    "recent_net",
+    "recent_wins",
+    "recent_gap",
+    "markets",
+  ],
 }
 // Adapt only the standard overview when the entire page lacks a replay.
 // Mixed coverage, paired Shadow evidence and personal views keep every field.
@@ -187,7 +227,9 @@ export function historyReading(data: ExploreDetailResponse): Reading {
       data.observed_at,
   }
 }
-export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>>
+export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>> & {
+  interval?: { board: Board; period: PeriodDays; blocked: boolean }
+}
 export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>, window: string) {
   const values: Partial<Record<FieldId, Reading>> = {}
   const full = facts.markets?.full,
@@ -265,9 +307,29 @@ export function observed(board: Board, row: Trader, id: FieldId, results?: Outco
   return readField(board, row, id, results)
 }
 function suppliedReading(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
+  const interval = results?.interval
+  // Comparison picks retain their own source pages. No selection can inherit
+  // another page's amount or fall through to a full replay during a period view.
+  if (id === "copy_net" && results && interval) {
+    const held =
+      interval.blocked ||
+      interval.board.stale ||
+      board.stale ||
+      !board.discovery ||
+      board.discovery.revision !== interval.board.discovery?.revision
+    if (held || board !== interval.board || !results.has(row.address))
+      return periodNet(board, row, interval.period, held)
+  }
   const reading = results?.get(row.address)?.[id]
   if (reading && (!reading.revision || reading.revision === board.discovery?.revision))
     return reading
+}
+// The linked comparison owns the whole copy column, even when its wallets
+// are filtered out. Do not mix the archived replay back into that view.
+function hasShadowResults(results: OutcomesByWallet) {
+  return Array.from(results.values()).some(
+    (report) => report.copy_net && !report.copy_net.replayDays
+  )
 }
 function readField(
   board: Board,
@@ -292,12 +354,7 @@ function readField(
       cache?.set(row.address, readings)
     }
     const reading = readings[id]
-    if (
-      reading &&
-      fields[id][1] === 3 &&
-      results &&
-      Array.from(results.values()).some((report) => report.copy_net)
-    )
+    if (reading && fields[id][1] === 3 && results && hasShadowResults(results))
       return {
         detail: buyer.automatic
           ? "Choose All 17 to inspect the recorded replay separately."
@@ -433,10 +490,12 @@ export function filterPage(
   })
 }
 
-// Only total the 14 completed daily changes. A replay's overall result can
+export type PeriodDays = 14 | 30 | 90
+
+// Only total the requested completed daily changes. A replay's overall result can
 // include other dates, so subtracting the best day from that total is unsafe.
-export function dailyWindow(series: Reading["series"]) {
-  if (series?.length !== 14) return
+export function dailyWindow(series: Reading["series"], days: PeriodDays = 14) {
+  if (series?.length !== days) return
   let total = 0n,
     best = 0n,
     index = 0,
@@ -481,32 +540,173 @@ export function copyDuration(board: Board, results?: OutcomesByWallet) {
   return Number.isInteger(days) && days > 0 ? days + "D" : undefined
 }
 
-export function replayWindows(subjects: { board: Board; row: Trader }[]) {
+type Subject = { board: Board; row: Trader }
+
+export function replayWindows(subjects: Subject[], period: PeriodDays = 14) {
   if (subjects.length < 2) return
+  return alignedWindows(subjects, period)
+}
+
+export function recordedWindow(subject: Subject, period: PeriodDays) {
+  return alignedWindows([subject], period)?.[0]
+}
+
+// Bind the displayed starting capital and period arithmetic to the same
+// verified journal receipt. An unrelated public standing cannot supply it.
+function replayReceipt({ board, row }: Subject) {
+  const sample = board.discovery
+  const buyer = sample?.buyers.find((b) => b.address === row.address)
+  const copy = captureFor(buyer, sample?.revision)?.copy_result
+  if (
+    board.stale ||
+    !sample ||
+    !copy ||
+    !copy.run ||
+    copy.interrupted ||
+    !/^[1-9]\d*$/.test(copy.capital)
+  )
+    return
+  const readings = observeRows(board, new Map())
+  const net = readings(row, "copy_net")
+  if (
+    net.value === undefined ||
+    !net.windowMs ||
+    net.windowMs[0] !== copy.start_ms ||
+    net.windowMs[1] !== copy.through_ms
+  )
+    return
+  const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
+  return { copy, key, readings }
+}
+
+export function simulationBasis(
+  board: Board | undefined,
+  rows: Trader[],
+  blocked: boolean,
+  results: OutcomesByWallet | undefined
+) {
+  const missing = (detail: string) => ({ label: "Unavailable", detail })
+  if (blocked || board?.stale) return missing("Refresh the sample to verify the recorded replays.")
+  if (!board?.discovery || !rows.length) return missing("No buyer replays in the current results.")
+  if (!results) return missing("This separate study does not use recorded replay capital.")
+  const interval = results.interval
+  if (interval && (interval.board !== board || interval.blocked))
+    return missing("Refresh the sample to verify the selected period.")
+  if (hasShadowResults(results))
+    return missing(
+      "A linked Shadow result uses a separate run. Choose Overview to inspect recorded replay capital."
+    )
+  const runs = new Set<string>()
+  const keys = new Set<string>()
+  let capital = ""
+  for (const row of rows) {
+    const subject = { board, row }
+    const receipt = replayReceipt(subject)
+    if (!receipt || runs.has(receipt.copy.run))
+      return missing("Each visible trader needs a distinct, verified and uninterrupted replay.")
+    if (interval) {
+      const shown = suppliedReading(board, row, "copy_net", results)
+      if (shown?.value === undefined || shown.replayDays !== interval.period)
+        return missing(
+          "Some visible traders lack complete " + interval.period + "-day replay evidence."
+        )
+    }
+    runs.add(receipt.copy.run)
+    keys.add(receipt.key)
+    capital = receipt.copy.capital
+  }
+  return keys.size > 1
+    ? {
+        label: "Mixed",
+        detail:
+          "Starting amounts or replay dates differ across these traders. Inspect individual Copy PnL details.",
+      }
+    : {
+        label: amount(capital) + " USD",
+        detail:
+          "Starting capital per trader across the visible recorded replays. The observation period changes PnL, not starting capital.",
+      }
+}
+
+function alignedWindows(subjects: Subject[], period: PeriodDays) {
   const windows = []
   let basis: string | undefined
   const runs = new Set<string>()
   for (const { board, row } of subjects) {
-    const sample = board.discovery
-    const buyer = sample?.buyers.find((b) => b.address === row.address)
-    const copy = captureFor(buyer, sample?.revision)?.copy_result
-    if (!sample || !copy || copy.interrupted || runs.has(copy.run) || BigInt(copy.capital) <= 0n)
-      return
+    const receipt = replayReceipt({ board, row })
+    if (!receipt || runs.has(receipt.copy.run)) return
+    const { copy, readings, key } = receipt
     // The replay terms include the leader. Compare dates and starting capital
     // for the display scale only. Never infer equivalent execution terms.
     const day = 86_400_000
-    if (copy.start_ms > (Math.floor(copy.through_ms / day) - 14) * day) return
-    const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
+    if (copy.start_ms > (Math.floor(copy.through_ms / day) - period) * day) return
     if (basis !== undefined && basis !== key) return
     basis = key
     runs.add(copy.run)
-    const readings = observeRows(board, new Map())
-    if (readings(row, "copy_net").value === undefined) return
-    const days = dailyWindow(readings(row, "daily_copy").series)
+    const recent = readings(row, "daily_copy").series
+    if (!recent || recent.length !== 14) return
+    const prior = copy.prior_daily
+    const prefix: NonNullable<Reading["series"]> = []
+    if (period > 14) {
+      if (!prior || ![16, 76].includes(prior.length) || prior.length < period - 14) return
+      const start = Math.floor(copy.through_ms / day) - period
+      for (const [i, v] of prior.slice(14 - period).entries()) {
+        if (typeof v !== "string" || !/^-?\d+$/.test(v)) return
+        prefix.push([new Date((start + i) * day).toISOString().slice(0, 10), amount(v)])
+      }
+    }
+    const days = dailyWindow([...prefix, ...recent], period)
     if (!days) return
-    windows.push({ row, ...days })
+    windows.push({ row, ...days, capital: copy.capital })
   }
   return windows
+}
+
+// A period is a view of one archived replay. Keep the 14-day sparkline, market
+// counts and recent outcomes on their own explicit clocks. Never replace a
+// separate follower comparison with a captured result.
+export function periodReadings(
+  board: Board,
+  period: PeriodDays,
+  blocked: boolean
+): OutcomesByWallet {
+  const values: OutcomesByWallet = new Map()
+  values.interval = { board, period, blocked }
+  for (const row of board.rows) {
+    values.set(row.address, { copy_net: periodNet(board, row, period, blocked) })
+  }
+  return values
+}
+
+function periodNet(board: Board, row: Trader, period: PeriodDays, blocked: boolean): Reading {
+  const days = blocked ? undefined : recordedWindow({ board, row }, period)
+  const basis = { revision: board.discovery?.revision, replayDays: period }
+  return days
+    ? {
+        ...basis,
+        value: days.total,
+        unit: "USD",
+        detail:
+          period +
+          " completed UTC days · " +
+          days.series[0][0] +
+          " to " +
+          days.series[period - 1][0] +
+          ". Simulated copy PnL after costs. Starting capital " +
+          amount(days.capital) +
+          " USD. Other metrics keep their own intervals.",
+        windowMs: [
+          Date.parse(days.series[0][0] + "T00:00:00Z"),
+          Date.parse(days.series[period - 1][0] + "T00:00:00Z") + 86_400_000,
+        ],
+      }
+    : {
+        ...basis,
+        detail:
+          blocked || board.stale
+            ? "Refresh the sample to check these results."
+            : "No complete " + period + "-day replay for this trader.",
+      }
 }
 
 export function orderHeld(
@@ -527,6 +727,7 @@ export function orderHeld(
       available.some((reading) => reading.source !== available[0].source)
     )
   }
+  if (key === "copy_net" && results?.interval) return true
   return (
     fields[key][1] === 3 &&
     (!compatible ||

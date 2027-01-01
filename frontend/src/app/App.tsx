@@ -1,9 +1,14 @@
+import { SystemHost } from "@/features/operations/host"
+import { Density } from "@/features/settings/density"
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
 import { destinations, destinationUrl, home, type Destination } from "./destinations"
 import { Navigation, destinationLink } from "@/workspace/navigation"
 import { Overview } from "@/workspace/overview"
+import { useStarredTraders } from "@/workspace/page-tools"
+import { ResearchShortcuts } from "@/workspace/research"
+import { Watchlist } from "@/features/discovery/watchlist"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -13,6 +18,7 @@ import {
   useWorkspaceReturn,
 } from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
+import { useComparisonLibrary } from "./comparison-library"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
 class Surface extends Component<
@@ -67,6 +73,19 @@ function Opening() {
   return loading
 }
 export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
+  const collection = useComparisonLibrary()
+  const marks = useStarredTraders()
+  const [watching, setWatching] = useState(false)
+  const [profile, showProfile] = useState<string>()
+  const shortcuts = {
+    marks,
+    watch: () => setWatching(true),
+    inspect: (address: string) => {
+      setWatching(false)
+      showProfile(address)
+      if (!discovering) navigate(home)
+    },
+  }
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
@@ -116,6 +135,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const shield = restoring.state !== "ready"
   const accountVisible = wallets && restoring.state !== "checking"
   const researchReady = !!settings.data && !settings.isError && !shield
+  if (!discovering && profile) showProfile(undefined)
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
@@ -143,6 +163,17 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
+  function compareFromTool(search = entry.search) {
+    const visit = next(home, target)
+    push(destinationUrl(home, search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+      comparisonVisit: visit,
+      comparisonDismissed: false,
+    })
+  }
   function navigate(tool: Destination, intent?: Target, originId?: string) {
     if (tool === route && run) {
       push("?" + params.toString(), {
@@ -153,7 +184,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       })
       return
     }
-    if (route === tool) return
+    if (route === tool && !(tool === "wallets" && originId === "connect-account")) return
     const trigger = document.activeElement
     const anchor =
       discovering && intent?.origin === "Comparison"
@@ -163,7 +194,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           : (intent?.market?.anchor ??
             ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
     const visit = next(tool, intent ?? target, undefined, originId ?? anchor)
-    push(destinationUrl(tool, entry.search), {
+    const destination = new URLSearchParams(entry.search)
+    destination.delete("section")
+    if (tool === "operations" && originId === "review-operations")
+      destination.set("section", "controls")
+    push(destinationUrl(tool, destination.toString()), {
       ...entry.state,
       visit,
       context: true,
@@ -171,7 +206,8 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     })
   }
   function link(tool: Destination, id = "review-" + tool) {
-    return destinationLink(destinationUrl(tool), id, () => navigate(tool, undefined, id))
+    const section = tool === "operations" && id === "review-operations" ? "&section=controls" : ""
+    return destinationLink(destinationUrl(tool) + section, id, () => navigate(tool, undefined, id))
   }
   function simulationLinks(directory: "shared" | "independent") {
     return {
@@ -201,6 +237,16 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
+          density={signedIn && !!settings.data && !shield && <Density />}
+          connectAccount={
+            signedIn && !shield
+              ? () => {
+                  chooseWallet(null)
+                  navigate("wallets", undefined, "connect-account")
+                }
+              : undefined
+          }
+          systemHost={signedIn && <SystemHost />}
           hasTools={hasTools}
           tabSettings={preferences && !shield}
           route={route}
@@ -211,6 +257,21 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         />
       }
     >
+      {researchReady && (
+        <>
+          {!discovering && <ResearchShortcuts {...shortcuts} compare={() => compareFromTool()} />}
+          <Watchlist
+            marks={marks}
+            open={watching}
+            library={() => {
+              setWatching(false)
+              if (!library) navigate("library")
+            }}
+            change={setWatching}
+            inspect={shortcuts.inspect}
+          />
+        </>
+      )}
       {shield &&
         !independent &&
         !operations &&
@@ -221,8 +282,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         ) : (
           <p role="status">Checking workspace access and saved revisions…</p>
         ))}
-      {signedIn && discovering && !shield && (
+      {signedIn && !shield && (
         <Overview
+          visible={discovering}
           selected={tradingWallet}
           select={chooseWallet}
           open={inspectAccount}
@@ -244,6 +306,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {(visited.operations || operations) && (
         <Surface active={operations}>
           <Operations
+            controlsVisit={operations && params.get("section") === "controls" ? key : undefined}
             reduced={settings.data?.refresh === "reduced"}
             installed={signedIn}
             active={operations}
@@ -349,13 +412,18 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
-                connectAccount={
-                  signedIn ? () => navigate("wallets", undefined, "connect-account") : undefined
-                }
+                saveComparison={collection.save}
+                openLibrary={() => navigate("library")}
+                resumePublished={signedIn}
+                shortcuts={shortcuts}
+                requestedProfile={profile}
+                consumed={() => showProfile(undefined)}
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
                 resume={() => navigate(home)}
-                restoreComparison={current.anchor?.startsWith("comparison-")}
+                restoreComparison={
+                  entry.state.comparisonVisit === key || current.anchor?.startsWith("comparison-")
+                }
                 restoreInspection={current.anchor}
                 restoreReview={restoreReview}
                 visible={discovering && !shield}
@@ -368,6 +436,22 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.library || library) && (
             <Surface active={library && !shield}>
               <Library
+                comparisons={{
+                  items: collection.groups.map((group) => ({
+                    key: group.key,
+                    title: group.title,
+                    detail: group.detail,
+                    open: () => {
+                      group.restore()
+                      compareFromTool(group.url)
+                    },
+                    remove: () => collection.remove(group.key),
+                  })),
+                  selected: collection.showGroups,
+                  select: collection.show,
+                  notice: collection.notice,
+                }}
+                watch={shortcuts.watch}
                 discovery={link(home, "find-trader")}
                 resume={() => navigate("library")}
                 active={library && !shield}

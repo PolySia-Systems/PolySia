@@ -4,7 +4,7 @@ Only hashes of short-lived passcodes and sessions exist in the app container.
 They never enter the database, its backups, image layers or the worker.
 """
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import hashlib
 from ipaddress import ip_address
@@ -14,10 +14,11 @@ from pathlib import Path
 import re
 import secrets
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from time import monotonic, time
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from polysia import STABLE_VERSION
 from polysia.value_types import Strict
@@ -38,6 +39,22 @@ class SignedIn(Strict):
     installation: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
     bearer: Annotated[str, Field(pattern="^[0-9a-f]{64}$", repr=False)]
     lifetime: Literal[LIFETIME]
+
+
+SessionRef = Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
+
+
+class SessionTarget(Strict):
+    reference: SessionRef
+    current: bool
+
+
+class ActiveSession(SessionTarget):
+    age_seconds: Annotated[int, Field(ge=0, lt=LIFETIME)]
+
+
+class ActiveSessions(Strict):
+    sessions: Annotated[list[ActiveSession], Field(min_length=1, max_length=16)]
 
 
 class SignedOut(Strict):
@@ -84,6 +101,7 @@ class Session:
     generation: str
     started: float
     host: str
+    reference: str = field(default_factory=lambda: secrets.token_hex(16))
 
 
 class Owner:
@@ -91,6 +109,7 @@ class Owner:
         self.installation = installation
         self.directory = directory
         self.sessions = {}
+        self.read_slot = Lock()
         with locked(directory) as state:
             # The protected launcher can inspect this non-secret marker while stopped.
             with NamedTemporaryFile(dir=directory, delete=False) as marker:
@@ -118,6 +137,9 @@ class Owner:
                              if value.generation == state["generation"] and 0 <= now-value.started < LIFETIME}
             if len(self.sessions) >= 16:
                 self.sessions.pop(next(iter(self.sessions)))
+            handoff = state.get("connection")
+            if handoff and all(s.reference != handoff.get("initiator") for s in self.sessions.values()):
+                state.pop("connection")
             self.sessions[digest(bearer)] = Session(state["generation"], now, host)
             from polysia.foundation import product_version
             return SignedIn(installation=self.installation, bearer=bearer, lifetime=LIFETIME, version=product_version())
@@ -134,6 +156,36 @@ class Owner:
         state = json.loads((self.directory / "access").read_bytes())
         return state.get("generation") == session.generation and state.get("installation") == self.installation
 
+    def session(self, headers):
+        return self.sessions[digest(headers["authorization"][7:])]
+
+    def _active(self, headers):
+        # Caller holds owner_commit. Never use a bearer digest as a display identifier.
+        caller = digest(headers["authorization"][7:])
+        generation = self.sessions[caller].generation
+        now = monotonic()
+        for key, session in self.sessions.items():
+            age = now - session.started
+            if session.generation == generation and 0 <= age < LIFETIME:
+                yield key, ActiveSession(reference=session.reference, current=key == caller,
+                                         age_seconds=int(age))
+
+    def active_sessions(self, headers):
+        entries = [item for _, item in self._active(headers)]
+        if not any(item.current for item in entries):
+            return None
+        return ActiveSessions(sessions=entries)
+
+    def end_session(self, headers, target):
+        active = list(self._active(headers))
+        if not any(item.current for _, item in active):
+            return False
+        for key, item in active:
+            if target.reference == item.reference and target.current == item.current:
+                del self.sessions[key]
+                return True
+        return False
+
     def sign_out(self):
         issue(self.directory, reset=True)
         self.sessions.clear()
@@ -144,17 +196,35 @@ class Owner:
         return digest(operation+" "+headers["authorization"])
 
 
-def pickup(target,revision,directory=DIRECTORY):
+def pickup(target,revision,directory=DIRECTORY,*,confirm=None):
     """Only the fixed SSH operation may claim the pending request for local input."""
     with locked(directory) as state:
         entry = state.get("connection")
-        if (not entry or entry["claimed"] or state.get("installation")!=target
+        if (not entry or entry["claimed"] != (confirm is not None) or entry.get("accepted")
+                or state.get("installation")!=target or monotonic() >= entry.get("until", 0)
                 or entry["request"]["release"]!=revision
                 or entry["request"]["lifetime"].replace("-","")!=target
                 or entry["request"]["expires_ms"]<=time()*1000):
             raise ValueError("Return to Accounts and request a new connection.")
-        entry["claimed"] = True
+        if confirm is not None:
+            if digest(json.dumps(entry["request"]) + "\n") != confirm:
+                raise ValueError("The launch request changed.")
+            entry["accepted"] = True
+        else:
+            entry["claimed"] = True
         return entry["request"]
+
+
+class HostCpu(Strict):
+    busy: Annotated[int, Field(ge=0)]
+    total: Annotated[int, Field(gt=0)]
+    elapsed_ms: Annotated[int, Field(gt=0, le=2000)]
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.busy > self.total:
+            raise ValueError("Invalid host counters.")
+        return self
 
 
 class HostObservation(Strict):
@@ -165,6 +235,17 @@ class HostObservation(Strict):
     uptime_seconds: int | None
     disk_free: int | None
     memory_available: int | None
+    disk_total: Annotated[int, Field(gt=0)] | None = None
+    memory_total: Annotated[int, Field(gt=0)] | None = None
+    cpu: HostCpu | None = None
+    remaining_ms: Annotated[int, Field(ge=0, le=120000)] = 0
+
+    @model_validator(mode="after")
+    def bounded(self):
+        for free, total in ((self.disk_free, self.disk_total), (self.memory_available, self.memory_total)):
+            if free is not None and (free < 0 or (total is not None and free > total)):
+                raise ValueError("Invalid host capacity.")
+        return self
 
 
 HOST_SAMPLE = Path("/dev/shm/polysia-host")
@@ -174,7 +255,9 @@ def host_observation(installation, path=HOST_SAMPLE):
     try:
         with path.open("rb") as stream:
             raw = json.loads(stream.read(1025))
-        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 120:
+        age = time() - raw["observed"]
+        if raw.pop("installation") == installation and 0 <= age < 120:
+            raw["remaining_ms"] = int((120 - age) * 1000)
             for family in (4, 6):
                 value = raw["ipv" + str(family)]
                 if value is not None and ip_address(value).version != family:
@@ -284,6 +367,18 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--help"]:
         print("Protected console: issue | revoke | settings-check | settings-restore REVIEW. "
               "Check the installation and affected keys before restoring the preceding settings revision.")
+    elif len(sys.argv)==4 and sys.argv[1]=="read-access":
+        from polysia.api.read_handoff import deliver
+        try:
+            deliver(DIRECTORY, *sys.argv[2:], sys.stdin.buffer, print)
+        except (ValueError, OSError):
+            sys.exit("No matching read request. Return to Accounts.")
+    elif len(sys.argv)==5 and sys.argv[1]=="accept-input":
+        try:
+            pickup(*sys.argv[2:4], confirm=sys.argv[4])
+            print("accepted")
+        except (ValueError, KeyError, OSError):
+            sys.exit("The pending connection changed.")
     elif len(sys.argv)==4 and sys.argv[1]=="pickup":
         try:
             print(json.dumps(pickup(*sys.argv[2:])))

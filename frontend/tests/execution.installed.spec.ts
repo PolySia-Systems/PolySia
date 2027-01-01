@@ -23,6 +23,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       .split(" ")
     await code.fill(token)
     await button("Sign in").click()
+    await page.getByRole("button", { name: /^Action center/ }).click()
+    await page
+      .getByRole("dialog", { name: "Action center" })
+      .getByRole("button", { name: "Account overview", exact: true })
+      .click()
     const overview = page.getByRole("region", { name: "Owner overview" })
     await expect(overview).toContainText("No installation hold")
     if (first)
@@ -514,6 +519,7 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect.poll(() => read("members"), { timeout: 30000 }).toHaveLength(3)
     const members: string[] = read("members")
     let page = initial
+    let installation = ""
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     const desk = () => page.getByRole("region", { name: "Account orders" })
     const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
@@ -524,9 +530,15 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
       await page.goto("/")
       const code = page.getByLabel("One-time owner code")
       await code.waitFor()
-      const [, token] = docker("exec", fixture, "python", "-m", "polysia.api.owner", "issue").split(
-        " "
-      )
+      const [target, token] = docker(
+        "exec",
+        fixture,
+        "python",
+        "-m",
+        "polysia.api.owner",
+        "issue"
+      ).split(" ")
+      installation = target
       await code.fill(token)
       await button("Sign in").click()
       await link("Accounts")
@@ -585,9 +597,36 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(page.getByText(/Isolated profile/)).toBeVisible()
     await button("Add Polymarket account").click()
     await expect(page.getByLabel("Read access in hours")).toHaveValue("1")
-    await page.getByLabel("Polymarket account private key").fill("2".repeat(64))
-    const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"))
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    const request = page.waitForRequest((r) => r.url().endsWith("/api/connect-account"))
+    const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"), {
+      timeout: 30000,
+    })
     await button("Connect account").click()
+    const plan = (await request).postDataJSON()
+    expect(Object.keys(plan).sort()).toEqual(["delegated", "lifetime", "operation"])
+    const code = page.locator("[data-read-request]")
+    await expect(code).toHaveText(plan.operation.slice(0, 8))
+    await button("Hide account details").click()
+    await expect(code).toHaveCount(0)
+    await button("Check account access").click()
+    await expect(code).toHaveText(plan.operation.slice(0, 8))
+    const reply = execFileSync(
+      "docker",
+      [
+        "exec",
+        "-i",
+        process.env.POLYSIA_TEST_FIXTURE!,
+        "python",
+        "-m",
+        "polysia.api.owner",
+        "read-access",
+        installation,
+        plan.operation.slice(0, 8),
+      ],
+      { encoding: "utf8", input: "2".repeat(64) + "\n", timeout: 20000 }
+    )
+    expect(reply.trim()).toBe("ready\nreview")
     const receipt = await (await connected).json()
     expect(receipt.account.wallet).toBe(account)
     expect(Number(receipt.cash)).toBe(24)
@@ -618,6 +657,21 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
         await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.250000 pUSD$/)
     }
     expect(read("custody").cash).toBe("26.25")
+    await test.step("Privacy removes private views and downloads without withdrawing the grant", async () => {
+      await button("Profile and settings").click()
+      await button("Hide private details").click()
+      await page.keyboard.press("Escape")
+      await expect(page.getByText(/Linked accounts and downloads hidden/)).toBeVisible()
+      await expect(balance).toHaveCount(0)
+      await expect(button("Check funds")).toHaveCount(0)
+      await expect(button("Download orders")).toHaveCount(0)
+      await expect(page.getByText(account, { exact: true })).toHaveCount(0)
+      await button("Profile and settings").click()
+      await button("Show private details").click()
+      await page.keyboard.press("Escape")
+      await expect(button("Check funds")).toBeVisible()
+      expect(read("custody").cash).toBe("26.25")
+    })
     await review(1)
     await expect.poll(() => read("observed")).toEqual({ version: 1, receipts: 0 })
     await button("Inspect orders").click()
@@ -775,6 +829,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     await expect(page.getByRole("region", { name: "Installation controls" })).toContainText(
       "Live halted"
     )
+    await button("Profile and settings").click()
+    await button("Lock now").click()
+    await expect(page.getByLabel("One-time owner code")).toBeVisible()
+    await expect(page.getByRole("region", { name: "Installation controls" })).toHaveCount(0)
   } finally {
     docker("stop", worker)
   }

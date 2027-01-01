@@ -20,6 +20,7 @@ export function ResearchPanel({
   advanced,
   onMode,
   filters,
+  modeControl,
   focus,
   count,
   board,
@@ -32,6 +33,7 @@ export function ResearchPanel({
   onMode: (advanced: boolean) => void
   focus?: { active: boolean; toggle: () => void }
   filters: ReactNode
+  modeControl: ReactNode
   count: number
   board?: Board
   busy: boolean
@@ -43,10 +45,14 @@ export function ResearchPanel({
   const toolsHidden =
     !toolsOpen && !discovery.pageError && sample?.window.order === "seed" && !columns.open
   return (
-    <section
+    <div
+      id="controls"
+      role="region"
       aria-label="Buyer research controls"
-      className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
+      data-observation={sample ? "" : undefined}
+      className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 @max-[36rem]:gap-x-0 @max-[36rem]:mb-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
     >
+      {!sample && <div id="tools">{modeControl}</div>}
       {!sample && (
         <div className="basis-full border-y py-5 @min-[46rem]:py-7 grid gap-5 @min-[57rem]:grid-cols-[3fr_2fr] @min-[57rem]:gap-10">
           <div className="grid gap-2 content-center max-w-prose">
@@ -111,39 +117,43 @@ export function ResearchPanel({
           </Button>
           <div
             className={
-              "flex flex-auto items-center gap-2 min-w-0 flex-wrap @max-[36rem]:gap-1 " +
-              (toolsHidden ? "[@media(max-height:27rem)]:@max-[57rem]:hidden" : "")
+              "contents " + (toolsHidden ? "[@media(max-height:27rem)]:@max-[57rem]:hidden" : "")
             }
           >
             <ColumnTools
+              after={
+                <>
+                  {focus && (
+                    <Button
+                      id="focus-table"
+                      size="icon"
+                      variant="ghost"
+                      className="text-muted-foreground"
+                      aria-label={focus.active ? "Exit table focus" : "Focus table"}
+                      title={focus.active ? "Exit table focus · Esc" : "Focus table"}
+                      onClick={focus.toggle}
+                    >
+                      {focus.active ? <Minimize /> : <Maximize />}
+                    </Button>
+                  )}
+                </>
+              }
               columns={columns}
               board={board}
               count={count}
               mode={{ advanced, change: onMode }}
             >
+              {modeControl}
               <BuyerPages discovery={discovery} />
               {filters}
             </ColumnTools>
-            {focus && (
-              <Button
-                id="focus-table"
-                size="icon"
-                variant="ghost"
-                className="text-muted-foreground"
-                aria-label={focus.active ? "Exit table focus" : "Focus table"}
-                title={focus.active ? "Exit table focus · Esc" : "Focus table"}
-                onClick={focus.toggle}
-              >
-                {focus.active ? <Minimize /> : <Maximize />}
-              </Button>
-            )}
           </div>
         </>
       )}
       <div
         className={
           sample && !discovery.uncertain && !discovery.error
-            ? "flex flex-wrap items-center max-w-full gap-x-1 text-xs has-[[aria-expanded=true]]:basis-full @min-[57rem]:has-[[aria-describedby=one-check-limit]]:border-s @min-[57rem]:has-[[aria-describedby=one-check-limit]]:ps-3"
+            ? "flex flex-wrap items-center max-w-full gap-x-1 @max-[36rem]:gap-x-0 text-xs has-[[aria-expanded=true]]:basis-full @min-[57rem]:has-[[aria-describedby=one-check-limit]]:border-s @min-[57rem]:has-[[aria-describedby=one-check-limit]]:ps-3"
             : "flex items-center flex-wrap gap-2 basis-full text-xs"
         }
       >
@@ -164,6 +174,6 @@ export function ResearchPanel({
           {sample.withheld} buyer records withheld. Event details or timing could not be verified.
         </Alert>
       )}
-    </section>
+    </div>
   )
 }

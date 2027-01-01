@@ -5,7 +5,7 @@ import { differenceText, trySignedScale } from "@/domain/amounts"
 import { evidenceSource, metrics, type Board, type Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
-function compatible(a: Board, b: Board) {
+export function compatible(a: Board, b: Board) {
   return (
     a.family === b.family &&
     a.period === b.period &&
@@ -45,6 +45,7 @@ export function useComparison(board: Board | undefined) {
       })
     }
     return {
+      restore: setPicks,
       rowSelection,
       hiddenBoard: hidden ? picks[0]?.board : undefined,
       previewClosed,

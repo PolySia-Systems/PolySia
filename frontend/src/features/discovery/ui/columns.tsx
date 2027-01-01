@@ -3,10 +3,8 @@ import {
   TableProperties,
   LayoutGrid,
   Layers,
-  ChartNoAxesCombined,
   ShieldCheck,
   Columns3,
-  FlaskConical,
   ArrowUp,
   ArrowDown,
   Pin,
@@ -60,24 +58,25 @@ function QuestionMenu({
   toolbar?: ViewMode
 }) {
   const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
-  type View = Question | "overview"
+  type View = Question
   const mainViews = {
-    ...(toolbar && { overview: "Overview" }),
+    overview: questions.overview,
     copy: questions.copy,
     risk: questions.risk,
     all: questions.all,
   }
-  // The wide toolbar exposes additional presets in Advanced. Keep the compact
-  // menu complete so layout changes never take an open choice away.
+  // Keep Premier’s four primary views visible and expose additional research
+  // presets through the same select used by the compact layout.
   const options = {
     ...mainViews,
     trader: questions.trader,
     personal: questions.personal,
     ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
-  const extended = "study" in options
   const responsive = !!toolbar
   const value = toolbar && !toolbar.advanced ? "overview" : columns.question
+  const primary =
+    value === "personal" || value === "study" || value === "trader" ? undefined : value
   // Keep the focus owner mounted until a measured breakpoint changes.
   // A portalled menu belongs to its trigger, so resizing an open menu
   // also returns focus to the selected view.
@@ -104,7 +103,7 @@ function QuestionMenu({
     const observer = new ResizeObserver(measure)
     observer.observe(marker)
     return () => observer.disconnect()
-  }, [extended, responsive])
+  }, [responsive])
   useLayoutEffect(() => {
     if (!transfer.current) return
     transfer.current = false
@@ -119,8 +118,8 @@ function QuestionMenu({
   // Overview is a projection. Never overwrite the user's saved order when
   // returning to it, and keep the last research view available in Advanced.
   function choose(view: View) {
-    if (view !== "overview") columns.choose(view)
-    toolbar?.change(view !== "overview")
+    columns.choose(view)
+    if (view !== "overview") toolbar?.change(true)
   }
   return (
     <div className="contents" ref={controls}>
@@ -128,33 +127,39 @@ function QuestionMenu({
         <span
           ref={probe}
           aria-hidden
-          className={
-            "absolute pointer-events-none size-0 " +
-            (extended ? "@min-[83rem]:w-px" : "@min-[71rem]:w-px")
-          }
+          className="absolute pointer-events-none size-0 @min-[71rem]:w-px"
         />
       )}
       {toolbar && wide ? (
-        <Segments<View>
-          label="Research view"
-          className={
-            "bg-transparent p-0 me-auto " +
-            (toolbar.advanced ? "gap-x-4 @min-[80rem]:gap-x-5" : "gap-x-[1.375rem]")
-          }
-          icons={{
-            overview: <LayoutGrid aria-hidden />,
-            all: <TableProperties aria-hidden />,
-            trader: <ChartNoAxesCombined aria-hidden />,
-            copy: <Layers aria-hidden />,
-            risk: <ShieldCheck aria-hidden />,
-            personal: <Columns3 aria-hidden />,
-            study: <FlaskConical aria-hidden />,
-          }}
-          itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
-          options={toolbar.advanced ? options : mainViews}
-          value={value}
-          onChange={choose}
-        />
+        <>
+          <Segments<keyof typeof mainViews>
+            label="Research view"
+            className="bg-transparent p-0 gap-x-3 @min-[80rem]:gap-x-5 flex-nowrap max-w-none shrink-0"
+            icons={{
+              overview: <LayoutGrid aria-hidden />,
+              all: <TableProperties aria-hidden />,
+              copy: <Layers aria-hidden />,
+              risk: <ShieldCheck aria-hidden />,
+            }}
+            itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
+            options={mainViews}
+            value={primary}
+            onChange={choose}
+          />
+          {toolbar.advanced && (
+            <ChoiceMenu<View | "">
+              label="More views"
+              value={primary ? "" : value}
+              placeholder="More"
+              className="shrink-0 text-xs border-0 shadow-none bg-transparent px-1"
+              options={{ ...options, "": "More" } as Record<View | "", string>}
+              hideOption={(view) => !view || Object.hasOwn(mainViews, view)}
+              onChange={(view) => {
+                if (view) choose(view)
+              }}
+            />
+          )}
+        </>
       ) : (
         <ChoiceMenu<View>
           className={
@@ -273,8 +278,10 @@ export function ColumnTools({
   count,
   mode,
   children,
+  after,
 }: {
   children: ReactNode
+  after: ReactNode
   columns: Columns
   board: Board
   count: number
@@ -293,156 +300,163 @@ export function ColumnTools({
       if (t.sort === key || (coverage(key) && !inactive(key)))
         sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
-    <div className="contents">
-      <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
-      {children}
-      <Sheet
-        open={c.open}
-        onOpenChange={(open) => {
-          if (open) c.customize(c.applied)
-          else c.close()
-        }}
-      >
-        <SheetTrigger
-          render={
-            <Button
-              variant="ghost"
-              title="Customize columns"
-              className={
-                toolbarStyle.field +
-                " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
-              }
-            />
-          }
+    <>
+      <div id="views">
+        <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
+      </div>
+      <div id="tools">
+        {children}
+        <Sheet
+          open={c.open}
+          onOpenChange={(open) => {
+            if (open) c.customize(c.applied)
+            else c.close()
+          }}
         >
-          <Columns3 aria-hidden className="text-muted-foreground" />
-          <span className="@max-[57rem]:sr-only">Customize</span>
-        </SheetTrigger>
-        <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
-          <SheetHeader>
-            <SheetTitle>Research columns</SheetTitle>
-            <SheetDescription>
-              {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
-              traders on this page. {count} visible. The address stays anchored. When space is
-              limited, only the selected metric fits beside each trader.
-            </SheetDescription>
-          </SheetHeader>
-          <FieldSet disabled={held} className="grid gap-3 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <ChoiceMenu
-                label="Sort displayed traders"
-                prefix="Order · "
-                options={sortOptions}
-                value={t.sort ?? "none"}
-                onChange={(v) => c.change({ ...t, sort: v === "none" ? null : (v as FieldId) })}
+          <SheetTrigger
+            render={
+              <Button
+                variant="ghost"
+                data-act="columns"
+                title="Customize columns"
+                aria-label="Columns"
+                className={
+                  toolbarStyle.field +
+                  " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
+                }
               />
-              {t.sort && inactive(t.sort) && (
-                <p>Original order · Need two comparable results for the same dates and terms.</p>
-              )}
-              {t.sort && !inactive(t.sort) && (
-                <Button
-                  variant="outline"
-                  onClick={() => c.change({ ...t, descending: !t.descending })}
-                >
-                  {t.descending ? "Descending" : "Ascending"}
-                </Button>
-              )}
-              <Button variant="ghost" onClick={() => c.change(preset("personal"))}>
-                Reset columns
-              </Button>
-            </div>
-            <div className="divide-y border-y">
-              {selected.map((id, i) => (
-                <EditField key={id} id={id} index={i} columns={c} />
-              ))}
-            </div>
-            {c.open &&
-              groups.map((label, i) => {
-                const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
-                return (
-                  available.length > 0 && (
-                    <div key={label}>
-                      <h3>{label}</h3>
-                      {available.map((k) => (
-                        <div
-                          key={k}
-                          className="flex flex-wrap items-center justify-between gap-x-3 py-1"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <span>{fields[k][0]}</span>
-                            <p className="text-muted-foreground text-caption">
-                              {fields[k][2]} · {coverage(k)}/{board.rows.length} available
-                            </p>
-                          </div>
-                          <Button
-                            variant="outline"
-                            aria-label={"Show " + fields[k][0]}
-                            onClick={() =>
-                              c.change({
-                                ...t,
-                                order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
-                                hidden: t.hidden.filter((x) => x !== k),
-                              })
-                            }
-                          >
-                            Show
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                )
-              })}
-          </FieldSet>
-          <div className="sticky bottom-0 border-t bg-popover py-2 grid gap-2">
-            {c.blocked && (
-              <Alert>
-                Verify the workspace before saving.
-                <Button onClick={c.refresh}>Check settings</Button>
-              </Alert>
-            )}
-            {e.error && <Alert>{e.error.message}</Alert>}
-            {e.message && <p role="status">{e.message}</p>}
-            {e.conflict && !held && (
-              <Alert>
-                Saved layout changed. {description(c.personal)}
-                <Button onClick={() => e.rebase(true)}>Keep my edit</Button>
-                <Button onClick={c.close}>Use saved layout</Button>
-              </Alert>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {e.pending ? (
-                <>
-                  <Button disabled={e.busy} onClick={e.check}>
-                    Check saved layout
-                  </Button>
-                  {e.pending.retry && (
-                    <Button variant="outline" disabled={e.busy || c.blocked} onClick={e.retry}>
-                      Retry identical layout
-                    </Button>
-                  )}
-                </>
-              ) : (
-                <>
+            }
+          >
+            <Columns3 aria-hidden className="text-muted-foreground" />
+            <span className="@max-[57rem]:sr-only">Columns</span>
+          </SheetTrigger>
+          <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
+            <SheetHeader>
+              <SheetTitle>Research columns</SheetTitle>
+              <SheetDescription>
+                {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
+                traders on this page. {count} visible. The address stays anchored. When space is
+                limited, only the selected metric fits beside each trader.
+              </SheetDescription>
+            </SheetHeader>
+            <FieldSet disabled={held} className="grid gap-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <ChoiceMenu
+                  label="Sort displayed traders"
+                  prefix="Order · "
+                  options={sortOptions}
+                  value={t.sort ?? "none"}
+                  onChange={(v) => c.change({ ...t, sort: v === "none" ? null : (v as FieldId) })}
+                />
+                {t.sort && inactive(t.sort) && (
+                  <p>Original order · Need two comparable results for the same dates and terms.</p>
+                )}
+                {t.sort && !inactive(t.sort) && (
                   <Button
-                    disabled={held || c.blocked || e.conflict}
-                    onClick={() => {
-                      mode.change(true)
-                      return c.apply()
-                    }}
+                    variant="outline"
+                    onClick={() => c.change({ ...t, descending: !t.descending })}
                   >
-                    {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
+                    {t.descending ? "Descending" : "Ascending"}
                   </Button>
-                  <Button variant="outline" disabled={held} onClick={c.close}>
-                    Cancel
-                  </Button>
-                </>
+                )}
+                <Button variant="ghost" onClick={() => c.change(preset("personal"))}>
+                  Reset columns
+                </Button>
+              </div>
+              <div className="divide-y border-y">
+                {selected.map((id, i) => (
+                  <EditField key={id} id={id} index={i} columns={c} />
+                ))}
+              </div>
+              {c.open &&
+                groups.map((label, i) => {
+                  const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
+                  return (
+                    available.length > 0 && (
+                      <div key={label}>
+                        <h3>{label}</h3>
+                        {available.map((k) => (
+                          <div
+                            key={k}
+                            className="flex flex-wrap items-center justify-between gap-x-3 py-1"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span>{fields[k][0]}</span>
+                              <p className="text-muted-foreground text-caption">
+                                {fields[k][2]} · {coverage(k)}/{board.rows.length} available
+                              </p>
+                            </div>
+                            <Button
+                              variant="outline"
+                              aria-label={"Show " + fields[k][0]}
+                              onClick={() =>
+                                c.change({
+                                  ...t,
+                                  order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
+                                  hidden: t.hidden.filter((x) => x !== k),
+                                })
+                              }
+                            >
+                              Show
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )
+                })}
+            </FieldSet>
+            <div className="sticky bottom-0 border-t bg-popover py-2 grid gap-2">
+              {c.blocked && (
+                <Alert>
+                  Verify the workspace before saving.
+                  <Button onClick={c.refresh}>Check settings</Button>
+                </Alert>
               )}
+              {e.error && <Alert>{e.error.message}</Alert>}
+              {e.message && <p role="status">{e.message}</p>}
+              {e.conflict && !held && (
+                <Alert>
+                  Saved layout changed. {description(c.personal)}
+                  <Button onClick={() => e.rebase(true)}>Keep my edit</Button>
+                  <Button onClick={c.close}>Use saved layout</Button>
+                </Alert>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {e.pending ? (
+                  <>
+                    <Button disabled={e.busy} onClick={e.check}>
+                      Check saved layout
+                    </Button>
+                    {e.pending.retry && (
+                      <Button variant="outline" disabled={e.busy || c.blocked} onClick={e.retry}>
+                        Retry identical layout
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      disabled={held || c.blocked || e.conflict}
+                      onClick={() => {
+                        mode.change(true)
+                        return c.apply()
+                      }}
+                    >
+                      {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
+                    </Button>
+                    <Button variant="outline" disabled={held} onClick={c.close}>
+                      Cancel
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        </SheetContent>
-      </Sheet>
-    </div>
+          </SheetContent>
+        </Sheet>
+        {after}
+      </div>
+    </>
   )
 }
 
@@ -467,7 +481,7 @@ export function ColumnEvidence({
       <CollapsibleContent>
         {!c.overview && <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />}
         <div className="grid divide-y text-caption">
-          {order.length === 0 && <p>Identity only. Choose a view or add measures in Customize.</p>}
+          {order.length === 0 && <p>Identity only. Choose a view or add measures in Columns.</p>}
           {order.map((k) => {
             const values = subjects.map(({ row }, index) => ({
               row,
@@ -492,7 +506,10 @@ export function ColumnEvidence({
                       ) : (
                         <p className="mt-1">
                           <strong className="text-lg tabular-nums">{reading.value}</strong>{" "}
-                          <span className="text-muted-foreground">{reading.unit}</span>
+                          <span className="text-muted-foreground">
+                            {reading.unit}
+                            {reading.replayDays && " · " + reading.replayDays + "D"}
+                          </span>
                         </p>
                       )}
                     </div>

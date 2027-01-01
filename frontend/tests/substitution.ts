@@ -216,7 +216,7 @@ export async function substitute(
                   ...(isolated
                     ? [
                         {
-                          find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
+                          find: /^@\/features\/(discovery\/watchlist|builder|library|independent|settings(?:\/density)?|operations(?:\/host)?|shared|wallets)$/,
                           replacement: resolve("tests/preferences-only.tsx"),
                         },
                         { find: "@/features", replacement: resolve(dir, "absent") },

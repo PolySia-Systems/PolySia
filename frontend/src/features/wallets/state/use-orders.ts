@@ -9,7 +9,7 @@ import {
 } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { refused, useAction } from "@/platform/workspace/action"
-import { ApprovalReference } from "@/platform/workspace/use-directory"
+import { ApprovalReference, refreshAttention } from "@/platform/workspace/use-directory"
 import * as api from "../data/orders"
 export type { Subject, OrderTerms } from "../data/orders"
 const id = () => crypto.randomUUID()
@@ -144,6 +144,7 @@ export function useOrders(subject: api.Subject) {
     } finally {
       await Promise.all([
         read.refetch(),
+        refreshAttention(client),
         client.resetQueries({ queryKey: ["account-section", { ...subject, section: "funds" }] }),
       ])
     }

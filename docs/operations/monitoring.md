@@ -53,7 +53,7 @@ After monitoring upgrade verify **Operation records** query and editor compatibi
 
 ## Private alerts and recent problems
 
-In Operations, open **Recent application problems and alerts**. Search by support reference and refresh to check recovery. The bounded application list starts over at process restart. A notification incident has its own reference. The installed host retains one current or last resolved incident per monitored category. A receipt or order ID belongs to the account record and stays out of diagnostic downloads.
+In Operations, open **Overview** and then **Recent application problems and alerts**. Search by support reference and refresh to check recovery. The bounded application list starts over at process restart. A notification incident has its own reference. The installed host retains one current or last resolved incident per monitored category. A receipt or order ID belongs to the account record and stays out of diagnostic downloads.
 
 The optional Telegram destination starts off. On the selected protected host use `python3 tools/ops.py alerts status`. After separately approving the recipient and bot, run `python3 tools/ops.py alerts enroll` in a private terminal. Enter a non-sensitive installation label, a private numeric chat ID and the bot token at the prompts. Confirm the test and supply the requested part of its reference from the intended chat. Keep credentials outside command arguments, screenshots, archives and chat. The host stores them separately in root-only maintenance storage. No browser or incoming command can enroll a recipient.
 

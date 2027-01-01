@@ -187,7 +187,7 @@ export const shadowTasks = {
     },
   },
   operations: {
-    title: "Application ready",
+    title: "Command Center",
     async exercise(page) {
       await expect(page.getByText(/Shadow · Live disabled/).first()).toBeVisible()
       await expect(page.getByText(/Running revision/)).toContainText(

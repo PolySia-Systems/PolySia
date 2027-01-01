@@ -136,20 +136,18 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       spec.headers.filter((h) => request.headers.has(h)).map((h) => [h, request.headers.get(h)])
     )
     const { body, query, serializedBody } = options
-    if (operation !== "connectAccount") {
-      for (const fields of [query, body]) {
-        if (!fields || typeof fields !== "object") continue
-        for (const [field, value] of Object.entries(fields)) {
-          if (
-            /^(term|name|label|note|notes|address|reason|search)$/i.test(field) &&
-            typeof value === "string" &&
-            possibleSecret(value)
+    for (const fields of [query, body]) {
+      if (!fields || typeof fields !== "object") continue
+      for (const [field, value] of Object.entries(fields)) {
+        if (
+          /^(term|name|label|note|notes|address|reason|search)$/i.test(field) &&
+          typeof value === "string" &&
+          possibleSecret(value)
+        )
+          throw new ReadError(
+            "Possible secret detected. Remove it from this field. Nothing sent.",
+            0
           )
-            throw new ReadError(
-              "Possible secret detected. Remove it from this field. Nothing sent.",
-              0
-            )
-        }
       }
     }
     if (validate.tape && body && typeof body === "object" && "tape" in body) {

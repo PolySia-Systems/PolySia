@@ -1,7 +1,9 @@
 import { useState } from "react"
 import { Segments } from "@/components/controls"
-import { DailyBars, maximum } from "@/financial/reading"
-import { replayWindows } from "../model/columns"
+import { ObservationSeries } from "@/components/observation-series"
+import { ReadingValue, DailyBars, maximum } from "@/financial/reading"
+import { PeriodChoice, type Observation } from "./observation-period"
+import { observed, type OutcomesByWallet, replayWindows, type PeriodDays } from "../model/columns"
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
@@ -19,7 +21,12 @@ import { rankingLabel } from "../model/scope"
 import { assessComparison, type Selection } from "../state/comparison"
 
 export type Measures = Partial<Record<Board["sort"], number>>
-export function comparisonView(selection: Selection, board: Board, blocked: boolean) {
+export function comparisonView(
+  selection: Selection,
+  board: Board,
+  blocked: boolean,
+  observation: Observation
+) {
   const basis = assessComparison(selection, board, blocked)
   const { picks } = selection
   const scale: Measures = {}
@@ -43,32 +50,98 @@ export function comparisonView(selection: Selection, board: Board, blocked: bool
     picks.every((p) => !p.board.stale)
       ? replayWindows(picks)
       : undefined
-  return { ...basis, scale, wallets, label: wallets.name, picks, days }
+  return { ...basis, scale, wallets, label: wallets.name, picks, days, observation }
 }
 type Summary = ReturnType<typeof comparisonView>
 
-export function ReplayWindow({ summary }: { summary: Summary }) {
+export function ReplayWindow({
+  summary,
+  results,
+}: {
+  summary: Summary
+  results: OutcomesByWallet | undefined
+}) {
+  const { days: period, choose: setPeriod } = summary.observation
+  const { options, setOptions } = summary.observation
+  if (!summary.days) return null
+  const days = period === 14 ? summary.days : replayWindows(summary.picks, period)
+  return (
+    <>
+      <Segments
+        label="Comparison view"
+        options={{ copy: "Copy results", leader: "Leader history" }}
+        value={options.plot}
+        onChange={(plot) => setOptions({ ...options, plot })}
+      />
+      {options.plot === "leader" ? (
+        <section className="grid gap-3 text-sm" aria-label="Leader history">
+          <p>
+            Public cumulative PnL · Each trader’s own observation dates, independent of the copy
+            period.
+          </p>
+          {summary.picks.map(({ row, board }) => {
+            const result = observed(board, row, "leader_curve", results)
+            return (
+              <div key={row.address} className="grid gap-1 border-t pt-2 min-w-0 wrap-anywhere">
+                <strong>{summary.label(row)}</strong>
+                <ReadingValue id="leader_curve" result={result} />
+                <p className="text-caption text-muted-foreground">{result.detail}</p>
+                <ObservationSeries rows={result.series} />
+              </div>
+            )
+          })}
+        </section>
+      ) : (
+        <>
+          <PeriodChoice days={period} choose={setPeriod} />
+          {days ? (
+            <MatchingDays
+              observation={summary.observation}
+              key={period}
+              days={days}
+              period={period}
+              label={summary.label}
+            />
+          ) : (
+            <p role="status">No complete, matching {period}-day replays for this selection.</p>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+function MatchingDays({
+  observation,
+  days,
+  period,
+  label,
+}: {
+  observation: Observation
+  days: NonNullable<Summary["days"]>
+  period: PeriodDays
+  label: Summary["label"]
+}) {
   const [day, setDay] = useState<number>()
-  const [view, setView] = useState<"full" | "omit">("full")
-  const { days, label } = summary
-  if (!days) return null
+  const { options, setOptions } = observation
+
   const peak = maximum(days.flatMap((d) => d.series.map(([, v]) => v)))
   const dates = days[0].series
-  const omit = view === "omit"
+  const omit = options.omit
   return (
     <section aria-label="Recorded copy results" className="border-y py-2 grid gap-1">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h3 className="text-base font-semibold">Recorded replay · Simulated copy PnL · USD</h3>
           <p className="text-caption text-muted-foreground">
-            {dates[0][0]} to {dates[13][0]} UTC
+            {dates[0][0]} to {dates[period - 1][0]} UTC
           </p>
         </div>
         <Segments
           label="Daily results"
-          value={view}
-          onChange={setView}
-          options={{ full: "All 14 days", omit: "Without best day" }}
+          value={omit ? "omit" : "full"}
+          onChange={(view) => setOptions({ ...options, omit: view === "omit" })}
+          options={{ full: "All " + period + " days", omit: "Without best day" }}
         />
       </div>
       <div
@@ -90,7 +163,10 @@ export function ReplayWindow({ summary }: { summary: Summary }) {
                   setDay(
                     Math.max(
                       0,
-                      Math.min(13, Math.floor(((event.clientX - bounds.left) / bounds.width) * 14))
+                      Math.min(
+                        period - 1,
+                        Math.floor(((event.clientX - bounds.left) / bounds.width) * period)
+                      )
                     )
                   )
                 }
@@ -126,14 +202,14 @@ export function ReplayWindow({ summary }: { summary: Summary }) {
           variant="outline"
           aria-label="Previous replay day"
           disabled={day === 0}
-          onClick={() => setDay((day ?? 14) - 1)}
+          onClick={() => setDay((day ?? period) - 1)}
         >
           <ArrowLeft />
         </Button>
         <Button
           variant="ghost"
           className="min-w-0 px-1 text-center text-caption whitespace-normal"
-          onClick={() => setDay(day === undefined ? 13 : undefined)}
+          onClick={() => setDay(day === undefined ? period - 1 : undefined)}
         >
           {day === undefined ? "Inspect matching days" : "Show best days"}
         </Button>
@@ -141,7 +217,7 @@ export function ReplayWindow({ summary }: { summary: Summary }) {
           size="icon"
           variant="outline"
           aria-label="Next replay day"
-          disabled={day === 13}
+          disabled={day === period - 1}
           onClick={() => setDay((day ?? -1) + 1)}
         >
           <ArrowRight />
@@ -149,7 +225,7 @@ export function ReplayWindow({ summary }: { summary: Summary }) {
       </div>
       <p className="text-caption text-muted-foreground">
         {omit
-          ? "13 days each. The omitted dates can differ. "
+          ? period - 1 + " days each. The omitted dates can differ. "
           : "Same dates, starting capital and scale. "}
         Each replay uses its own rules. These results cannot establish a winner.
       </p>

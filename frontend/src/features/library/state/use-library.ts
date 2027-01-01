@@ -1,14 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import { workspaceQuery, type ResearchWorkspace, type Selection } from "@/platform/workspace/query"
+import type { Selection } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { usePublicText } from "@/platform/workspace/action"
 export { usePublicText as useFilterText } from "@/platform/workspace/action"
 import { compareSaved, updateBookmark, type Bookmark } from "../data/records"
-const selections = (w: ResearchWorkspace) => w.selections
-export function useSaved() {
-  return useQuery({ ...workspaceQuery, select: selections })
-}
+export { useSaved } from "@/platform/workspace/use-record"
 function fields({ family, address, revision, label, note, visible }: Selection): Bookmark {
   return { family, address, revision, label, note, visible }
 }

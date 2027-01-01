@@ -347,6 +347,11 @@ class InstalledOwner(TestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()
 
+    def private_read(self, body):
+        plan = dict(body)
+        with patch("polysia.api.read_handoff.receive", return_value=plan.pop("key")):
+            return self.client.post("/api/connect-account", json=plan)
+
     def add(self, wallet, expected=200, replace=None):
         from types import SimpleNamespace
         from polysia.public_sdk import ReadGrant
@@ -357,7 +362,7 @@ class InstalledOwner(TestCase):
 
         body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1" * 64, replace=replace)
         with patch("polysia.public_sdk.existing_owner", verify):
-            response = self.client.post("/api/connect-account", json=body)
+            response = self.private_read(body)
         self.assertEqual(response.status_code, expected)
         self.assertNotIn(body["key"], response.text)
         if expected != 200:
@@ -372,6 +377,15 @@ class InstalledOwner(TestCase):
 
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
+
+    def test_private_grant_rejects_browser_signer_before_enrollment(self):
+        plan = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1" * 64)
+        with patch("polysia.api.read_handoff.receive") as receive, patch.object(self.peer, "enroll") as enroll:
+            response = self.client.post("/api/connect-account", json=plan)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn(plan["key"], response.text)
+            receive.assert_not_called()
+            enroll.assert_not_called()
 
     def test_live_request_binds_selected_owner_and_has_no_spending_effect(self):
         from types import SimpleNamespace
@@ -392,6 +406,9 @@ class InstalledOwner(TestCase):
         self.assertEqual(send(dict(body,scope=dict(options,wallet=B))).status_code,409)
         self.assertEqual(send(dict(body,key="invalid")).status_code,400)
         self.assertEqual(send(dict(body,scope=dict(options,minutes=61))).status_code,409)
+        from time import monotonic
+        with patch.object(accounts, "monotonic", return_value=monotonic()+220):
+            self.assertEqual(send(body).status_code,409)
         response = send(body)
         self.assertEqual(response.status_code,200)
         ticket = response.json()
@@ -418,6 +435,33 @@ class InstalledOwner(TestCase):
             self.assertEqual(preview()["blocker"],"signer")
         with connect() as db:
             self.assertFalse(db.execute("SELECT 1 FROM execution_accounts WHERE owner_ref=%s",(self.peer.actor,)).fetchone())
+
+        from polysia.api import owner
+        access = self.app.state.owner
+        def second_session():
+            target, code = owner.issue(access.directory)
+            return self.client.post("/api/sign-in", json=dict(installation=target, code=code)).json()
+        def end(current):
+            listing = self.client.get("/api/owner-sessions").json()["sessions"]
+            item = next(s for s in listing if s["current"] == current)
+            result = self.client.post("/api/end-session", json=dict(reference=item["reference"], current=current))
+            self.assertEqual(result.status_code, 200)
+
+        with patch.object(host, "cancel_connection") as cancel_wait:
+            for claimed in (False, True):
+                self.assertEqual(send(dict(body, operation=str(uuid4()))).status_code, 200)
+                second_session()
+                end(False)
+                cancel_wait.assert_not_called()
+                with owner.locked(access.directory) as state:
+                    state["connection"]["claimed"] = claimed
+                replacement = second_session()
+                end(True)
+                cancel_wait.assert_called_once()
+                cancel_wait.reset_mock()
+                with owner.locked(access.directory, write=False) as state:
+                    self.assertNotIn("connection", state)
+                self.client.headers["Authorization"] = "Bearer " + replacement["bearer"]
 
     def test_notifier_witness_requires_the_same_process_and_exact_active_grants(self):
         from pathlib import Path
@@ -600,6 +644,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(overview["snapshot"]["priority"],dict(wallet=wallet,intent=keys["uncertain"],
                          status="uncertain",reserve="4.000000"))
         self.assertEqual(overview["snapshot"]["connections"],2)
+        self.assertEqual(overview["snapshot"]["read_expires"],min(first["expires"],other["expires"]))
         self.assertEqual(self.change(first, "remove").status_code, 200)
         directory = self.directory()
         self.assertEqual(directory["accounts"], [other])
@@ -1424,9 +1469,9 @@ class InstalledOwner(TestCase):
             return session, SimpleNamespace(balance=0)
 
         with patch("polysia.public_sdk.existing_session", verify):
-            self.assertEqual(self.client.post("/api/connect-account", json=body).status_code, 409)
+            self.assertEqual(self.private_read(body).status_code, 409)
             body["replace"] = self.subject(owner)
-            reply = self.client.post("/api/connect-account", json=body)
+            reply = self.private_read(body)
             self.assertEqual(reply.status_code, 200)
             linked = reply.json()["account"]
             self.assertEqual(linked["delegation"], "CLOB")
@@ -2255,7 +2300,7 @@ class InstalledOwner(TestCase):
             }[path])
         mode = "new"
         with sdk_wire(wire):
-            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+            result = self.private_read(dict(lifetime=self.lifetime,
                 operation=str(uuid4()),key=signer.key.hex()))
             self.assertEqual(result.status_code,200)
             body = dict(self.subject(result.json()["account"]),section="funds")
@@ -2462,7 +2507,7 @@ class InstalledOwner(TestCase):
                 orders:dict(data=[],next_cursor=""), restrictions:dict(closed_only=False),
             }[path])
         with sdk_wire(wire):
-            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+            result = self.private_read(dict(lifetime=self.lifetime,
                 operation=str(uuid4()),key=signer.key.hex()))
             self.assertEqual(result.status_code,200)
             request = dict(self.subject(result.json()["account"]),section="funds")
@@ -2615,7 +2660,7 @@ class InstalledOwner(TestCase):
         active_keys = ["fixture"]
         body = dict(lifetime=self.lifetime, operation=str(uuid4()), key=key)
         with sdk_wire(read):
-            response = self.client.post("/api/connect-account", json=body)
+            response = self.private_read(body)
         self.assertEqual(calls, [("GET", path) for path in (
             "/public-profile", "/auth/derive-api-key", "/auth/api-keys", "/balance-allowance")])
         self.assertEqual(response.status_code, 200)
