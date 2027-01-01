@@ -24,6 +24,7 @@ export function useAccessHandoff(id: string | null) {
     ticket: api.ConnectionTicket
     plan: api.ConnectionPlan
     deadline: number
+    cancelUntil: number
   }>()
   const [notice, explain] = useState("")
   const [readCode, setReadCode] = useState<string>()
@@ -103,11 +104,14 @@ export function useConnections(
     setReadCode,
   } = handoff
   const waiting = useCurrent(pending?.deadline)
+  // Finish conservatively from submission. Keep cancellation for the entire
+  // possible server window, including time spent waiting for the request.
+  const cancellable = useCurrent(pending?.cancelUntil)
   useEffect(() => {
-    if (!pending || waiting || checking) return
+    if (!pending || cancellable || checking) return
     setPending(undefined)
     explain("Request window ended. Check account status before requesting a new connection.")
-  }, [checking, pending, waiting, setPending, explain])
+  }, [checking, pending, cancellable, setPending, explain])
   const prepared = scope?.signing.find(
     (s) => s.session === row?.session && s.wallet === row?.wallet
   )
@@ -144,7 +148,7 @@ export function useConnections(
       const ticket = await api.requestSigner(plan)
       // Selection changes fence publication, but must never orphan cancellation.
       // A single busy handoff serializes requests across panel remounts.
-      setPending({ ticket, plan, deadline })
+      setPending({ ticket, plan, deadline, cancelUntil: performance.now() + 90000 })
     } catch {
       explain(
         "Request unconfirmed. Check limits, sign-in and worker status. A pending request expires in 90 seconds."
