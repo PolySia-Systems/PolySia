@@ -626,13 +626,30 @@ function presentationState(
   layout: TableLayout | undefined,
   room: number,
   rem: number,
-  overview = false
+  overview = false,
+  tablet = false
 ) {
-  const order = layout ? visible(layout).filter((k) => k !== "wallet") : []
+  const selected = layout ? visible(layout).filter((k) => k !== "wallet") : []
+  // The preset keeps its full state. Only the displayed columns change at tablet width.
+  const projected =
+    tablet &&
+    overview &&
+    room >= rem * 38 &&
+    room < rem * 57 &&
+    layout &&
+    !Object.keys(layout.widths).length &&
+    (!layout.pinned || layout.pinned === "wallet")
+  const core: FieldId[] = ["priority", "realized", "leader_curve", "copy_net", "copy_wins"]
+  const order =
+    projected && selected.length > core.length && selected.some((k) => k === "copy_net")
+      ? selected.filter(
+          (k) => core.includes(k) || k === layout.sort || (k === "daily_copy" && room >= rem * 47)
+        )
+      : selected
   const narrow =
-    room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36) ||
+    (!projected && room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36)) ||
     (!!layout && !!layout.widths.wallet && room < layout.widths.wallet + rem * 14)
-  const dense = !!layout && order.length >= 9 && !narrow
+  const dense = !!layout && (order.length >= 9 || !!projected) && !narrow
   // The standard projection pairs each result with its plot. Allocate room
   // for those pairs before widening counts. A custom layout always keeps its
   // explicit sizes and every selected field, including during local scrolling.
@@ -709,13 +726,17 @@ function presentationState(
 }
 export const Rankings = memo(function Rankings(props: Props) {
   const { board, selection, active, layout, benchmark } = props
-  const [[room, rem], setRoom] = useState([0, 16])
+  const [[room, rem, viewport], setRoom] = useState([0, 16, 0])
   const [surface, setSurface] = useState<HTMLTableElement | null>(null)
   const measureHost = useCallback((el: HTMLTableElement) => {
     setSurface(el)
     const host = el.parentElement!
     const scan = () =>
-      setRoom([host.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize)])
+      setRoom([
+        host.clientWidth,
+        parseFloat(getComputedStyle(document.documentElement).fontSize),
+        window.innerWidth,
+      ])
     const observer = new ResizeObserver(scan)
     observer.observe(host)
     observer.observe(el)
@@ -725,7 +746,13 @@ export const Rankings = memo(function Rankings(props: Props) {
       setSurface(null)
     }
   }, [])
-  const view = presentationState(layout, room, rem, props.overview || props.featured)
+  const view = presentationState(
+    layout,
+    room,
+    rem,
+    props.overview || props.featured,
+    viewport > 740
+  )
   const read = observeRows(board, props.results)
   // The Premier overview promotes the score and four readings on phones.
   // All other advanced views preserve the complete selected field order.

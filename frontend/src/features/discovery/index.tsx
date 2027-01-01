@@ -697,6 +697,7 @@ export function Discovery({
                       {...source}
                       returnToTriggerOnly
                       className="me-auto @max-[32rem]:me-0 @max-[22rem]:text-xs bg-transparent border-transparent shadow-none text-caption font-semibold px-1 @max-[24rem]:[&>svg:first-child]:hidden"
+                      valueClassName={buyerSource ? "min-[741px]:@max-[46rem]:sr-only" : undefined}
                       icon={buyerSource ? <ScanSearch /> : <Trophy />}
                     />
                   )
@@ -713,9 +714,9 @@ export function Discovery({
                 aria-expanded={budgetOpen}
                 onClick={() => setBudgetOpen(!budgetOpen)}
               >
-                <Wallet aria-hidden className="@max-[36rem]:hidden" />{" "}
-                <span className="@max-[36rem]:sr-only">Start with a budget</span>
-                <span aria-hidden className="@min-[36rem]:hidden">
+                <Wallet aria-hidden className="@max-[53rem]:hidden" />{" "}
+                <span className="@max-[53rem]:sr-only">Start with a budget</span>
+                <span aria-hidden className="@min-[53rem]:hidden">
                   Budget
                 </span>
               </Button>

@@ -1330,6 +1330,29 @@
   #workspace [data-page-heading] {
     column-gap: 8px;
   }
+  #workspace [data-page-heading]:has([data-ranking-controls="research"]) {
+    min-height: 48px;
+    padding-block: 2px;
+  }
+  #workspace [data-observation][aria-label="Buyer research controls"] {
+    padding-top: 0;
+    margin-bottom: 0;
+  }
+  @container (max-width: 53rem) {
+    #workspace [data-page-heading]:has([data-ranking-controls="research"]) {
+      gap: 0 3px;
+    }
+    #workspace [data-page-heading]:has([data-ranking-controls="research"]) h1 + span {
+      display: none;
+    }
+    #workspace [data-page-heading] [data-ranking-controls="research"] > div,
+    #workspace .pageActions {
+      column-gap: 2px;
+    }
+    #workspace [data-page-heading] .pageActions button {
+      padding-inline: 5px;
+    }
+  }
   #workspace [data-page-heading] button svg {
     width: 15px;
     height: 15px;
