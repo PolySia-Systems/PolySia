@@ -1,17 +1,16 @@
 import { readFileSync } from "node:fs"
 
-// Resolve the application entry from Vite's HTML instead of naming a source file.
-const [, entry] = readFileSync("index.html", "utf8").match(
-  /<script\b[^>]*\bsrc="\/(src\/app\/[^"]+)"/
-)
-const root = "^" + entry.replaceAll(".", "\\.") + "$"
+// Source reachability applies when an application module is mounted.
+const entry = readFileSync("index.html", "utf8").match(
+  /<script\b[^>]*\bsrc=["']\/?(src\/[^"']+)["']/i
+)?.[1]
+const root = entry && "^" + entry.replaceAll(".", "\\.") + "$"
 const feature = "^src/features/([^/]+)/"
 const page = feature + "[^/]+\\.tsx$"
 const view = "^src/(?:components/|financial/|workspace/|features/[^/]+/(?:ui/|[^/]+\\.tsx$))"
 const state = "^src/features/[^/]+/(?:state|navigation)/"
 const platform = "^src/platform/"
 const clients = "^src/(?:platform/workspace|features/[^/]+/data)/"
-const ui = "^src/components/ui/"
 const design = "^src/components/"
 const shared = "^src/(?:components/|financial/|domain/|platform/format/)"
 const roles = [
@@ -74,16 +73,20 @@ export default {
       to: { circular: true },
     },
     { name: "resolve-every-import", severity: "error", from: {}, to: { couldNotResolve: true } },
-    {
-      name: "no-dead-modules",
-      severity: "error",
-      from: { path: root },
-      to: {
-        reachable: false,
-        path: "^src/",
-        pathNot: [root, "^src/generated/(?:checks/|api/index[.]ts$)", "\\.d\\.[cm]?ts$"],
-      },
-    },
+    ...(root
+      ? [
+          {
+            name: "no-dead-modules",
+            severity: "error",
+            from: { path: root },
+            to: {
+              reachable: false,
+              path: "^src/",
+              pathNot: [root, "^src/generated/(?:checks/|api/index[.]ts$)", "\\.d\\.[cm]?ts$"],
+            },
+          },
+        ]
+      : []),
     {
       name: "feature-isolation",
       severity: "error",
@@ -121,7 +124,8 @@ export default {
       "^src/generated/api/(?:client/index|types[.]gen)[.]ts$",
       "^src/generated/(?:operations|errors|tape)[.]json$",
     ]),
-    edge("^src/features/shared/ui/start[.]tsx$", "^src/generated/tape[.]json$"),
+    edge("^src/features/shared/state/start-request[.]ts$", "^src/financial/decimal[.]ts$"),
+    edge("^src/features/wallets/state/use-statement[.]ts$", "^src/platform/format/download[.]ts$"),
     edge("^src/domain/amounts[.]ts$", "^src/generated/money[.]json$"),
     edge("^src/features/discovery/model/scope[.]ts$", "^src/generated/search[.]json$"),
     edge("^src/generated/api/", "^src/generated/api/"),
@@ -132,7 +136,6 @@ export default {
       design,
       platform + "(?:preferences|format|navigation)/",
       "^src/domain/",
-      "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),
     edge("^src/domain/", [
@@ -140,14 +143,7 @@ export default {
       "^src/generated/(?:api/types[.]gen[.]ts|(?:metrics|entry|observation|signals|limits|choices|defaults)[.]json)$",
     ]),
     edge(platform + "workspace/", "^src/domain/"),
-    edge(ui, ui),
-    edge("^src/components/(?!ui/)", design),
-
     // External capabilities belong only to the roles that use them.
-    edge("^src/app/", modules + "react-dom/"),
-    edge("^src/workspace/", modules + "react-dom/(?:index|cjs/react-dom[.][^/]+)\\.js$"),
-    edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
-    edge(["^src/app/", view], modules + "lucide-react/"),
     edge(
       [view, state, "^src/app/", platform + "(?:preferences|navigation|workspace)/"],
       modules + "react/"
@@ -161,8 +157,6 @@ export default {
       ],
       modules + "@tanstack/react-query/"
     ),
-    edge(feature + "ui/", modules + "@tanstack/react-table/"),
-    edge([ui, feature + "ui/"], modules + "recharts/"),
     edge("^src/generated/", modules + "ajv(?:-formats)?/"),
   ],
 }

@@ -15,13 +15,8 @@ import zlib
 LANES = ("prepare", "browser", "backend", "decisions", "recovery")
 CASES = {"prepare": ("host",), "backend": ("detached", "backend")}
 BROWSERS = {"browser": ("controlled", "research"), "decisions": ("shadow", "execution")}
-FILES = {"prepare": ("manifest.txt",), "browser": ("assets.txt", "discovery.txt", "account-1440.png"),
+FILES = {"prepare": ("manifest.txt",), "browser": ("assets.txt", "discovery.txt", "account.png"),
          "recovery": ("recovery-receipt.txt",)}
-DISCOVERY = (
-    "desktop-light", "desktop-dark", "type-200-375", "type-200-720", "type-200-1440", "type-200-chart",
-    "two-traders", "last-verified", "extreme-320", "double-text", "loading", "saved-picks", "comparison-preview",
-    "columns-wide", "columns-narrow", "study-wide", "study-summary", "costs-1440", "costs-320",
-)
 INPUTS = ("polysia/release.txt", "pyproject.toml", "uv.lock", "frontend/package-lock.json",
           "frontend/generator/package-lock.json", "contracts/polysia.openapi.json", "frontend/tests/partitions.json",
           "Dockerfile", "tools/sync.py", "tests/Dockerfile", "tests/host/package.json")
@@ -98,15 +93,14 @@ def image_digest(path, width, minimum, *, exact=False):
     return sha256(raw).hexdigest()
 
 
-# Full-page height varies with wrapping. Dialog captures use the viewport.
-VIEWS = {
-    "two-traders": (1280, 720), "saved-picks": (1280, 720), "comparison-preview": (1280, 720),
-    "columns-wide": (1440, 900), "study-wide": (1440, 900),
-    "type-200-375": (375, 900), "type-200-720": (720, 900), "type-200-1440": (1440, 900),
-    "type-200-chart": (None, 50), "extreme-320": (320, 740), "double-text": (720, 780),
-    "columns-narrow": (390, 844), "study-summary": (390, 844),
-    "costs-1440": (1440, 844), "costs-320": (320, 844),
-}
+# Only an independently reviewed, source-controlled capture plan can authorize
+# publication. Never infer the allowlist from filenames supplied by a test run.
+VIEWS: dict[str, tuple[int, int]] = {}
+ACCOUNT_SIZE: tuple[int, int] | None = None
+
+
+def require_views():
+    require(bool(VIEWS) and ACCOUNT_SIZE is not None, "Missing approved visual evidence plan")
 
 
 def recovery_result(data, build):
@@ -175,7 +169,8 @@ def native_results(plan, passed):
 def collect_discovery(results, root):
     """Hash only direct controlled captures before Research replaces test-results."""
     require(not results.is_symlink() and results.is_dir(), "Invalid controlled output")
-    captures = {view + ".png": [] for view in DISCOVERY}
+    require_views()
+    captures = {view + ".png": [] for view in VIEWS}
     for folder in results.iterdir():
         if folder.name.startswith("discovery-"):
             require(not folder.is_symlink() and folder.is_dir(), "Invalid Discovery output")
@@ -186,7 +181,7 @@ def collect_discovery(results, root):
     for name, paths in captures.items():
         require(len(paths) == 1, "Expected one capture for " + name)
         path, = paths
-        digest = image_digest(path, *VIEWS.get(path.stem, (1440, 980)))
+        digest = image_digest(path, *VIEWS[path.stem])
         lines.append(f"{digest}  {name}\n")
     manifest = "".join(lines).encode()
     # Keep the original digest private until the lane records its receipt.
@@ -203,8 +198,9 @@ def copy_evidence(source, target, discovery):
         return
     content = source.read_bytes()
     lines = content.splitlines(keepends=True)
-    require(len(lines) == len(DISCOVERY), "Incomplete or extra Discovery evidence")
-    for view, line in zip(DISCOVERY, lines, strict=True):
+    require_views()
+    require(len(lines) == len(VIEWS), "Incomplete or extra Discovery evidence")
+    for view, line in zip(VIEWS, lines, strict=True):
         require(re.fullmatch(rb"[0-9a-f]{64}  " + re.escape(view.encode()) + rb"\.png\n", line),
                 "Invalid Discovery entry for " + view)
     require(sha256(content).hexdigest() == discovery, "Changed Discovery digest")
@@ -233,7 +229,8 @@ def record(root, lane, expected):
     if lane == "backend":
         receipt["database"] = (root / "database.id").read_text().strip()
     if lane == "browser":
-        account = image_digest(root / "account-1440.png", 1440, 965, exact=True)
+        require_views()
+        account = image_digest(root / "account.png", *ACCOUNT_SIZE, exact=True)
         require(account == (root / "account.sha256").read_text(), "Changed account capture")
         receipt["account"] = account
         digest = root / "discovery.sha256"
@@ -275,7 +272,8 @@ def reconcile(root, expected):
     recovery_result(recovery, expected)
     require(recovery["database"] != database, "Shared recovery database")
     cases = native_results(plan, cases)
-    require(image_digest(root / "account-1440.png", 1440, 965, exact=True) == account, "Changed account capture")
+    require_views()
+    require(image_digest(root / "account.png", *ACCOUNT_SIZE, exact=True) == account, "Changed account capture")
     manifest = (root / "manifest.txt").read_bytes()
     require(manifest == (root / "assets.txt").read_bytes(), "Installed assets differ")
     # The native verifier checks these four digests against its reviewed inventory

@@ -126,7 +126,18 @@ export function useConnections(
     (!row || (!row.paused && !row.delegation))
 
   async function requestSigner(limits: api.ConnectionPlan["scope"]) {
-    if (busy || pending || attemptRef.current || scope?.execution !== "live") return
+    if (
+      busy ||
+      pending ||
+      attemptRef.current ||
+      scope?.execution !== "live" ||
+      (row &&
+        (row.delegation ||
+          row.paused ||
+          !["readable", "expired"].includes(row.status) ||
+          limits.wallet !== row.wallet))
+    )
+      return
     const operation = crypto.randomUUID()
     const lifetime = scope.lifetime
     const plan = {

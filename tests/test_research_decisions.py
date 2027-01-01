@@ -224,16 +224,24 @@ class ResearchPersistence(unittest.TestCase):
             discovery_schema.create_schema(db)
             shadow_store.create_schema(db)
 
-    def test_locked_appearance_falls_back_without_holding_the_entry_page(self):
+    def test_locked_preferences_do_not_hold_the_entry_page(self):
+        from fastapi.testclient import TestClient
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
         from time import monotonic
+        from polysia import web
         store.update_settings(dict(revision=0, preferences=dict(appearance="dark")))
         with self.scoped() as writer:
             writer.execute("LOCK TABLE discovery_settings IN ACCESS EXCLUSIVE MODE")
-            start = monotonic()
-            self.assertIsNone(store.initial_appearance())
-            self.assertLess(monotonic() - start, 2)
+            with TemporaryDirectory() as root:
+                Path(root, "index.html").write_bytes(b"entry")
+                client = TestClient(web.application(assets_root=Path(root)), base_url="http://localhost")
+                start = monotonic()
+                with patch.object(store, "connect", side_effect=AssertionError("Entry must not read storage")):
+                    self.assertEqual(client.get("/").content, b"entry")
+                self.assertLess(monotonic() - start, 2)
         with self.subTest(stage="persist preferences"):
-            self.assertEqual(store.initial_appearance(), "dark")
+            self.assertEqual(store.read_settings()["preferences"]["appearance"], "dark")
 
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
@@ -344,19 +352,19 @@ class ResearchPersistence(unittest.TestCase):
         expired=store.capture(dict(evidence,period="day",observed_at=(now-timedelta(hours=1)).isoformat()),"standing")
         with self.assertRaises(WorkspaceError):
             store.save_observation(dict(arg,period="day",observation_id=expired))
-        self.assertEqual(store.initial_appearance(), "system")
+        self.assertEqual(store.read_settings()["preferences"]["appearance"], "system")
         settings=store.update_settings(dict(revision=0,preferences=dict(time_zone="Asia/Tehran",appearance="dark")))
-        self.assertEqual(store.initial_appearance(), "dark")
+        self.assertEqual(store.read_settings()["preferences"]["appearance"], "dark")
         if (graphical.ROOT / "index.html").is_file():
             from tests.test_owner_backup import readiness_server, request
             with readiness_server() as port:
                 code, html = request(port, "/")
                 self.assertEqual(code, 200)
-                self.assertIn(b'data-workspace-appearance="dark"', html)
+                self.assertEqual(html, (graphical.ROOT / "index.html").read_bytes())
                 with patch.object(store, "connect", side_effect=OSError):
                     code, html = request(port, "/")
                     self.assertEqual(code, 200)
-                    self.assertIn(b'data-workspace-appearance="system"', html)
+                    self.assertEqual(html, (graphical.ROOT / "index.html").read_bytes())
         store.update_settings(dict(revision=settings["revision"],preferences=dict(budget_usd="100")))
         with self.assertRaises(WorkspaceError):
             store.update_settings(dict(revision=settings["revision"],preferences=dict(time_zone="UTC")))

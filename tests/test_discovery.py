@@ -40,8 +40,7 @@ class DiscoveryTests(unittest.TestCase):
             Path(root, "index.html").write_text("installed")
             client = TestClient(web.application(assets_root=Path(root)), base_url="http://localhost")
             params = "?family=predictions&period=week&sort=pnl&category=overall&cursor=next&tool=builder"
-            with patch.object(store, "initial_appearance", return_value="system"):
-                self.assertEqual(client.get("/" + params).text, "installed")
+            self.assertEqual(client.get("/" + params).text, "installed")
             self.assertEqual(client.get("/api/explore-board" + params).status_code, 400)
 
     def test_exact_budget_and_preview(self):

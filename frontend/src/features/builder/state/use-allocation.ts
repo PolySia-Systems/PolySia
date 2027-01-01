@@ -258,9 +258,25 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[], suggest
     await Promise.all([result.refetch(), directory.refetch()])
     journal.resolve(key, pending)
   })
+  const cash = review.data?.cash
+  const canConfirm =
+    !!key &&
+    pending === "" &&
+    !result.isFetching &&
+    eligible &&
+    !!frozen &&
+    fresh &&
+    !review.isError &&
+    !review.isFetching &&
+    !review.isPaused &&
+    !!review.data?.receipt.permission &&
+    submitted !== review.data.receipt &&
+    cash?.closed_only === false &&
+    !!cash.source &&
+    (!cash.coverage_hold || (cash.coverage_hold === "approvals" && !!retiring?.lots))
   const confirm = useAction(async (receipt: AllocationReview) => {
     if (
-      !fresh ||
+      !canConfirm ||
       !frozen ||
       receipt !== review.data?.receipt ||
       submitted === receipt ||
@@ -304,7 +320,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[], suggest
     resolve,
     outcome: outcome && outcome.subject.session === row?.session ? outcome : undefined,
     eligible,
-    canConfirm: !!key && pending === "" && !result.isFetching && eligible,
+    canConfirm,
     choices,
     row,
     wallet,

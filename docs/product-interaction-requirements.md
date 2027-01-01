@@ -37,11 +37,13 @@ Keep the same record through reflow and interruption. In shared tables verify th
 
 ### Reviewing a copy rule
 
-[Control](../frontend/src/features/builder/ui/copy-size.tsx) shares [modeled pricing](../polysia/preview.py) with Shadow. Representative: 50% × 9 vs 11 leader shares, price 0.50 USD, minimum five shares, 5 USD cap. Targets 4.50/5.50; valid skip zero debit; qualifying debit 2.777500 simulated USD incl. 0.027500 fee. Hypothetical cost ≠ payment. Show gross, target, fee, partial/skip, all-in cap, reason and monitoring consequence; missing ≠ zero. Valid preview precedes save; [activation](../frontend/src/features/builder/ui/activation.tsx) retains original wallet/draft/revision/mode on new revision arrival. [Installed test](../frontend/tests/shadow.installed.spec.ts) rejects a swap even if wording stays.
+Control shares [modeled pricing](../polysia/preview.py) with Shadow. Representative: 50% × 9 vs 11 leader shares, price 0.50 USD, minimum five shares, 5 USD cap. Targets 4.50/5.50; valid skip zero debit; qualifying debit 2.777500 simulated USD incl. 0.027500 fee. Hypothetical cost ≠ payment. Show gross, target, fee, partial/skip, all-in cap, reason and monitoring consequence; missing ≠ zero. Valid preview precedes save; activation retains original wallet/draft/revision/mode on new revision arrival. Installed test rejects a swap even if wording stays.
 
 ## Required check
 
 Choose by what the user could see, misunderstand or do. Apply Q01/A10 to the affected scope. Reuse evidence only for matching inputs, behavior and conditions.
+
+**Visual comparison.** Pair the [verified source](../DESIGN.md#verify-the-design-source) and the built product at the same viewport, zoom, device scale, browser, fonts, theme, density, time, motion and data. Compare the rendered contents, including controls, charts and rows. Save inputs, version, both captures and a zero-tolerance pixel diff. Check that a one-pixel mutation fails. Any missing pair, unstable capture or unequal pixel leaves that comparison open. No masking or automatic reference replacement. Distinguish missing data and production-only states from layout differences. Never erase real warnings or invent data. Verify signed-in, masked, expired and unresolved states separately.
 
 **Isolated copy or spacing.** Verify the task, visible text, accessible name, fit and contrast in context. Add a constrained check if wrapping or fit can change. Use the full check if meaning, identity, amount, unit, risk, authority, behavior, shared components or accessibility could change. Otherwise this check is sufficient.
 
@@ -53,7 +55,7 @@ Choose by what the user could see, misunderstand or do. Apply Q01/A10 to the aff
 
 **Accessibility.** Meet WCAG 2.2 AA on critical flows. Measure each relevant density on actual controls against the product's ordinary target of at least 44 × 44 CSS pixels. Verify keyboard-only operation, pointer input, visible focus and return, contrast and forced colors. Check charts, focus and financial evidence in Light, Dark and system appearance, including changes while open. Exercise [reflow at 320 CSS pixels](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html), [200% text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) and real desktop browser zoom. Keep necessary two-dimensional scrolling local to the table and preserve exact values and actions. Record the actual browser and assistive technology used.
 
-Bind [destinations](../frontend/src/app/destinations.ts) to [populated installed tasks](../frontend/tests/destinations.ts): empty/access cases, both shared modes, secondary decisions, returns/focus/open-view changes. Retire replaced component's exclusive handlers, styles, assets, dependencies, examples and consumers; before substitutions verify owner, valid recomposition, installed files and hashes from same clean build.
+Bind [destinations](../frontend/src/app/destinations.ts) to populated installed tasks: empty/access cases, both shared modes, secondary decisions, returns/focus/open-view changes. Retire replaced component's exclusive handlers, styles, assets, dependencies, examples and consumers; before substitutions verify owner, valid recomposition, installed files and hashes from same clean build.
 
 **Scoring.** For every required layout of each decision under the full check, assess both items in every pair independently. Award one point for each verified pass.
 
@@ -70,7 +72,7 @@ Bind [destinations](../frontend/src/app/destinations.ts) to [populated installed
 | Consistency | Shared style · redundant cues |
 | Fit | Initial viewport · retained association at large text |
 
-Each layout requires at least **19/20** and every mandatory check must pass. Record results and reproducible deductions per layout. Never average scores or score an unseen state. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
+Each layout requires at least **19/20** and every mandatory check must pass. Record results and reproducible deductions per layout. Never average scores or score an unseen state. A usability score, passing structural check or engineering review cannot satisfy visual comparison. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
 
 ## Identity, discovery and continuity
 

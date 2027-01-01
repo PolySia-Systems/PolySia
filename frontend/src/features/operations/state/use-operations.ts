@@ -58,14 +58,6 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   const host = useHostObservation()
   const { status: history, history: recentHistory } = useAlertHistory(false)
   const [attempted, setAttempted] = useState<SendCommand>()
-  const protect = useAction(async (change: SendCommand) => {
-    setAttempted(change)
-    try {
-      await changeControl(change)
-    } finally {
-      await Promise.all([control.refetch(), refreshAttention(client)])
-    }
-  })
   const notice = useQuery({
     ...shared,
     queryKey: ["releaseStatus"],
@@ -99,6 +91,27 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
       updated.data.release.source_revision === identity.revision
     )
   }
+  const protect = useAction(async (change: SendCommand) => {
+    if (
+      !current ||
+      control.error ||
+      control.isPaused ||
+      !control.data ||
+      change.revision !== control.data.revision
+    )
+      throw new Error("Check current restrictions before making a change.")
+    const relaxing =
+      change.state === "open" ||
+      (change.state === "entries_paused" && control.data.state === "halted")
+    if (relaxing && (!ready || !(await sameInstallation())))
+      throw new Error("Verify the current installation before resuming orders.")
+    setAttempted(change)
+    try {
+      await changeControl(change)
+    } finally {
+      await Promise.all([control.refetch(), refreshAttention(client)])
+    }
+  })
   const age = geo.data ? Math.max(0, geo.data.age + tick - geo.data.started) : Infinity
   const fresh =
     !!geo.data &&

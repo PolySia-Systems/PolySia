@@ -35,6 +35,20 @@ export function useStart(active: boolean) {
   })
   const commit = useAction(
     async ({ intent, dispatch }: { intent: api.Start; dispatch: boolean }) => {
+      if (!pending && dispatch) {
+        const pair = intent.request.drafts
+        if (
+          !active ||
+          intent !== proposal ||
+          drafts.isError ||
+          drafts.isFetching ||
+          !drafts.data ||
+          pair.some(
+            ([id, revision]) => !drafts.data?.some((d) => d.id === id && d.revision === revision)
+          )
+        )
+          throw new Error("Review the current drafts before starting.")
+      }
       const id = intent.request.shared_account_id
       if (pending && (intent !== pending || (dispatch && !retryable))) return
       allowRetry(false)

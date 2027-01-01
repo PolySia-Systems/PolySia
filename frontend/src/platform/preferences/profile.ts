@@ -10,8 +10,7 @@ export const fields = {
   space: ["Workspace name", 28, "Workspace"],
   server: ["Server name", 32, "This installation"],
 } as const
-export const portraits = ["Alpine", "Lagoon", "Dusk", "Orchard", "Initials"] as const
-export type Profile = Record<keyof typeof fields, string> & { portrait: number; photo: string }
+export type Profile = Record<keyof typeof fields, string> & { photo: string }
 const empty: Profile = {
   first: "",
   last: "",
@@ -19,7 +18,6 @@ const empty: Profile = {
   handle: "",
   space: "Workspace",
   server: "",
-  portrait: 0,
   photo: "",
 }
 
@@ -37,9 +35,6 @@ function valid(p: Profile) {
         !/[\p{Cc}\p{Bidi_Control}]/u.test(p[k])
     ) &&
     (!p.handle || /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(p.handle)) &&
-    Number.isInteger(p.portrait) &&
-    p.portrait >= 0 &&
-    p.portrait < portraits.length &&
     typeof p.photo === "string" &&
     p.photo.length < 180000 &&
     (!p.photo || /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(p.photo))

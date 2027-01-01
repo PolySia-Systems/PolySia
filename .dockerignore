@@ -6,8 +6,6 @@
 !tools/sync.py
 !polysia/
 !polysia/**
-!brand/
-!brand/**
 !contracts/
 !contracts/polysia.openapi.json
 !contracts/*.schema.json
@@ -18,7 +16,6 @@
 !frontend/package*.json
 !frontend/tsconfig*.json
 !frontend/index.html
-!frontend/LICENSE.shadcn.md
 !frontend/vite.config.ts
 !frontend/scripts/
 !frontend/scripts/*.mjs

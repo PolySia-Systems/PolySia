@@ -11,6 +11,19 @@ from tools import check
 
 
 class FocusedFeedback(unittest.TestCase):
+    def planner_files(self, *paths):
+        # Model present inputs in a disposable tree. Missing paths must still
+        # widen coverage, including a removed installed test in a real checkout.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "tests").mkdir()
+        guard = Path("tests/qa_database.py")
+        (root / guard).write_bytes((check.ROOT / guard).read_bytes())
+        for path in paths:
+            file = root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        self.enterContext(patch.object(check, "ROOT", root))
+
     def test_guidance_edits_check_dependencies_without_product_suites(self):
         focused = ("root", *check.PYTHON, "tools/tests", "test_guidance.py")
         for path in check.GUIDANCE | check.ENTRY | {"docs/api/selection-review.md", "docs/operations/monitoring.md",
@@ -40,8 +53,9 @@ class FocusedFeedback(unittest.TestCase):
             self.assertIn(check.INCOMPLETE, pending)
 
     def test_shipped_notice_builds_once_even_with_other_changes(self):
-        notice = "frontend/LICENSE.shadcn.md"
-        component = "frontend/tests/components.spec.ts"
+        notice = "frontend/scripts/notices.mjs"
+        component = "frontend/tests/entry.spec.ts"
+        self.planner_files(notice, component, "frontend/tests/installed.spec.ts", "contracts/polysia.openapi.json")
         with patch.object(check, "browser_graph", return_value={}):
             for edits in ({notice}, {notice, component}, {notice, "docs/recovery.md"},
                           {notice, "frontend/tests/installed.spec.ts"}, {notice, component, "contracts/polysia.openapi.json"}):
@@ -154,8 +168,9 @@ class FocusedFeedback(unittest.TestCase):
 
     def test_frontend_contract_and_theme_gates(self):
         with patch.object(check, "browser_graph", return_value={}):
-            sheets = {"frontend/src/components/theme.css", "frontend/src/workspace/premier.css"}
+            sheets = {"frontend/src/global.css", "frontend/src/features/sample/extra.css"}
             lint = "frontend/.oxlintrc.json"
+            self.planner_files(*sheets, lint, "frontend/tests/boundary.spec.ts", "contracts/polysia.openapi.json")
             for path in sorted(sheets | {lint}):
                 with self.subTest(path=path):
                     steps, _, pending = check.select({path})
@@ -166,7 +181,7 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual(any("tests/host/required-host.js" in step for step in steps), path == lint)
                     self.assertEqual(any(step[:1 + len(check.PYTHON)] == ("root", *check.PYTHON)
                                          for step in steps), path == lint)
-            steps, _, _ = check.select(sheets | {"contracts/polysia.openapi.json", "frontend/tests/editing.spec.ts"})
+            steps, _, _ = check.select(sheets | {"contracts/polysia.openapi.json", "frontend/tests/boundary.spec.ts"})
             order = [s[-1] for s in steps]
             self.assertEqual(order.count("contracts"), 1)
             self.assertEqual(order.count("compile"), 1)
@@ -202,7 +217,7 @@ class FocusedFeedback(unittest.TestCase):
             order = [c[-1] for c in steps]
             self.assertLess(order.index("verify-contracts"), order.index(Path(spec).name))
         with patch.object(check, "browser_graph", side_effect=ValueError("stale SDK")):
-            steps, _, pending = check.select({"frontend/src/app/App.tsx"})
+            steps, _, pending = check.select({"frontend/src/app/entry.ts"})
             self.assertIn(check.INCOMPLETE, pending)
             self.assertEqual([c[-1] for c in steps][:3], ["contracts", "lint", "architecture"])
             self.assertIn("controlled", [c[-1] for c in steps])
@@ -300,35 +315,32 @@ class FocusedFeedback(unittest.TestCase):
             self.assertIn(check.INCOMPLETE, due)
 
     def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):
-        component, edit, discovery, research, shadow, execution = (
+        entry, boundary, research, shadow, execution = (
             "frontend/tests/" + name + ".spec.ts" for name in
-            ("components", "editing", "discovery", "installed", "shadow.installed", "execution.installed"))
-        target, values = "frontend/src/domain/target.ts", "frontend/src/financial/values.tsx"
-        with patch.object(check, "browser_graph", return_value={
-                target: {edit, discovery, research}, values: {component}}):
+            ("entry", "boundary", "installed", "shadow.installed", "execution.installed"))
+        target = "frontend/src/domain/target.ts"
+        self.planner_files(entry, boundary, research, shadow, execution, target, "frontend/src/app/entry.ts",
+                           "frontend/src/global.css", "contracts/polysia.openapi.json")
+        with patch.object(check, "browser_graph", return_value={target: {entry, boundary, research}}):
             for edits, expected in (
-                ([component], [["components.spec.ts"]]),
-                ([component, edit], [["components.spec.ts"], ["editing.spec.ts"]]),
-                ([target], [["discovery.spec.ts", "editing.spec.ts"]]),
-                ([target, values], [["components.spec.ts"], ["discovery.spec.ts", "editing.spec.ts"]]),
+                ([entry], ["entry.spec.ts"]),
+                ([entry, boundary], ["boundary.spec.ts", "entry.spec.ts"]),
+                ([target], ["boundary.spec.ts", "entry.spec.ts"]),
+                ([target, entry], ["boundary.spec.ts", "entry.spec.ts"]),
             ):
                 for order in (edits, edits[::-1]):
                     commands, _, due = check.select(set(order))
-                    self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
+                    self.assertEqual([list(c[6:]) for c in commands if "selected" in c], [expected])
                     self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
-                    if len(expected) == 2:
-                        setup = ["contracts", "lint", "architecture"] if target in edits else ["contracts"]
-                        prefix = setup + ["components.spec.ts", "compile"]
-                        self.assertEqual([c[-1] for c in commands[:len(prefix)]], prefix)
                     self.assertEqual(any("research on verified" in d for d in due), target in edits)
-            commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
+            commands, _, due = check.select({entry, "frontend/src/app/entry.ts"})
             self.assertEqual([c[-1] for c in commands], ["contracts", "lint", "architecture", "compile", "controlled"])
             self.assertTrue(any("unmapped" in note for note in due))
             for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
                 commands, _, due = check.select({spec})
                 self.assertEqual([c[-1] for c in commands], ["typecheck", "lint"])
                 self.assertEqual(due, {check.NEEDS_TARGET, f"{mode} on verified target ({Path(spec).name})"})
-                for other in (component, edit, "frontend/src/components/theme.css", "contracts/polysia.openapi.json"):
+                for other in (entry, boundary, "frontend/src/global.css", "contracts/polysia.openapi.json"):
                     commands, _, mixed = check.select({other, spec})
                     self.assertLessEqual(due, mixed)
                     steps = [c[-1] for c in commands]

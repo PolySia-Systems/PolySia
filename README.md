@@ -94,9 +94,9 @@ cd ..
 python -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/) in a desktop browser. Select two traders and choose **Compare** to inspect their differences. This loopback preview requires no database, credentials or provider and cannot persist research or start searches. Stop with Ctrl+C; rebuild after UI changes. Use `--assets PATH` for extracted `/app/polysia/ui` assets. On a clean Linux host, with permission, add `--with-deps` to install browser system libraries.
+Open the [local entry](http://127.0.0.1:18785/) to check static delivery. This checkout intentionally serves an empty document until [Premier Plus](DESIGN.md#verify-the-design-source) is installed and connected. The task descriptions below are requirements for that transfer. Do not deploy this revision or use it for trading.
 
-For an isolated component check: `npm --prefix frontend run required -- selected components.spec.ts`. After edits run `python tools/check.py` from the root; [execution and CI](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) own qualification.
+Run `npm --prefix frontend run required -- selected boundary.spec.ts` for isolated data checks. Run `python tools/check.py` from the root after edits. [Execution and CI](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) govern qualification.
 
 ## Find and revisit a trader
 

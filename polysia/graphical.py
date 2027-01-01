@@ -16,7 +16,7 @@ TYPES = {
 }
 
 
-def asset_response(path, root=ROOT, *, appearance, if_none_match=None):
+def asset_response(path, root=ROOT, *, if_none_match=None):
     entry = path in ("/", "/notices.txt")
     asset = re.fullmatch(r"/assets/[\w.-]+-[-\w]{8,}\.([a-z0-9]+)", path, re.ASCII)
     if not entry and (not asset or asset[1] not in TYPES):
@@ -26,14 +26,6 @@ def asset_response(path, root=ROOT, *, appearance, if_none_match=None):
         body = file.read_bytes()
     except FileNotFoundError, IsADirectoryError:
         raise HTTPException(404)
-    if path == "/":
-        mode = appearance()
-        if mode in ("light", "dark"):
-            body = body.replace(
-                b'data-workspace-appearance="system"',
-                b'data-workspace-appearance="' + mode.encode("ascii") + b'"',
-                1,
-            )
     if entry:
         media = "text/html" if path == "/" else "text/plain"
         headers = {"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"} if path == "/" else {}

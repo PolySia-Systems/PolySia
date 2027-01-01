@@ -101,7 +101,7 @@ class Integration(TestCase):
         for raw, expected in (
             (note, "docs"), (product, "product"), (note + product, "full"), (b"", "full"),
             (note.replace(b"100644", b"120000"), "full"), (note.replace(b" M\0", b" D\0"), "full"),
-            (note.replace(b"docs/notes/usage.md", b"frontend/LICENSE.shadcn.md"), "full"),
+            (note.replace(b"docs/notes/usage.md", b"frontend/LEGAL.md"), "full"),
             (product.replace(b"polysia/features.py", b"tests/ci/reuse.py"), "full"),
         ):
             with self.subTest(raw=raw), patch.object(reuse, "git", return_value=raw):

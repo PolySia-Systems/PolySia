@@ -249,6 +249,64 @@ test("wire identities, status variants and independently owned representations s
   }
 })
 
+test("manual order eligibility follows the current mandate, settled lots and unresolved effects", async () => {
+  const server = await controlledServer()
+  try {
+    const { orderEligibility } = await server.ssrLoadModule(
+      "/src/features/wallets/state/order-eligibility.ts"
+    )
+    const purchase = {
+      status: "closed",
+      intent: "buy",
+      origin: "manual",
+      mandate: "current",
+      asset: "outcome",
+      unit: "pUSD",
+      fills: [
+        { kind: "settled", quantity: "1.000001" },
+        { kind: "void", quantity: "23" },
+      ],
+    }
+    const sale = {
+      status: "closed",
+      opening: "buy",
+      intent: "sell",
+      fills: [{ kind: "settled", quantity: "1" }],
+    }
+    const book = {
+      ready: true,
+      manual_sales: true,
+      mandate: "current",
+      assets: ["outcome"],
+      records: [purchase, sale],
+    }
+    const read = (changes = {}, unknown = "") =>
+      orderEligibility({ ...book, ...changes }, unknown, "", "buy")
+    assert.equal(read().canIncrease, true)
+    assert.equal(read().canSell, true)
+    assert.equal(read({ restriction: "entries_paused" }).canIncrease, false)
+    assert.equal(read({ restriction: "entries_paused" }).canSell, true)
+    for (const decision of [
+      read({}, null),
+      read({}, "missing"),
+      read({ ready: false }),
+      read({ stopped: true }),
+      read({ restriction: "halted" }),
+      read({ receipt_only: true }),
+      read({ records: [purchase, { ...sale, status: "reserved" }] }),
+    ]) {
+      assert.equal(decision.canSell, false)
+      assert.equal(decision.canIncrease, false)
+    }
+    assert.equal(read({ mandate: "other" }).canSell, false)
+    assert.equal(read({ manual_sales: false }).canSell, false)
+    const exhausted = { ...sale, fills: [{ kind: "settled", quantity: "1.000001" }] }
+    assert.equal(read({ records: [purchase, exhausted] }).canSell, false)
+  } finally {
+    await server.close()
+  }
+})
+
 test("manual sale requires the original opening and a fee bound distinct from buy spend", () => {
   const common = {
     id: "509e002b-9801-4834-88fc-1b58b3b560be",

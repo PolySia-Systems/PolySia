@@ -25,7 +25,7 @@ def png(width=1440, height=965, pixel=0):
 
 
 def capture(view):
-    return png(*evidence.VIEWS.get(view, (1440, 980)))
+    return png(*evidence.VIEWS[view])
 
 
 @contextmanager
@@ -47,6 +47,8 @@ def linked(path):
 
 class Qualification(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(evidence, "VIEWS", {"sample-a": (1440, 980), "sample-b": (360, 640)}))
+        self.enterContext(patch.object(evidence, "ACCOUNT_SIZE", (1440, 965)))
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -68,12 +70,12 @@ class Qualification(unittest.TestCase):
                 if name != "discovery.txt":
                     (self.root / name).write_bytes(b"a" * 64 if name.startswith("browser-") else b"fixture")
 
-        (self.root / "account-1440.png").write_bytes(png())
+        (self.root / "account.png").write_bytes(png())
         (self.root / "account.sha256").write_text(sha256(png()).hexdigest())
         self.results = self.root / "test-results"
         self.captures = self.results / "discovery-fixture"
         self.captures.mkdir(parents=True)
-        for view in reversed(evidence.DISCOVERY):
+        for view in reversed(evidence.VIEWS):
             (self.captures / (view + ".png")).write_bytes(capture(view))
         (self.captures / "private-note.png").write_bytes(b"PRIVATE-TEST-MARKER")
         self.manifest = self.root / "discovery.txt"
@@ -111,7 +113,7 @@ class Qualification(unittest.TestCase):
             evidence.reconcile(self.root, self.identity)
 
     def test_png_header_requires_an_intact_checksum(self):
-        path = self.root / "account-1440.png"
+        path = self.root / "account.png"
         raw = bytearray(png())
         path.write_bytes(raw)
         digest = evidence.image_digest(path, 1440, 965, exact=True)
@@ -123,15 +125,17 @@ class Qualification(unittest.TestCase):
             evidence.image_digest(path, 1440, 965, exact=True)
 
     def test_only_approved_captures_survive_collection_and_transfer(self):
-        expected = b"".join(f"{sha256(capture(v)).hexdigest()}  {v}.png\n".encode() for v in evidence.DISCOVERY)
-        self.assertEqual(len(set(expected.splitlines())), 19)
+        with patch.object(evidence, "VIEWS", {}), self.assertRaisesRegex(ValueError, "approved visual evidence plan"):
+            evidence.collect_discovery(self.results, self.root)
+        expected = b"".join(f"{sha256(capture(v)).hexdigest()}  {v}.png\n".encode() for v in evidence.VIEWS)
+        self.assertEqual(len(set(expected.splitlines())), len(evidence.VIEWS))
         self.assertEqual(self.manifest.read_bytes(), expected)
         self.results.rename(self.root / "replaced")
         self.record_all()
         digest = sha256(expected).hexdigest()
         self.assertEqual(json.loads((self.browser / "receipt.json").read_bytes())["discovery"], digest)
         self.assertEqual({p.name for p in self.browser.iterdir()}, {
-            "receipt.json", "assets.txt", "discovery.txt", "account-1440.png",
+            "receipt.json", "assets.txt", "discovery.txt", "account.png",
             evidence.browser_file(self.identity, "controlled"), evidence.browser_file(self.identity, "research"),
         })
         self.manifest.unlink()
@@ -140,7 +144,7 @@ class Qualification(unittest.TestCase):
         self.assertEqual(self.manifest.read_bytes(), expected)
 
     def test_capture_must_be_unique_nonempty_regular_and_in_place(self):
-        capture = self.captures / "desktop-light.png"
+        capture = self.captures / "sample-a.png"
         for invalid in (png()[:22], png(1440, 100), png(320, 980)):
             capture.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError, "PNG"):
@@ -163,7 +167,7 @@ class Qualification(unittest.TestCase):
             evidence.collect_discovery(self.results, self.root)
 
     def test_linked_capture_directory_or_manifest_is_rejected(self):
-        for path in (self.captures / "desktop-light.png", self.captures, self.results):
+        for path in (self.captures / "sample-a.png", self.captures, self.results):
             with self.subTest(path=path.name), linked(path), self.assertRaises(ValueError):
                 evidence.collect_discovery(self.results, self.root)
         self.record_all()
@@ -171,14 +175,14 @@ class Qualification(unittest.TestCase):
             evidence.reconcile(self.root, self.identity)
 
     def test_invalid_list_cannot_be_recorded_even_with_matching_digest(self):
-        content = self.manifest.read_bytes().replace(b"desktop-light.png", b"private-note.png")
+        content = self.manifest.read_bytes().replace(b"sample-a.png", b"private-note.png")
         self.manifest.write_bytes(content)
         (self.root / "discovery.sha256").write_text(sha256(content).hexdigest())
         with self.assertRaisesRegex(ValueError, "Discovery entry"):
             evidence.record(self.root, "browser", self.identity)
 
     def test_validly_formatted_change_before_recording_is_rejected(self):
-        account = self.root / "account-1440.png"
+        account = self.root / "account.png"
         for invalid in (png()[:22], png(1439), png(pixel=1)):
             account.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError, "PNG|account"):
@@ -220,7 +224,7 @@ class Qualification(unittest.TestCase):
         self.record_all()
         path = self.browser / "discovery.txt"
         content = path.read_bytes()
-        account = self.browser / "account-1440.png"
+        account = self.browser / "account.png"
         for invalid in (png()[:22], png(1439), png(pixel=1)):
             account.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError, "PNG|account"):

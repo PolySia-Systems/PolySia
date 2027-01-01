@@ -1,5 +1,7 @@
 # PolySia current state
 
+**Interface on hold.** The [entry](../frontend/index.html) is empty by owner request. Transfer [Premier Plus](../DESIGN.md#verify-the-design-source) directly before reconnecting the existing behavior. Installed journeys and visual qualification are outstanding. This checkout cannot be released or used for trading.
+
 ## Current source and continuation
 
 [Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is integration source. Resolve actual Git revision, [required CI](https://github.com/PolySia-Systems/PolySia/actions), [acceptance scope](acceptance.md#requirement-map) and [runtime](technical-baseline.md) separately. Follow the [storage compatibility rule](recovery.md#match-the-release-before-recovery) before using existing data.
