@@ -1238,6 +1238,12 @@
 #workspace .listHeading .headingContext {
   flex-shrink: 0;
 }
+/* Keep the Premier view strip on one line. The selected tab can be reached by keyboard or touch. */
+#workspace #views:has([role="group"]) {
+  flex: 1 1 22rem;
+  overflow: auto;
+  scrollbar-width: none;
+}
 #workspace #views {
   margin-inline-end: auto;
   max-width: 100%;

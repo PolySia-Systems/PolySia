@@ -138,7 +138,7 @@ function QuestionMenu({
         <Segments<View>
           label="Research view"
           className={
-            "bg-transparent p-0 me-auto " +
+            "bg-transparent p-0 me-auto flex-nowrap max-w-none shrink-0 " +
             (toolbar.advanced ? "gap-x-4 @min-[80rem]:gap-x-5" : "gap-x-[1.375rem]")
           }
           icons={{
