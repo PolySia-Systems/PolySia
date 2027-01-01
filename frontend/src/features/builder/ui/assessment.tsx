@@ -342,7 +342,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           className={
             budget
               ? "grid gap-y-4 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start"
-              : "wsplit formgrid @min-[49rem]:grid-rows-[auto_1fr]"
+              : "wsplit formgrid copyExample @min-[49rem]:grid-rows-[auto_1fr]"
           }
         >
           <Card

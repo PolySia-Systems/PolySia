@@ -246,6 +246,7 @@ export function PageTools({
       {/* The existing container queries publish their fit before focus moves. */}
       <span
         ref={probe}
+        data-filter-probe=""
         aria-hidden
         className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
       />

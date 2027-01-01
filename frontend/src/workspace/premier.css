@@ -1449,11 +1449,11 @@
 #shell[data-navigation="bar"] #utils .desk {
   display: none;
 }
-#shell[data-navigation="bar"] #masthead:has(#searchBox:not([hidden])) {
+#shell[data-navigation="bar"]:not([data-tablet]) #masthead:has(#searchBox:not([hidden])) {
   flex-wrap: wrap;
   height: auto;
 }
-#shell[data-navigation="bar"] #masthead #searchBox:not([hidden]) {
+#shell[data-navigation="bar"]:not([data-tablet]) #masthead #searchBox:not([hidden]) {
   position: relative;
   inset: auto;
   order: 2;
@@ -1542,8 +1542,7 @@
   }
 }
 @media (min-width: 741px) and (max-width: 840px) {
-  #masthead #operator .systemButton,
-  #masthead .brand .wordmark {
+  #masthead #operator .systemButton {
     display: none;
   }
 }
@@ -1934,4 +1933,28 @@
 #workspace .mgrid > span:last-child {
   align-items: flex-end;
   text-align: right;
+}
+
+/* Premier keeps the search field in the header when the rail moves into the drawer. */
+#shell[data-navigation="rail"] [data-filter-probe],
+#shell[data-tablet] [data-filter-probe] {
+  width: 1px;
+}
+#shell[data-tablet] #masthead #searchBox:not([hidden]) {
+  display: flex;
+  position: relative;
+  inset: auto;
+  flex: 1 1 200px;
+  max-width: 270px;
+  min-width: 0;
+}
+
+/* Stacked examples share one frame. Keep the two fills and sizing control together. */
+@container (width < 49rem) {
+  #workspace .copyExample > .wpanel {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
 }

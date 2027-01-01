@@ -911,8 +911,12 @@ for (const appearance of ["Light", "Dark"]) {
       await expect(watchlist).toBeHidden()
       if (appearance === "Light") {
         const previous = page.viewportSize()!
-        // The narrow rail and its open drawer share a portal at this boundary.
+        // The first tablet width keeps search visible and moves navigation into the drawer.
         await page.setViewportSize({ width: 741, height: 844 })
+        await expect(
+          page.getByRole("textbox", { name: "Filter traders on this page" })
+        ).toBeInViewport({ ratio: 1 })
+        await expect(page.locator("#rail")).toBeHidden()
         const opener = page.getByRole("button", { name: /^Workspace menu/ })
         await opener.press("Enter")
         const menu = page.getByRole("dialog", { name: "Menu" })

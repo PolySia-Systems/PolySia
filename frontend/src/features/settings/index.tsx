@@ -1,3 +1,4 @@
+import { GettingStarted } from "@/workspace/getting-started"
 import { OwnerSettings, type SettingsSection } from "@/workspace/owner-settings"
 import type { VisitLink } from "@/workspace/navigation"
 import { useRef, useState } from "react"
@@ -54,6 +55,7 @@ export default function Settings({
     <section ref={form} className="@container/preferences grid gap-4 wrap-anywhere">
       <div className="wtop">
         <PageHeading title="Settings" />
+        <GettingStarted />
       </div>
       <OwnerSettings
         section={section}

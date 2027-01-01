@@ -4353,7 +4353,17 @@ for (const kind of ["private visibility", "defaults", "signed-in defaults"])
       const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name })
       if (defaults) {
         await page.getByRole("link", { name: "Settings", exact: true }).click()
-        if (signedIn) await button(page, "Preferences").click()
+        if (signedIn) {
+          const start = button(page, "Getting started")
+          await start.press("Enter")
+          const guide = page.getByRole("dialog", { name: "Getting started" })
+          await expect(guide.getByRole("checkbox")).toHaveCount(4)
+          await guide.getByRole("checkbox").first().press("Space")
+          await expect(guide).toContainText("1 of 4 reviewed")
+          await page.keyboard.press("Escape")
+          await expect(start).toBeFocused()
+          await button(page, "Preferences").click()
+        }
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
       } else {
         await summary.click()

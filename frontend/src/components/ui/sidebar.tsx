@@ -12,7 +12,8 @@ import {
 } from "./sheet"
 import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
 
-const railRem = 740.5 / 16
+const tabletRem = 740.5 / 16
+const railRem = 921 / 16
 const wideRem = 1101 / 16
 type Mode = "bar" | "rail" | "wide"
 type SidebarContextProps = {
@@ -56,6 +57,7 @@ function SidebarProvider({
   const spacing = React.useContext(TableSpacing)
   const [tight, setTight] = React.useState(false)
   const compact = spacing === "compact" || (spacing === "auto" && tight)
+  const [tablet, setTablet] = React.useState(false)
   const [mode, setMode] = React.useState<Mode>("bar")
   const [preference, setPreference] = React.useState<boolean>()
   const [room, requestRoom] = React.useState<boolean | "focus">(false)
@@ -93,6 +95,7 @@ function SidebarProvider({
     function update() {
       const rem = unit.current!.getBoundingClientRect().width
       const width = root.clientWidth / rem
+      setTablet(width >= tabletRem && width < railRem)
       const next = width >= wideRem ? "wide" : width >= railRem ? "rail" : "bar"
       const active = document.activeElement
       if (previous !== next) {
@@ -177,6 +180,7 @@ function SidebarProvider({
           ref={ref}
           data-slot="sidebar-wrapper"
           data-navigation={mode}
+          data-tablet={tablet || undefined}
           data-table-focus={value.focused || undefined}
           id="shell"
           data-density={spacing}

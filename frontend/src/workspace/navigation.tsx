@@ -1,3 +1,4 @@
+import { GettingStarted, GuideSteps, useGuide } from "./getting-started"
 import { ScreenControls, useOwnerProfile } from "./privacy"
 import { ActivityFeed } from "./activity-feed"
 import { Privacy, PrivateDetails } from "@/components/private"
@@ -17,7 +18,7 @@ import {
   ChevronDown,
   type LucideIcon,
 } from "lucide-react"
-import { useContext, useLayoutEffect, useState, type MouseEvent } from "react"
+import { useContext, useLayoutEffect, type MouseEvent } from "react"
 import { Sidebar, SidebarTrigger, SidebarMenuLink, useSidebar } from "@/components/ui/sidebar"
 import {
   Sheet,
@@ -96,15 +97,12 @@ export function Navigation<T extends string>({
   const service = runtime.isError ? undefined : runtime.data
   const operations = items.find((item) => item.id === "operations")
   const location = items.find((item) => item.id === route)!.label
-  const [panel, setPanel] = useState<
-    "Workspace pages" | "Profile and settings" | "Action center" | "System status" | "Help"
-  >()
-  const [lastRoute, setLastRoute] = useState(route)
-  if (lastRoute !== route) {
-    setLastRoute(route)
+  const { panel, setPanel } = useContext(ActionCenter)
+  const progress = useGuide()
+  useLayoutEffect(() => {
+    setOpen(false)
     setPanel(undefined)
-  }
-  useLayoutEffect(() => setOpen(false), [route, setOpen])
+  }, [route, setOpen, setPanel])
   const settings = items.find((item) => item.id === "settings")
   const group = (name: Link<T>["group"]) => (
     <div role="group" aria-label={name}>
@@ -281,8 +279,12 @@ export function Navigation<T extends string>({
               </SheetHeader>
               <div className="grid min-w-0 grid-cols-1 gap-3 py-1">
                 {panel === "Workspace pages" && items.map(destination)}
+                {panel === "Getting started" && session.active && (
+                  <GuideSteps progress={progress} connect={connectAccount} />
+                )}
                 {panel === "Help" && (
                   <>
+                    <GettingStarted />
                     <p>Use the sidebar to switch tools. Saved research stays in this workspace.</p>
                     {hasTools && (
                       <p>
@@ -409,6 +411,7 @@ export function Navigation<T extends string>({
                       </p>
                     )}
                     {operations && destination(operations)}
+                    <GettingStarted />
                   </>
                 )}
                 {panel === "Profile and settings" && (
@@ -416,6 +419,7 @@ export function Navigation<T extends string>({
                     {session.active && <ScreenControls />}
                     <ProfileEditor owner={owner} />
                     {settings && destination(settings)}
+                    <GettingStarted />
                     {session.active && <SessionControls />}
                   </>
                 )}

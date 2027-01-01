@@ -1,3 +1,4 @@
+import { useTableRoom } from "@/components/ui/sidebar"
 import { useAccessHandoff } from "./state/use-connections"
 import { PrivateDetails } from "@/components/private"
 import {
@@ -344,6 +345,7 @@ export default function Wallets({
   const s = useWallets(active)
   const handoff = useAccessHandoff(tradingWallet)
   const [connecting, connect] = useState(false)
+  useTableRoom(active && connecting)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
   if (active && (accountEntry || reviewWallet || priorityIntent) && opened !== visit) {

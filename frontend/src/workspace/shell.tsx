@@ -7,12 +7,21 @@ import { TableSpacing, type Spacing } from "@/components/ui/table"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { createContext, useState, useContext, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+type Panel =
+  | "Workspace pages"
+  | "Profile and settings"
+  | "Action center"
+  | "System status"
+  | "Help"
+  | "Getting started"
 export const ActionCenter = createContext<{
+  panel?: Panel
+  setPanel: (panel?: Panel) => void
   expanded: boolean
   expand: (value: boolean) => void
   alert: string
   flag: (value: string) => void
-}>({ expanded: false, expand: () => {}, alert: "", flag: () => {} })
+}>({ setPanel: () => {}, expanded: false, expand: () => {}, alert: "", flag: () => {} })
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
   const slot = useContext(NoticeSlot)
@@ -45,6 +54,7 @@ export function Workspace({
 }) {
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
+  const [panel, setPanel] = useState<Panel>()
   const [expanded, expand] = useState(false)
   const [alert, flag] = useState("Checking restrictions and alerts.")
   const [rail, setRail] = useState<HTMLDivElement | null>(null)
@@ -53,7 +63,7 @@ export function Workspace({
     <TabTheme value={appearance}>
       <PageToolsSlot value={{ toolbar, setToolbar, rail, setRail }}>
         <TableSpacing value={tableSpacing ?? "auto"}>
-          <ActionCenter value={{ expanded, expand, alert, flag }}>
+          <ActionCenter value={{ panel, setPanel, expanded, expand, alert, flag }}>
             <SidebarProvider research={hasTools}>
               <a
                 className="sr-only focus-visible:not-sr-only fixed z-50 bg-surface p-3"
