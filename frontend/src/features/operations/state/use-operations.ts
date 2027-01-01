@@ -20,6 +20,11 @@ import {
 } from "../data/status"
 import { transfer } from "../data/transfer"
 
+type Restriction = SendCommand["state"]
+function lifting(from: Restriction, to: Restriction) {
+  return from === "halted" || to === "open"
+}
+
 export function useOperations(active: boolean, reduced: boolean, installed: boolean) {
   const interval = reduced ? 60000 : 30000
   const limits = useLimits(active)
@@ -91,20 +96,46 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
       updated.data.release.source_revision === identity.revision
     )
   }
-  const protect = useAction(async (change: SendCommand) => {
+  const currentControl = current && !control.error && !control.isPaused ? control.data : undefined
+  function canChange(from: Restriction, to: Restriction, reviewed: number) {
+    return (
+      active &&
+      installed &&
+      from !== to &&
+      currentControl?.revision === reviewed &&
+      currentControl.state === from &&
+      (!lifting(from, to) ||
+        (!!ready && !health.isFetching && !health.isPaused && !control.isFetching))
+    )
+  }
+  const protect = useAction(async ({ from, ...change }: SendCommand & { from: Restriction }) => {
+    setAttempted(undefined)
     if (
-      !current ||
-      control.error ||
-      control.isPaused ||
-      !control.data ||
-      change.revision !== control.data.revision
+      !canChange(from, change.state, change.revision) ||
+      !currentControl ||
+      currentControl.validUntil <= performance.now()
     )
       throw new Error("Check current restrictions before making a change.")
-    const relaxing =
-      change.state === "open" ||
-      (change.state === "entries_paused" && control.data.state === "halted")
-    if (relaxing && (!ready || !(await sameInstallation())))
-      throw new Error("Verify the current installation before resuming orders.")
+    // A prior halt makes even a partial release a fresh financial decision.
+    // The server still performs its own revision, outstanding-order and authority checks.
+    if (lifting(from, change.state)) {
+      const [verified, latest] = await Promise.all([
+        sameInstallation(),
+        control.refetch({ cancelRefetch: false }),
+      ])
+      if (!verified) throw new Error("Verify the current installation before resuming orders.")
+      if (
+        latest.error ||
+        latest.isPaused ||
+        !latest.data ||
+        latest.data.state !== from ||
+        latest.data.revision !== change.revision ||
+        latest.data.validUntil <= performance.now()
+      )
+        throw new Error(
+          "Send restrictions changed or could not be verified. Review again. Nothing sent."
+        )
+    }
     setAttempted(change)
     try {
       await changeControl(change)
@@ -244,7 +275,9 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   })
   return {
     control,
-    currentControl: current && !control.error && !control.isPaused ? control.data : undefined,
+    currentControl,
+    canChange,
+    software: scoped ? server?.release : undefined,
     attempted,
     protect,
     host,

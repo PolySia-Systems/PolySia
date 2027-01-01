@@ -1,38 +1,12 @@
 import { useState } from "react"
-import { utc } from "@/platform/format/time"
-import { Address, Button, Field, Feedback, Panel, Pair, Title, Modal } from "@/components/controls"
+import { Host, Software, Timing } from "./ui/monitoring"
+import { Button, Field, Feedback, Panel, Pair, Title, Modal } from "@/components/controls"
 import { Evidence } from "@/components/evidence"
 import { Export } from "@/financial/reports"
 import { download } from "@/platform/format/download"
 import { useOperations, type OperationsState } from "./state/use-operations"
 import { fields } from "./state/use-limits"
 
-function Host({ host }: { host: OperationsState["host"] }) {
-  const data = host.data
-  if (!data || !data.observed) return null
-  const { ipv4, ipv6, observed, ...capacity } = data
-  return (
-    <>
-      <p>Observed {utc(observed * 1000)}. Addresses do not establish installation identity.</p>
-      {(
-        [
-          ["IPv4", ipv4],
-          ["IPv6", ipv6],
-        ] as const
-      ).map(([label, address]) => (
-        <div className="wrow" key={label}>
-          <b>{label}</b>
-          {address ? (
-            <Address key={address} label={label} value={address} deadline={data.validUntil} />
-          ) : (
-            "Unavailable"
-          )}
-        </div>
-      ))}
-      <Evidence title="Host capacity and worker" value={capacity} />
-    </>
-  )
-}
 function Limits({ l }: { l: OperationsState["limits"] }) {
   return (
     <Panel
@@ -67,6 +41,7 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
             ? "Authorized"
             : "Authorization required or expired"}
       </Pair>
+      <Timing state={l.state} />
       {l.state && (
         <>
           <Pair label="Revision">{l.state.revision}</Pair>
@@ -170,6 +145,43 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
   )
 }
 type Change = Parameters<OperationsState["protect"]["run"]>[0]
+function transition(from: Change["from"], to: Change["state"]) {
+  if (to === "halted")
+    return {
+      label: "Halt sends",
+      confirm: "Confirm halted",
+      effect:
+        from === "entries_paused"
+          ? "Block sales as well as buys. Existing orders and positions remain outstanding."
+          : "Block buys and sales. Existing orders and positions remain outstanding.",
+    }
+  if (to === "entries_paused")
+    return from === "halted"
+      ? {
+          label: "Resume sales only",
+          confirm: "Confirm sales only",
+          effect:
+            "Previously authorized sales can resume across all eligible wallets. Buys stay blocked.",
+        }
+      : {
+          label: "Pause entries",
+          confirm: "Confirm pause entries",
+          effect:
+            "Block new buys. Previously authorized sales can continue across all eligible wallets.",
+        }
+  return from === "halted"
+    ? {
+        label: "Resume buys and sales",
+        confirm: "Confirm buys and sales",
+        effect: "Previously authorized buys and sales can resume across all eligible wallets.",
+      }
+    : {
+        label: "Resume buys",
+        confirm: "Confirm resume buys",
+        effect:
+          "Previously authorized buys can resume across all eligible wallets. Sales remain enabled.",
+      }
+}
 export function Operations({
   active,
   reduced,
@@ -185,8 +197,13 @@ export function Operations({
   const [change, stage] = useState<Change>()
   const [action, select] = useState<"release" | "archive">()
   const control = o.currentControl
+  const review = change && transition(change.from, change.state)
   const confirmed =
-    control && o.attempted?.command === control.command && o.attempted?.state === control.state
+    control &&
+    o.attempted &&
+    control.revision === o.attempted.revision + 1 &&
+    o.attempted.command === control.command &&
+    o.attempted?.state === control.state
   const notice = o.notice.data
   const offer =
     notice &&
@@ -227,17 +244,28 @@ export function Operations({
             </p>
             {control && (
               <div className="wflex">
-                {(["halted", "entries_paused", "open"] as const).map((v, i) => (
+                {(["halted", "entries_paused", "open"] as const).map((v) => (
                   <Button
                     key={v}
                     disabled={
-                      o.protect.isPending || control.state === v || (v === "open" && !o.ready)
+                      o.protect.isPending || !o.canChange(control.state, v, control.revision)
                     }
                     onClick={() =>
-                      stage({ command: crypto.randomUUID(), revision: control.revision, state: v })
+                      stage({
+                        from: control.state,
+                        command: crypto.randomUUID(),
+                        revision: control.revision,
+                        state: v,
+                      })
                     }
                   >
-                    {["Halt sends", "Pause entries", "Review resume"][i]}
+                    {control.state === v
+                      ? {
+                          halted: "Halt sends",
+                          entries_paused: "Entries paused",
+                          open: "Sends open",
+                        }[v]
+                      : transition(control.state, v).label}
                   </Button>
                 ))}
               </div>
@@ -251,7 +279,8 @@ export function Operations({
             <Button disabled={!installed} onClick={() => void o.control.refetch()}>
               Check restriction
             </Button>
-            <Evidence title="Runtime, health and diagnostics" value={o.health.data} />
+            <Software release={o.software} />
+            <Evidence title="Runtime, health and diagnostics" value={o.software && o.health.data} />
           </Panel>
           <Panel title="Monitoring">
             <Pair label="Reader slots in use">{o.holderList?.occupied ?? "Unavailable"}</Pair>
@@ -339,30 +368,38 @@ export function Operations({
           </Panel>
         </div>
       </div>
-      {active && change && (
+      {active && change && review && (
         <Modal
-          title="Installation-wide control"
+          title={review.label + " across this installation?"}
           close={close}
           actions={
             <Button
-              disabled={!control || control.revision !== change.revision || o.protect.isPending}
+              disabled={
+                !o.canChange(change.from, change.state, change.revision) || o.protect.isPending
+              }
               onClick={() => {
                 close()
                 void o.protect.run(change)
               }}
             >
-              Confirm {change.state.replaceAll("_", " ")}
+              {review.confirm}
             </Button>
           }
         >
           <Pair label="Installation">{o.summary.workspace}</Pair>
-          <Pair label="Current">{control?.state ?? "Unknown"}</Pair>
-          <Pair label="Requested">{change.state}</Pair>
-          <p>
-            {change.state === "halted"
-              ? "Block further sends. This cannot cancel or unwind previous effects."
-              : "This can allow new orders across all eligible wallets, including existing mandates. Review outstanding orders first."}
-          </p>
+          <Pair label="Reviewed restriction">
+            {change.from.replaceAll("_", " ")} · Revision {change.revision}
+          </Pair>
+          <Pair label="Requested">{change.state.replaceAll("_", " ")}</Pair>
+          <p>{review.effect}</p>
+          <p>This changes the installation restriction only. It grants no new wallet permission.</p>
+          {!control || control.revision !== change.revision || control.state !== change.from ? (
+            <p role="alert">Restriction changed or unavailable. Close and review again.</p>
+          ) : (
+            !o.canChange(change.from, change.state, change.revision) && (
+              <p role="alert">Verify installation readiness before resuming orders.</p>
+            )
+          )}
         </Modal>
       )}
       {active && action && (!masked || action !== "archive") && (

@@ -900,3 +900,267 @@ for (const competing of [false, true]) {
     }
   )
 }
+
+function observation(now: number) {
+  const { headers, json } = diagnostic("health")
+  const health = {
+    application: "polysia",
+    database: "PostgreSQL",
+    environment: "controlled",
+    ready: true,
+    schema: 1,
+    live_enabled: false,
+    mode: "shadow",
+    python: "3.15.3",
+    release: {
+      version: "1.0.0",
+      source_revision: "b".repeat(40),
+      packages: { "nautilus-trader": "1.234.0", "polymarket-client": "2.3.4" as string | null },
+    },
+    diagnostic: {
+      ...json.diagnostic,
+      reason: "ok",
+      observed_at: new Date(now).toISOString(),
+      next_action: "None",
+    },
+  }
+  const host = {
+    ipv4: "192.0.2.3",
+    ipv6: null,
+    observed: now / 1000,
+    remaining_ms: 60000,
+    uptime_seconds: 90000,
+    worker_revision: "b".repeat(40),
+    cpu: { busy: 7, total: 20, elapsed_ms: 250 },
+    memory_available: 3 * 2 ** 30,
+    memory_total: 8 * 2 ** 30,
+    disk_free: 24 * 2 ** 30,
+    disk_total: 96 * 2 ** 30,
+  }
+  const maximum = { concurrency: 4, budget: 20 }
+  const limits = {
+    lifetime,
+    revision: 1,
+    applied: 1,
+    requested: { concurrency: null, budget: null },
+    maximum,
+    effective: maximum,
+    permitted: false,
+    held: false,
+    unresolved: 0,
+    outstanding: 0,
+    protected_active: 0,
+    protected_spent: 0,
+    reserved_units: 0,
+    spent: 0,
+    window_ms: 10000,
+    observed_ms: now,
+    next_unit_ms: null,
+    reason: "automatic",
+    routes: [],
+    recent: [],
+    deliveries: [
+      {
+        workload: "book",
+        deadline_ms: 800,
+        valid_on_time: 12,
+        late: 2,
+        unverified: 1,
+        window_start_ms: now - 6000,
+      },
+    ],
+  }
+  return { headers, health, host, limits }
+}
+
+test("send restriction consent distinguishes a pause from releasing sales and verifies every write", async ({
+  page,
+}) => {
+  const state = await isolated(page, "sales")
+  const { headers, health } = observation(Date.now())
+  const events: string[] = []
+  const ids = new Set<string>()
+  let ready = true,
+    reject = false,
+    checks = 0
+  await page.route("**/health", (route) => {
+    checks++
+    return ready
+      ? route.fulfill({ headers, json: health })
+      : route.fulfill({ status: 503, json: {} })
+  })
+  await page.route("**/api/send-control", (route) => {
+    const req = route.request()
+    const { revision, state: from } = state.control
+    if (req.method() === "POST") {
+      const body = req.postDataJSON()
+      expect(body).toEqual({
+        revision,
+        command: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        state: expect.any(String),
+      })
+      expect(ids.has(body.command)).toBe(false)
+      ids.add(body.command)
+      events.push("POST " + body.state + " " + revision)
+      if (reject) return route.fulfill({ status: 409, ...diagnostic("changeSendControl") })
+    } else events.push("GET " + from + " " + revision)
+    return route.fallback()
+  })
+  await enter(page)
+  await link(page, "Command Center").click()
+  const modal = page.getByRole("dialog")
+  const panel = page.locator("section.wpanel").filter({ has: action(page, "Refresh status") })
+  const sales = action(page, "Resume sales only"),
+    both = action(page, "Resume buys and sales")
+  const verified = page.getByText("Verified installation change.", { exact: true })
+  const sent = (...expected: string[]) => expect(events.splice(0)).toEqual(expected)
+  async function review(label: string, disclosure: string) {
+    await action(page, label).click()
+    await expect(modal).toHaveAccessibleName(label + " across this installation?")
+    await expect(modal).toContainText(disclosure)
+  }
+  async function confirm(name: string, result: string) {
+    await action(page, "Confirm " + name).click()
+    await expect(panel).toContainText("Send control" + result)
+    await expect(verified).toBeVisible()
+    expect(state.control.state).toBe(result)
+  }
+  await expect(panel).toContainText("ApplicationReady")
+  await expect(panel).toContainText("Send controlopen")
+  expect(events.length).toBeGreaterThan(0)
+  expect(events.every((e) => e === "GET open 1")).toBe(true)
+  events.length = 0
+  const initial = checks
+  await review("Pause entries", "Previously authorized sales can continue")
+  await page.keyboard.press("Escape")
+  await expect(modal).toHaveCount(0)
+  sent()
+  await review("Pause entries", "Block new buys")
+  await confirm("pause entries", "entries_paused")
+  sent("POST entries_paused 1", "GET entries_paused 2")
+  ready = false
+  await action(page, "Refresh status").click()
+  await expect(panel).toContainText("ApplicationNot verified")
+  await expect(action(page, "Resume buys")).toBeDisabled()
+  await review("Halt sends", "Block sales as well as buys")
+  await confirm("halted", "halted")
+  sent("POST halted 2", "GET halted 3")
+  await expect(sales).toBeDisabled()
+  await expect(both).toBeDisabled()
+  expect(checks - initial).toBe(1)
+  ready = true
+  await action(page, "Refresh status").click()
+  await expect(sales).toBeEnabled()
+  await expect(both).toBeEnabled()
+  await expect(action(page, "Pause entries")).toHaveCount(0)
+  await review("Resume sales only", "Previously authorized sales can resume")
+  await expect(modal).toContainText("Buys stay blocked")
+  await modal.getByRole("button", { name: "Close" }).click()
+  sent()
+  await sales.click()
+  state.control.revision++
+  await action(page, "Confirm sales only").click()
+  await expect(panel).toContainText("Review again. Nothing sent.")
+  sent("GET halted 4")
+  await both.click()
+  ready = false
+  await action(page, "Confirm buys and sales").click()
+  await expect(panel).toContainText("Verify the current installation")
+  sent("GET halted 4")
+  await expect(sales).toBeDisabled()
+  await expect(both).toBeDisabled()
+  ready = true
+  await action(page, "Refresh status").click()
+  await expect(sales).toBeEnabled()
+  reject = true
+  await sales.click()
+  await action(page, "Confirm sales only").click()
+  await expect(panel).toContainText("This record changed or expired.")
+  await expect(panel).toContainText("Send controlhalted")
+  await expect(verified).toHaveCount(0)
+  sent("GET halted 4", "POST entries_paused 4", "GET halted 4")
+  reject = false
+  await review("Resume sales only", "Buys stay blocked")
+  await confirm("sales only", "entries_paused")
+  sent("GET halted 4", "POST entries_paused 4", "GET entries_paused 5")
+  await review("Resume buys", "Sales remain enabled")
+  await confirm("resume buys", "open")
+  sent("GET entries_paused 5", "POST open 5", "GET open 6")
+  await review("Halt sends", "Block buys and sales")
+  await confirm("halted", "halted")
+  sent("POST halted 6", "GET halted 7")
+  await review("Resume buys and sales", "Previously authorized buys and sales")
+  await confirm("buys and sales", "open")
+  sent("GET halted 7", "POST open 7", "GET open 8")
+  expect(checks - initial).toBe(9)
+  expect(ids.size).toBe(7)
+  expect(state.writes).toEqual(Array(6).fill("send-control"))
+})
+
+test("Command Center shows scoped versions, single host sample, expiry and delivery timing", async ({
+  page,
+}) => {
+  const now = Date.parse("2027-01-01T12:00:00Z")
+  await page.clock.setFixedTime(now)
+  await isolated(page, "sales")
+  const { headers, health, limits, host } = observation(now)
+  let reads = 0,
+    partial = false
+  await page.route("**/health", (route) => route.fulfill({ headers, json: health }))
+  await page.route("**/api/read-limits", (route) => route.fulfill({ headers, json: limits }))
+  await page.route("**/api/host", (route) => {
+    reads++
+    return route.fulfill({
+      headers,
+      json: partial
+        ? { ...host, cpu: null, memory_total: null, disk_free: null }
+        : { ...host, remaining_ms: 2000 },
+    })
+  })
+  await enter(page)
+  await link(page, "Command Center").click()
+  const versions = page.locator(".versionLine")
+  for (const entry of ["PolySia1.0.0", "NautilusTrader1.234.0", "Polymarket SDK2.3.4"])
+    await expect(versions).toContainText(entry)
+  const timing = page.locator("details").filter({ hasText: "Public read timing" })
+  await timing.locator("summary").click()
+  for (const entry of [
+    "10 s windows",
+    "book · 800 ms deadline",
+    "11:59:54.000 UTC",
+    "12 on time · 2 late · 1 unverified",
+    "Percentiles and order timings are unavailable",
+  ])
+    await expect(timing).toContainText(entry)
+  const inspect = action(page, "Inspect host")
+  const panel = page.locator("section.wpanel").filter({ has: inspect })
+  expect(reads).toBe(0)
+  await inspect.click()
+  for (const entry of [
+    "One host observation. Historical ranges are unavailable.",
+    "Observed2027-01-01 12:00:00.000 UTC",
+    "Expires in this tab2027-01-01 12:00:02.000 UTC",
+    "CPU usage35% over 250 ms",
+    "Memory5 GiB of 8 GiB used · 62.5%",
+    "Installation disk24 GiB of 96 GiB free · 25%",
+    "Uptime1d 1h 0m 0s",
+    "192.0.2.3",
+  ])
+    await expect(panel).toContainText(entry)
+  await expect(panel).toContainText("Host observation expired")
+  await expect(panel).not.toContainText("192.0.2.3")
+  await expect(panel).not.toContainText("35%")
+  partial = true
+  await inspect.click()
+  await expect(panel).toContainText("CPU usageUnavailable")
+  await expect(panel).toContainText("Memory3 GiB available · Total unavailable")
+  await expect(panel).toContainText("Installation diskUnavailable")
+  expect(reads).toBe(2)
+  health.release.packages["polymarket-client"] = null
+  await action(page, "Refresh status").click()
+  await expect(versions).toContainText("Polymarket SDKUnavailable")
+  health.release.source_revision = "c".repeat(40)
+  await action(page, "Refresh status").click()
+  await expect(versions).toContainText("PolySiaUnavailable")
+  await expect(versions).not.toContainText("1.234.0")
+})
