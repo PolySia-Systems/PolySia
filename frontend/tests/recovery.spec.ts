@@ -33,19 +33,21 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
   const grant = {
     ...subject,
     operation: uuid(9),
-    status: isPending ? "expired" : "readable",
+    status: "readable",
     permission: "read",
     paused: false,
     signer: wallet,
     network: "Polygon",
     label: "Owner A",
-    expires: new Date(now + (isPending ? -60000 : 3600000)).toISOString(),
+    expires: new Date(now + 3600000).toISOString(),
   }
   const { lifetime: _lifetime, ...account } = grant
   const state = {
     failed: isPending,
     removed: false,
     missing: false,
+    expired: false,
+    short: false,
     scan: "gap",
     version: 1,
     writes: [] as string[],
@@ -99,8 +101,8 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
     mandate,
     run,
     subject,
-    manual: !auto,
-    manual_sales: !auto,
+    manual: !auto && !isPending,
+    manual_sales: !auto && !isPending,
     ready: true,
     paused: false,
     stopped: false,
@@ -178,10 +180,22 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
         mode: "provider",
         execution: "isolated",
         accounts: [
-          ...(state.removed ? [] : [account]),
+          ...(state.removed
+            ? []
+            : [
+                {
+                  ...account,
+                  status: state.expired ? "expired" : "readable",
+                  expires: new Date(
+                    Date.now() + (state.expired ? -60000 : state.short ? 1400 : 3600000)
+                  ).toISOString(),
+                },
+              ]),
           {
             ...account,
             label: "Owner B",
+            status: "expired",
+            expires: new Date(now - 60000).toISOString(),
             wallet: other,
             signer: other,
             session: uuid(11),
@@ -190,12 +204,31 @@ async function isolated(page: Page, scenario: "pending" | "sales" | "copy") {
         ],
         outstanding: isPending ? [pending] : [],
         more_outstanding: false,
-        receipt_only: state.removed || !isPending ? [] : [wallet],
-        order_reviews: isPending ? [] : [wallet],
+        receipt_only: state.removed || state.expired || !isPending ? [] : [wallet],
+        order_reviews: state.removed || state.expired ? [] : [wallet],
       })
+    if (path === "account-section") {
+      if (body.wallet !== wallet || state.removed || state.expired) return respond({}, 403)
+      const time = new Date().toISOString()
+      const funds = body.section === "funds"
+      return respond({
+        ...body,
+        observed: time,
+        verified_at: time,
+        coverage: funds ? "partial" : "complete",
+        balance: funds ? "11.00" : null,
+        available: null,
+        source: null,
+        orders: null,
+        sell_commitments: null,
+        holdings: [],
+        history_count: body.section === "history" ? 0 : null,
+      })
+    }
     if (path === "orders") {
       state.reads.push(body.wallet)
-      if (body.wallet !== wallet || state.removed || state.missing) return respond({}, 503)
+      if (body.wallet !== wallet || state.removed || state.expired || state.missing)
+        return respond({}, 503)
       const healthy = state.scan === "current"
       const monitoring =
         state.scan === "lost"
@@ -304,15 +337,48 @@ test("an uncertain intent stays bound to its wallet through unavailable research
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
   await expect(retry).toBeVisible()
   await expect(receipt).toContainText("2.02 pUSD")
+  state.removed = true
   await enter(page)
   await expect(halt).toBeDisabled()
-  state.removed = true
-  await locate()
+  await link(page, "Accounts").click()
+  const show = action(page, "Show outstanding details")
+  const check = action(page, "Check account access")
+  const privateDetails = async () => {
+    await expect(show).toBeVisible()
+    for (const text of [intent, wallet, "2.020000"])
+      await expect(page.locator("body")).not.toContainText(text)
+  }
+  await privateDetails()
+  await show.click()
+  await expect(page.locator("body")).toContainText("2.020000 pUSD")
   await expect(page.getByText(/Receipt inaccessible/)).toBeVisible()
   await expect(receipt).toHaveCount(0)
+  await page
+    .locator(".wrow")
+    .filter({ hasText: "Owner B" })
+    .getByRole("button", { name: "Select account" })
+    .click()
+  await privateDetails()
+  await link(page, "Settings").click()
+  await link(page, "Accounts").click()
+  await privateDetails()
+  const before = state.reads.length
+  state.expired = true
   state.removed = false
+  await check.click()
+  await expect(page.locator(".wrow").filter({ hasText: "Owner A" })).toContainText("expired")
+  await locate()
+  await expect(page.getByText(/Original receipt unavailable for this access/)).toBeVisible()
+  expect(state.reads).toHaveLength(before)
+  await page
+    .locator(".wrow")
+    .filter({ hasText: "Owner B" })
+    .getByRole("button", { name: "Select account" })
+    .click()
+  state.expired = false
   state.missing = true
-  await action(page, "Check account access").click()
+  await check.click()
+  await expect(page.locator(".wrow").filter({ hasText: "Owner A" })).toContainText("readable")
   await locate()
   const retryReceipt = page
     .locator("section.wpanel")
@@ -323,6 +389,13 @@ test("an uncertain intent stays bound to its wallet through unavailable research
   state.missing = false
   await retryReceipt.click()
   await expect(receipt).toBeFocused()
+  await expect(page.locator("body")).toContainText("Balance11.00 pUSD")
+  state.short = true
+  await check.click()
+  await expect(receipt).toHaveCount(0)
+  await expect(page.getByText(/Original receipt unavailable for this access/)).toBeVisible()
+  await expect(page.locator("body")).not.toContainText("Balance11.00 pUSD")
+  expect(state.reads.every((value) => value === wallet)).toBe(true)
   expect(state.writes).toEqual(["send-control"])
 })
 

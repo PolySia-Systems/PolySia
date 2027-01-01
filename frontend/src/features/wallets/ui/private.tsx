@@ -26,8 +26,7 @@ export function Private({
   const text = useLocalName()
   const s = useStatementPeriod(edit, scope?.through, scope?.snapshot, data.period, true)
   const cash = data.cash
-  const allowed =
-    a.scope?.order_reviews?.includes(row.wallet) || a.scope?.receipt_only?.includes(row.wallet)
+  const allowed = a.scope?.order_reviews?.includes(row.wallet)
   if (data.blocked)
     return (
       <div role="alert">

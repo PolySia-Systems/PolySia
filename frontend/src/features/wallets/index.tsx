@@ -1,10 +1,9 @@
 import { useState, useCallback, type ReactNode } from "react"
 import { Button, Feedback, Field, Modal, Pair, Panel, Title } from "@/components/controls"
 import { Icon } from "@/components/icons"
-import { useAccessHandoff, useConnections, useLocalName } from "./state/use-connections"
+import { useAccessHandoff, useConnections, useLocalName, useCurrent } from "./state/use-connections"
 import { Watchlist } from "./ui/public"
 import { Private, Launcher } from "./ui/private"
-import { Orders } from "./ui/orders"
 
 type Receipt = { wallet: string; intent: string; lifetime: string }
 export function useAccountSelection() {
@@ -17,10 +16,10 @@ export function useAccountSelection() {
   return {
     id,
     select,
-    dismiss: () => {
+    dismiss: useCallback(() => {
       find(undefined)
       choose(null)
-    },
+    }, []),
     handoff: useAccessHandoff(id),
     request,
     locate: (target: Receipt) => {
@@ -251,6 +250,63 @@ function AccessControls({
     </Panel>
   )
 }
+type Directory = NonNullable<Access["scope"]>
+type PendingOrder = NonNullable<Directory["outstanding"]>[number]
+type Listing = { scope: Directory; busy: boolean; locate: Selection["locate"] }
+
+function Obligation({ order, scope, busy, locate }: Listing & { order: PendingOrder }) {
+  const account = scope.accounts.find((a) => a.wallet === order.wallet)
+  const fresh = useCurrent(account?.deadline)
+  const eligible =
+    fresh &&
+    account?.status === "readable" &&
+    !account.paused &&
+    scope.order_reviews?.includes(order.wallet)
+  return (
+    <div className="wrow">
+      <div className="wstack">
+        <b>
+          {order.status} ·{" "}
+          {order.sale_shares ? order.sale_shares + " shares" : order.reserve + " pUSD"}
+        </b>
+        <code>{order.wallet}</code>
+        <code>{order.intent}</code>
+      </div>
+      {eligible ? (
+        <Button
+          disabled={busy}
+          onClick={() =>
+            locate({ wallet: order.wallet, intent: order.intent, lifetime: scope.lifetime })
+          }
+        >
+          Find original receipt
+        </Button>
+      ) : (
+        <span>Receipt inaccessible. Verify the same wallet in the private launcher.</span>
+      )}
+    </div>
+  )
+}
+
+function Outstanding(props: Listing) {
+  const [shown, show] = useState(false)
+  return (
+    <Panel title="Outstanding orders">
+      <p role="alert">Do not resend. Verify the original receipt before another decision.</p>
+      <Button aria-expanded={shown} onClick={() => show(!shown)}>
+        {shown ? "Hide outstanding details" : "Show outstanding details"}
+      </Button>
+      {shown &&
+        props.scope.outstanding?.map((order) => (
+          <Obligation key={order.intent} order={order} {...props} />
+        ))}
+      {props.scope.more_outstanding && (
+        <p>More orders require attention. Recheck after settlement.</p>
+      )}
+    </Panel>
+  )
+}
+
 export function Accounts({
   selection: { id, select, dismiss, handoff, request, locate },
   connect,
@@ -266,9 +322,7 @@ export function Accounts({
       ? request
       : undefined
   const mayReadOrders =
-    !!row &&
-    (scope?.receipt_only?.includes(row.wallet) ||
-      (row.status === "readable" && !row.paused && scope?.order_reviews?.includes(row.wallet)))
+    !!row && row.status === "readable" && !row.paused && scope?.order_reviews?.includes(row.wallet)
   const key =
     scope && row
       ? [
@@ -330,56 +384,26 @@ export function Accounts({
       >
         {!a.present ? "Offline. Private information hidden." : a.issue || a.notice}
       </Feedback>
+      {!scope && (a.records.error || !a.present) && (
+        <p role="alert">Outstanding orders unverified. Check access before retrying.</p>
+      )}
       {scope && (
         <>
           {!!scope.outstanding?.length && (
-            <Panel title="Outstanding orders">
-              <p role="alert">
-                Do not resend. Verify the original receipt before another decision.
-              </p>
-              {scope.outstanding.map((order) => {
-                const eligible =
-                  scope.accounts.some((account) => account.wallet === order.wallet) &&
-                  (scope.order_reviews?.includes(order.wallet) ||
-                    scope.receipt_only?.includes(order.wallet))
-                return (
-                  <div key={order.intent} className="wrow">
-                    <div className="wstack">
-                      <b>
-                        {order.status} ·{" "}
-                        {order.sale_shares
-                          ? order.sale_shares + " shares"
-                          : order.reserve + " pUSD"}
-                      </b>
-                      <code>{order.wallet}</code>
-                      <code>{order.intent}</code>
-                    </div>
-                    {eligible ? (
-                      <Button
-                        disabled={a.busy || !!a.ticket}
-                        onClick={() => {
-                          set(undefined)
-                          locate({
-                            wallet: order.wallet,
-                            intent: order.intent,
-                            lifetime: scope.lifetime,
-                          })
-                        }}
-                      >
-                        Find original receipt
-                      </Button>
-                    ) : (
-                      <span>
-                        Receipt inaccessible. Verify the same wallet in the private launcher.
-                      </span>
-                    )}
-                  </div>
-                )
-              })}
-              {scope.more_outstanding && (
-                <p>More orders require attention. Recheck after settlement.</p>
-              )}
-            </Panel>
+            <Outstanding
+              key={JSON.stringify([
+                key,
+                scope.lifetime,
+                scope.outstanding,
+                scope.accounts.map((row) => [row.session, row.revision, row.status, row.paused]),
+              ])}
+              scope={scope}
+              busy={a.busy || !!a.ticket}
+              locate={(target) => {
+                set(undefined)
+                locate(target)
+              }}
+            />
           )}
           {request && (!receipt || !mayReadOrders) && (
             <p role="alert">
@@ -446,17 +470,6 @@ export function Accounts({
               <Button onClick={() => set("mandate")}>Review manual orders without a leader</Button>
               {panel === "mandate" && allocate(row.wallet)}
             </div>
-          ) : row && scope.receipt_only?.includes(row.wallet) ? (
-            <Orders
-              key={"receipts-" + key}
-              receipt={receipt}
-              subject={{
-                wallet: row.wallet,
-                session: row.session,
-                revision: row.revision,
-                lifetime: scope.lifetime,
-              }}
-            />
           ) : null}
           {(panel === "read" || (panel === "renew" && row)) && (
             <Enrollment

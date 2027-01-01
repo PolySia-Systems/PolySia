@@ -346,6 +346,9 @@ export function Orders({ subject, receipt }: { subject: Subject; receipt?: { int
               </Pair>
             </>
           )}
+          {proposal.opening && proposal.origin === "manual" && (
+            <Pair label="Your fee ceiling">{o.maximum} pUSD</Pair>
+          )}
           <Pair label="Maximum fee">{proposal.fee} pUSD</Pair>
           {proposal.quote_fees && (
             <Pair label="Estimated taker fee">{proposal.quote_fees.estimated} pUSD</Pair>

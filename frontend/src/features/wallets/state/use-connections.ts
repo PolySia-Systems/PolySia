@@ -6,6 +6,7 @@ import { useAction } from "@/platform/workspace/action"
 export { usePublicText as useLocalName } from "@/platform/workspace/action"
 import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
+export { useCurrent }
 
 // Keep the panel ticket in the authenticated workspace when private views unmount.
 // Only non-secret request metadata lives here. Never restart a pending action on remount.

@@ -74,6 +74,10 @@ export function Workspace({ preferences, theme, target, active }: Props) {
   const requested = new URLSearchParams(entry.search).get("tool")
   const wanted = destinations.find((d) => d === requested) ?? home
   const route = recovery && !standalone(wanted) ? "operations" : wanted
+  const { request: targetReceipt, dismiss: closeReceipt } = selection
+  useLayoutEffect(() => {
+    if (targetReceipt && (masked || route !== "wallets")) closeReceipt()
+  }, [targetReceipt, masked, route, closeReceipt])
   const visit = useVisits(route, entry.state.visit, !!entry.state.context)
   function go(next: Destination, selection?: Target, run?: string) {
     open("")
