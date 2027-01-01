@@ -26,6 +26,7 @@ import {
   Database,
   CircleAlert,
   GitCompareArrows,
+  Star,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -66,7 +67,13 @@ import {
 import { rankingLabel, marketScope, markets, periods, topics } from "./model/scope"
 import { useRankings, type Activation } from "./state/use-rankings"
 import { AppliedFilters, TraderFilters } from "./ui/filters"
-import { matchesList, PageHeading, PageTools, useStarredTraders } from "@/workspace/page-tools"
+import {
+  matchesList,
+  PageHeading,
+  PageTools,
+  QuickAccess,
+  useStarredTraders,
+} from "@/workspace/page-tools"
 import { useTableRoom } from "@/components/ui/sidebar"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
@@ -207,7 +214,7 @@ export function Discovery({
         ? current.dataset.rankingAction
         : undefined
   }, [])
-  const [hidePanel, setHidePanel] = useState(false)
+  const [hidePanel, setHidePanel] = useState<boolean>()
   const { attachCompare, fromInspector, restoreDetails } = useComparisonFocus()
   const { view, narrow, singlePane, observeViewControls, chooseView, positionChart } =
     useRankingPanes(rememberRankingAction)
@@ -327,7 +334,11 @@ export function Discovery({
     ? ordered.filter((row) => matchesList(term, row.address, row.name))
     : ordered
   const applyFilters = (options: PageFilter) =>
-    board && sample ? filterPage(matching, board, options, stars, columns.results) : matching
+    board && sample
+      ? filterPage(matching, board, options, stars, columns.results)
+      : options.starred
+        ? matching.filter((row) => stars.has(row.address))
+        : matching
   const displayed = applyFilters(filter)
   const onlyStarred =
     filter.starred && filter.kind === "all" && !Object.values(filter.bounds).some(Boolean)
@@ -470,7 +481,6 @@ export function Discovery({
           hiddenBoard.category ?? undefined
         )
       : undefined
-  const detailsVisible = chartOnly || (narrow ? view === "chart" : !hidePanel)
   const preview =
     !narrow &&
     !chartOnly &&
@@ -478,6 +488,8 @@ export function Discovery({
     !restoreInspection &&
     rows.length >= 2 &&
     !comparison.previewClosed
+  const panelHidden = hidePanel ?? !preview
+  const detailsVisible = chartOnly || (narrow ? view === "chart" : !panelHidden)
   const compareAction = (
     <Button
       id="compare-traders"
@@ -513,16 +525,19 @@ export function Discovery({
     chooseView("table")
     setAdvanced(advanced)
   }
+  const modeControl = (
+    <Segments
+      label="Discovery mode"
+      className={toolbar.group}
+      itemClassName={toolbar.option + " data-pressed:shadow-none! text-xs! @max-[22rem]:px-1!"}
+      value={advanced ? "advanced" : "standard"}
+      options={{ standard: "Standard", advanced: "Advanced" }}
+      onChange={(mode) => setMode(mode === "advanced")}
+    />
+  )
   const rankingActions = buyerSource ? (
     <div className="flex items-center flex-wrap gap-x-3 ms-auto @max-[36rem]:w-full @max-[36rem]:justify-between @max-[36rem]:gap-x-1">
-      <Segments
-        label="Discovery mode"
-        className={toolbar.group}
-        itemClassName={toolbar.option + " data-pressed:shadow-none! text-xs! @max-[22rem]:px-1!"}
-        value={advanced ? "advanced" : "standard"}
-        options={{ standard: "Standard", advanced: "Advanced" }}
-        onChange={(mode) => setMode(mode === "advanced")}
-      />
+      {modeControl}
       {hasRows && compareControl}
     </div>
   ) : (
@@ -553,12 +568,12 @@ export function Discovery({
           variant="ghost"
           size="icon"
           className="text-muted-foreground"
-          title={hidePanel ? "Show trader details" : "Hide trader details"}
-          aria-label={hidePanel ? "Show trader details" : "Hide trader details"}
-          aria-expanded={!hidePanel}
-          onClick={() => setHidePanel((v) => !v)}
+          title={panelHidden ? "Show trader details" : "Hide trader details"}
+          aria-label={panelHidden ? "Show trader details" : "Hide trader details"}
+          aria-expanded={!panelHidden}
+          onClick={() => setHidePanel(!panelHidden)}
         >
-          {hidePanel ? <PanelRightOpen /> : <PanelRightClose />}
+          {panelHidden ? <PanelRightOpen /> : <PanelRightClose />}
         </Button>
       )}
       {compareControl}
@@ -605,6 +620,37 @@ export function Discovery({
   ) : null
   return (
     <div id="discovery" className={focused ? "flex h-dvh flex-col pt-1" : "contents"}>
+      <QuickAccess>
+        <hr />
+        <Button
+          className="nav"
+          variant="ghost"
+          aria-label="Watchlist on this page"
+          title="Watchlist on this page"
+          aria-pressed={filter.starred}
+          onClick={() => {
+            chooseView("table")
+            onFilter((current) => ({ ...current, starred: !current.starred }))
+          }}
+        >
+          <Star aria-hidden />
+          <small>Watchlist</small>
+        </Button>
+        <Button
+          className="nav"
+          variant="ghost"
+          aria-label="Compare traders"
+          title="Compare"
+          disabled={!hasRows || !!hidden}
+          onClick={(event) => {
+            closePreview()
+            compare(event.currentTarget)
+          }}
+        >
+          <GitCompareArrows aria-hidden />
+          <small>Compare</small>
+        </Button>
+      </QuickAccess>
       <div hidden={focused}>
         <PageTools
           focusSearch={focusSearch}
@@ -798,7 +844,12 @@ export function Discovery({
             value={family}
             onChange={market}
           />
-          <div className="flex flex-1 justify-end flex-wrap min-w-0 items-center gap-2 @max-[46rem]:basis-full @max-[18rem]:flex-col @max-[18rem]:items-stretch">
+          {!buyerSource && (
+            <div className="ms-auto flex justify-end @max-[22rem]:w-full @max-[22rem]:justify-start">
+              {modeControl}
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end min-w-0 items-center gap-2 @max-[46rem]:basis-full @max-[18rem]:flex-col @max-[18rem]:items-stretch">
             {family === "predictions" && (
               <ChoiceMenu
                 className={rankingFilter}
@@ -818,7 +869,7 @@ export function Discovery({
               onChange={(period) => adjust({ period })}
             />
             {hasVolume(family) && (
-              <div {...menuProps} hidden={!compactSort} className="@max-[18rem]:w-full">
+              <div {...menuProps} hidden={advanced && !compactSort} className="@max-[18rem]:w-full">
                 <ChoiceMenu
                   label="Rank by"
                   options={metrics}
@@ -962,7 +1013,7 @@ export function Discovery({
             className={
               focused && displayed.length
                 ? "flex-1 min-h-48 min-w-0"
-                : sample || chartOnly || (hidePanel && !narrow)
+                : sample || chartOnly || (panelHidden && !narrow)
                   ? "grid min-w-0"
                   : boardLayout
             }
@@ -993,7 +1044,7 @@ export function Discovery({
                   contained={focused && !!displayed.length}
                   focusMetric={focusMetric}
                   setFocusMetric={setFocusMetric}
-                  overview={!!sample && !advanced}
+                  overview={!advanced}
                   filtered={
                     !!term.trim() ||
                     filter.kind !== "all" ||
@@ -1001,17 +1052,13 @@ export function Discovery({
                     Object.values(filter.bounds).some(Boolean)
                   }
                   layout={layout}
-                  favorites={
-                    sample
-                      ? {
-                          stars,
-                          star,
-                          onlyStarred: filter.starred,
-                          toggleStarred: () =>
-                            onFilter((current) => ({ ...current, starred: !current.starred })),
-                        }
-                      : undefined
-                  }
+                  favorites={{
+                    stars,
+                    star,
+                    onlyStarred: filter.starred,
+                    toggleStarred: () =>
+                      onFilter((current) => ({ ...current, starred: !current.starred })),
+                  }}
                   holdDifferences={!!isStale || query.isFetching}
                   benchmark={differences && !sample ? active : undefined}
                   displayed={displayed}
@@ -1023,7 +1070,9 @@ export function Discovery({
                   board={board}
                   selection={comparison}
                   active={
-                    (sample && panel !== "trader") || (preview && !hidePanel)
+                    (sample && panel !== "trader") ||
+                    (preview && !panelHidden) ||
+                    (!sample && panelHidden && !narrow && !differences)
                       ? undefined
                       : active?.address
                   }
@@ -1056,7 +1105,7 @@ export function Discovery({
                   </Button>
                 </Empty>
               )}
-              {displayed.length === 0 && sample && !term.trim() && (
+              {displayed.length === 0 && (sample || filter.starred) && !term.trim() && (
                 <Empty>
                   <EmptyHeader>
                     <EmptyTitle>

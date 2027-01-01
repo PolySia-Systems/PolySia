@@ -24,7 +24,8 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet"
 import type { ReactNode } from "react"
-import portrait from "./summit.svg"
+import { Portrait, ProfileEditor } from "./profile"
+import { useProfile, profileTitle } from "@/platform/preferences/profile"
 function follow(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
   if (
     event.defaultPrevented ||
@@ -83,8 +84,9 @@ export function Navigation<T extends string>({
 }) {
   const { collapsed, setOpen } = useSidebar()
   const { expanded, expand, alert } = useContext(ActionCenter)
-  const { setToolbar } = useContext(PageToolsSlot)
+  const { setToolbar, setRail } = useContext(PageToolsSlot)
   const session = useSession()
+  const owner = useProfile(session.target)
   const runtime = useRuntime(session.active)
   const service = runtime.isError ? undefined : runtime.data
   const operations = items.find((item) => item.id === "operations")
@@ -173,7 +175,9 @@ export function Navigation<T extends string>({
               onClick={() => setPanel("Workspace pages")}
             >
               <Grid2X2 aria-hidden />
-              <span>Workspace</span>
+              <span className="truncate max-w-36">
+                <bdi>{owner.profile.space.trim() || "Workspace"}</bdi>
+              </span>
               <ChevronDown aria-hidden />
             </Button>
             <div id="utils">
@@ -238,7 +242,7 @@ export function Navigation<T extends string>({
                     variant="ghost"
                     className="connectBtn"
                     id="connect-account"
-                    aria-label="Connect account"
+                    aria-label="Connect account - Open setup"
                     onClick={connectAccount}
                   >
                     <Wallet aria-hidden />
@@ -253,11 +257,10 @@ export function Navigation<T extends string>({
                 variant="ghost"
                 size="icon"
                 aria-label="Profile and settings"
+                title={profileTitle(owner.profile)}
                 onClick={() => setPanel("Profile and settings")}
               >
-                <span className="portrait">
-                  <img src={portrait} alt="" />
-                </span>
+                <Portrait profile={owner.profile} />
               </Button>
             </div>
           </header>
@@ -267,12 +270,12 @@ export function Navigation<T extends string>({
               if (!open) setPanel(undefined)
             }}
           >
-            <SheetContent>
+            <SheetContent className="w-full max-w-md">
               <SheetHeader>
                 <SheetTitle>{panel}</SheetTitle>
                 <SheetDescription>Workspace · {location}</SheetDescription>
               </SheetHeader>
-              <div className="grid gap-3 p-4">
+              <div className="grid min-w-0 grid-cols-1 gap-3 py-1">
                 {panel === "Workspace pages" && items.map(destination)}
                 {panel === "Help" && (
                   <>
@@ -288,6 +291,14 @@ export function Navigation<T extends string>({
                 {panel === "System status" && (
                   <>
                     <dl className="systemSummary">
+                      {owner.profile.server.trim() && (
+                        <div>
+                          <dt>Server alias</dt>
+                          <dd className="wrap-anywhere">
+                            <bdi>{owner.profile.server}</bdi>
+                          </dd>
+                        </div>
+                      )}
                       <div>
                         <dt>Service</dt>
                         <dd>
@@ -372,6 +383,7 @@ export function Navigation<T extends string>({
                 )}
                 {panel === "Profile and settings" && (
                   <>
+                    <ProfileEditor owner={owner} />
                     {settings && destination(settings)}
                     {session.active && (
                       <Button
@@ -394,9 +406,23 @@ export function Navigation<T extends string>({
       {group("Research")}
       <hr />
       {group("Strategies")}
+      <div ref={setRail} className="shortcuts empty:hidden" />
       <div className="railtail">
         <hr />
         {group("Workspace")}
+        <Button
+          variant="ghost"
+          className="nav"
+          title="Keyboard shortcuts"
+          aria-label="Keyboard shortcuts"
+          onClick={() => {
+            setOpen(false)
+            setPanel("Help")
+          }}
+        >
+          <Keyboard aria-hidden />
+          <small>Shortcuts</small>
+        </Button>
       </div>
     </Sidebar>
   )

@@ -10,6 +10,7 @@ import {
   type Ref,
 } from "react"
 import { createPortal, flushSync } from "react-dom"
+import { useSidebar } from "@/components/ui/sidebar"
 import { Moon, Search, Sun, X } from "lucide-react"
 import { useTabMarks } from "@/platform/preferences/tab-marks"
 import { isWalletAddress } from "@/domain/wallet"
@@ -62,10 +63,24 @@ export function ThemeSwitch() {
 // Keep a single field mounted as the header reflows. Its query and keyboard
 // handling still belong to the visible list, never to the navigation shell.
 export const PageToolsSlot = createContext<{
+  rail?: HTMLDivElement | null
+  setRail?: (node: HTMLDivElement | null) => void
   toolbar: HTMLDivElement | null
   setToolbar?: (node: HTMLDivElement | null) => void
 }>({ toolbar: null })
 
+export function QuickAccess({ children }: { children: ReactNode }) {
+  const { rail } = useContext(PageToolsSlot)
+  const { setOpen } = useSidebar()
+  return rail
+    ? createPortal(
+        <div role="group" aria-label="Quick access" onClickCapture={() => setOpen(false)}>
+          {children}
+        </div>,
+        rail
+      )
+    : null
+}
 // Filtering never issues a lookup. Keep the query together with the list it describes.
 export function matchesList(query: string, ...parts: (string | null | undefined)[]) {
   const term = query.trim().toLowerCase()

@@ -4072,6 +4072,7 @@ for (const kind of ["standing", "budget"] as const) {
       })
       await page.goto(standing ? "/" : "/?tool=builder")
       if (standing) {
+        await button(page, "Show trader details").click()
         await button(page, "Standing & public profile").click()
         await button(page, "Review wallet standing").click()
         await button(page, "Save research").click()
@@ -4875,6 +4876,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
       })
     })
     await page.goto("/")
+    await button(page, "Show trader details").click()
     const options = button(page, "Standing & public profile")
     const review = button(page, "Review wallet standing")
     const refresh = button(page, "Refresh standing")

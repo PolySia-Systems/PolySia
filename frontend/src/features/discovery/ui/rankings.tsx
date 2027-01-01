@@ -332,6 +332,19 @@ function Inspect({ row }: { row: { original: Trader } }) {
   return (
     <>
       <div className="flex items-center min-w-0">
+        {favorites && (
+          <Button
+            size="icon"
+            variant="plain"
+            aria-pressed={favorites.stars.has(row.original.address)}
+            aria-label={"Star " + wallets.name(row.original)}
+            title="Star in this tab"
+            className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
+            onClick={() => favorites.star(row.original.address)}
+          >
+            <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
+          </Button>
+        )}
         <Button
           id={"inspect-" + row.original.address}
           aria-keyshortcuts={layout ? "ArrowLeft ArrowRight" : undefined}
@@ -429,19 +442,6 @@ function Inspect({ row }: { row: { original: Trader } }) {
             </span>
           )}
         </Button>
-        {favorites && (
-          <Button
-            size="icon"
-            variant="plain"
-            aria-pressed={favorites.stars.has(row.original.address)}
-            aria-label={"Star " + wallets.name(row.original)}
-            title="Star in this tab"
-            className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
-            onClick={() => favorites.star(row.original.address)}
-          >
-            <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
-          </Button>
-        )}
       </div>
       {details && details.length > 0 && (
         <span className="grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 -me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:gap-x-1.5 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden">
@@ -809,9 +809,10 @@ export const Rankings = memo(function Rankings(props: Props) {
   }
   const { rowSelection, canToggle } = selection
   const relative = !!benchmark
+  const simple = !board.discovery && !!props.overview
   const wallets = useMemo(() => traderIdentities(board.rows), [board.rows])
   const columns = useMemo(() => {
-    const available = board.discovery ? [] : metricOptions(board.family)
+    const available = board.discovery ? [] : simple ? [board.sort] : metricOptions(board.family)
     const [primary, ...secondaryMetrics] = rankedMetrics(board)
     const peaks = new Map(
       available.map((metric) => [metric, maximum(board.rows.map((r) => r[metric]))])
@@ -872,7 +873,8 @@ export const Rankings = memo(function Rankings(props: Props) {
                     Δ <RelativeValue row={row.original} metric={metric} />
                   </span>
                 )}
-                {metric === primary &&
+                {!simple &&
+                  metric === primary &&
                   secondaryMetrics.map((secondary) => (
                     <small
                       key={secondary}
@@ -918,7 +920,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
-  }, [board, relative])
+  }, [board, relative, simple])
   const table = useTable({
     features,
     data: props.displayed ?? board.rows,

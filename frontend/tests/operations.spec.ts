@@ -302,6 +302,7 @@ const sampleTasks = {
         [1280, 720, 8],
       ]) {
         await page.setViewportSize({ width: w, height: h })
+        if (w === 1440) await button(page, "Show trader details").click()
         if (w === 1024)
           await expect(page.getByRole("combobox", { name: "Rank by", exact: true })).toBeVisible()
         await expect.poll(fit).toBeGreaterThanOrEqual(min)

@@ -47,10 +47,11 @@ export function Workspace({
 
   const [expanded, expand] = useState(false)
   const [alert, flag] = useState(false)
+  const [rail, setRail] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   return (
     <TabTheme value={appearance}>
-      <PageToolsSlot value={{ toolbar, setToolbar }}>
+      <PageToolsSlot value={{ toolbar, setToolbar, rail, setRail }}>
         <TableSpacing value={tableSpacing ?? "auto"}>
           <ActionCenter value={{ expanded, expand, alert, flag }}>
             <SidebarProvider>

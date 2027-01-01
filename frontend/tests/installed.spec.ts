@@ -1152,10 +1152,18 @@ test("scoped account sections reject swapped balances and recover without a new 
     await page.evaluate(() => window.scrollTo(0, 0))
     if (width === 1280 || width === 1366) {
       const rail = page.getByRole("navigation", { name: "Workspace" })
-      const links = rail.getByRole("list").getByRole("link")
+      const links = rail.getByRole("link")
       await expect(links).toHaveCount(8)
-      const disclosure = rail.getByRole("button", { name: "Collapse navigation" })
-      await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+      const disclosure = page.getByRole("button", { name: "Expand navigation" })
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+      if (width === 1280) {
+        await disclosure.click()
+        const collapse = page.getByRole("button", { name: "Collapse navigation" })
+        await expect(collapse).toHaveAttribute("aria-expanded", "true")
+        await expect(links).toHaveCount(8)
+        await collapse.click()
+        await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+      }
       await expect(disclosure).toBeInViewport({ ratio: 1 })
       await expect(rail).toBeInViewport({ ratio: 1 })
       const main = await page.getByRole("main").boundingBox()
