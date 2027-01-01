@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { CalendarRange } from "lucide-react"
+import { CalendarRange, Info } from "lucide-react"
 import { Segments, toolbar } from "@/components/controls"
 import { Button } from "@/components/ui/button"
 import {
@@ -12,7 +12,13 @@ import {
 } from "@/components/ui/sheet"
 import { DailyBars, maximum } from "@/financial/reading"
 import { MetricValue } from "@/financial/values"
-import { periodReadings, recordedWindow, type PeriodDays, type Question } from "../model/columns"
+import {
+  periodReadings,
+  recordedWindow,
+  simulationBasis,
+  type PeriodDays,
+  type Question,
+} from "../model/columns"
 import { traderIdentities, type Board, type Trader } from "../model/markets"
 
 const lengths = { fortnight: 14, month: 30, quarter: 90 } as const
@@ -86,6 +92,47 @@ export type Observation = ReturnType<typeof useObservationPeriod>
 
 type Props = { board: Board; rows: Trader[]; blocked: boolean; observation: Observation }
 
+export function SimulationBasis({
+  board,
+  rows,
+  blocked,
+  period,
+}: {
+  board?: Board
+  rows: Trader[]
+  blocked: boolean
+  period?: PeriodDays
+}) {
+  const basis = simulationBasis(board, rows, blocked, period)
+  return (
+    <Sheet>
+      <SheetTrigger
+        render={
+          <Button
+            variant="ghost"
+            className="min-w-0 max-w-full text-caption text-muted-foreground"
+          />
+        }
+      >
+        Copy basis
+        <span className="min-w-0 tabular-nums text-foreground truncate">{basis.label}</span>
+        <Info aria-hidden />
+      </SheetTrigger>
+      <SheetContent>
+        <SheetHeader>
+          <SheetTitle>Simulated copy basis</SheetTitle>
+          <SheetDescription>
+            Recorded starting capital for the current results. This does not set your trading
+            budget.
+          </SheetDescription>
+        </SheetHeader>
+        <p className="font-semibold tabular-nums wrap-anywhere">{basis.label}</p>
+        <p>{basis.detail}</p>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
 export function ObservationPeriod(props: Props) {
   const { active, supported, choose } = props.observation
   return (
@@ -100,7 +147,17 @@ export function ObservationPeriod(props: Props) {
           render={
             <Button
               aria-label="Observation period"
-              title="Observation period"
+              title={
+                supported
+                  ? "Copy PnL · " + (active ? active + " completed UTC days" : "Full replay")
+                  : "Observation period"
+              }
+              aria-description={
+                supported
+                  ? (active ? active + " completed UTC days" : "Full replay") +
+                    " in Discovery and Compare"
+                  : "Preview available replays"
+              }
               variant="ghost"
               className={
                 toolbar.field +

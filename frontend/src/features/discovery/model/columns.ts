@@ -549,33 +549,85 @@ export function recordedWindow(subject: Subject, period: PeriodDays) {
   return alignedWindows([subject], period)?.[0]
 }
 
+// Bind the displayed starting capital and period arithmetic to the same
+// verified journal receipt. An unrelated public standing cannot supply it.
+function replayReceipt({ board, row }: Subject) {
+  const sample = board.discovery
+  const buyer = sample?.buyers.find((b) => b.address === row.address)
+  const copy = captureFor(buyer, sample?.revision)?.copy_result
+  if (
+    board.stale ||
+    !sample ||
+    !copy ||
+    !copy.run ||
+    copy.interrupted ||
+    !/^[1-9]\d*$/.test(copy.capital)
+  )
+    return
+  const readings = observeRows(board, new Map())
+  const net = readings(row, "copy_net")
+  if (
+    net.value === undefined ||
+    !net.windowMs ||
+    net.windowMs[0] !== copy.start_ms ||
+    net.windowMs[1] !== copy.through_ms
+  )
+    return
+  const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
+  return { copy, key, readings }
+}
+
+export function simulationBasis(
+  board: Board | undefined,
+  rows: Trader[],
+  blocked: boolean,
+  period?: PeriodDays
+) {
+  const missing = (detail: string) => ({ label: "Unavailable", detail })
+  if (blocked || board?.stale) return missing("Refresh the sample to verify the recorded replays.")
+  if (!board?.discovery || !rows.length) return missing("No buyer replays in the current results.")
+  const runs = new Set<string>()
+  const keys = new Set<string>()
+  let capital = ""
+  for (const row of rows) {
+    const subject = { board, row }
+    const receipt = replayReceipt(subject)
+    if (!receipt || runs.has(receipt.copy.run))
+      return missing("Each visible trader needs a distinct, verified and uninterrupted replay.")
+    if (period && !recordedWindow(subject, period))
+      return missing("Some visible traders lack complete " + period + "-day replay evidence.")
+    runs.add(receipt.copy.run)
+    keys.add(receipt.key)
+    capital = receipt.copy.capital
+  }
+  return keys.size > 1
+    ? {
+        label: "Mixed",
+        detail:
+          "Starting amounts or replay dates differ across these traders. Inspect individual Copy PnL details.",
+      }
+    : {
+        label: amount(capital) + " USD",
+        detail:
+          "Starting capital per trader across the visible recorded replays. The observation period changes PnL, not starting capital.",
+      }
+}
+
 function alignedWindows(subjects: Subject[], period: PeriodDays) {
   const windows = []
   let basis: string | undefined
   const runs = new Set<string>()
   for (const { board, row } of subjects) {
-    const sample = board.discovery
-    const buyer = sample?.buyers.find((b) => b.address === row.address)
-    const copy = captureFor(buyer, sample?.revision)?.copy_result
-    if (
-      board.stale ||
-      !sample ||
-      !copy ||
-      copy.interrupted ||
-      runs.has(copy.run) ||
-      BigInt(copy.capital) <= 0n
-    )
-      return
+    const receipt = replayReceipt({ board, row })
+    if (!receipt || runs.has(receipt.copy.run)) return
+    const { copy, readings, key } = receipt
     // The replay terms include the leader. Compare dates and starting capital
     // for the display scale only. Never infer equivalent execution terms.
     const day = 86_400_000
     if (copy.start_ms > (Math.floor(copy.through_ms / day) - period) * day) return
-    const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
     if (basis !== undefined && basis !== key) return
     basis = key
     runs.add(copy.run)
-    const readings = observeRows(board, new Map())
-    if (readings(row, "copy_net").value === undefined) return
     const recent = readings(row, "daily_copy").series
     if (!recent || recent.length !== 14) return
     const prior = copy.prior_daily

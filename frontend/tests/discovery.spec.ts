@@ -2457,7 +2457,17 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     const discovery = page.locator("main #discovery")
     const heading = discovery.locator(":scope > #heading")
     await expect(heading.locator(":scope > .title > h1 + #count")).toHaveText(/^\d+$/)
-    await expect(heading.locator(":scope > .headingContext")).toContainText("Buyer research")
+    const basis = heading
+      .locator(":scope > .headingContext")
+      .getByRole("button", { name: "Copy basis Unavailable" })
+    await expect(basis).toBeVisible()
+    await expect(heading.locator(":scope > .headbtn")).toContainText("Buyer research")
+    await basis.focus()
+    await page.keyboard.press("Enter")
+    const details = page.getByRole("dialog", { name: "Simulated copy basis" })
+    await expect(details).toContainText("verified and uninterrupted replay")
+    await page.keyboard.press("Escape")
+    await expect(basis).toBeFocused()
     await expect(heading.locator(":scope > .headbtn [data-act=ws-budget]")).toHaveAccessibleName(
       "Start with a budget"
     )

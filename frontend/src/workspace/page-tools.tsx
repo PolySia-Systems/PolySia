@@ -98,6 +98,7 @@ export function matchesList(query: string, ...parts: (string | null | undefined)
 
 export function ListHeader({
   discovery,
+  basis,
   period,
   text,
   heading,
@@ -112,6 +113,7 @@ export function ListHeader({
   end,
 }: {
   discovery?: boolean
+  basis?: ReactNode
   period?: ReactNode
   focusSearch?: Ref<() => void>
   heading: ReactNode
@@ -244,16 +246,17 @@ export function ListHeader({
   return (
     <div id={discovery ? "heading" : undefined} ref={bar} className="listHeading">
       {heading}
-      <div className="headingContext" ref={sourceControls}>
-        <span
-          ref={probe}
-          data-filter-probe=""
-          aria-hidden
-          className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
-        />
-        {source?.(fit.source)}
-      </div>
+      {basis && <div className="headingContext">{basis}</div>}
       <div className="headbtn">
+        <div ref={sourceControls} className="flex items-center min-w-0">
+          <span
+            ref={probe}
+            data-filter-probe=""
+            aria-hidden
+            className="absolute pointer-events-none size-0 @min-[53rem]:w-px @min-[59rem]:h-px"
+          />
+          {source?.(fit.source)}
+        </div>
         {period}
         {actions}
         {end}

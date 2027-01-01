@@ -837,6 +837,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       copyDuration,
       dailyWindow,
       replayWindows,
+      simulationBasis,
       periodReadings,
       observed,
       observeRows,
@@ -1318,6 +1319,12 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
       }
+      if (duration === "basis") {
+        assert.equal(simulationBasis(report, [], false).label, "Unavailable")
+        assert.equal(simulationBasis(report, group, true).label, "Unavailable")
+        assert.equal(simulationBasis({ ...report, stale: true }, group, false).label, "Unavailable")
+        return simulationBasis(report, group, false, period || undefined).label
+      }
       if (duration === "pages") {
         // Original selections retain page-specific receipts of the same publication.
         const [first, second] = group.map((row, i) => ({
@@ -1356,6 +1363,21 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         period
       )
     }
+    assert.equal(showWindows({}, "basis", 0, { capital: "100000001" }), "100.000001 USD")
+    assert.equal(showWindows({}, "basis", 14, { capital: "1" }), "0.000001 USD")
+    assert.equal(showWindows({}, "basis", 30), "Unavailable")
+    assert.equal(showWindows({ capital: "1" }, "basis"), "Mixed")
+    assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, "basis"), "Mixed")
+    for (const patch of [
+      { capital: "0" },
+      { capital: "-1" },
+      { interrupted: true },
+      { run: closed.run },
+      { through_ms: closed.through_ms + 86400000 },
+      { daily: closed.daily.with(7, null) },
+      { full: { ...closed.full, outcomes: { ...outcome, net: "77" } } },
+    ])
+      assert.equal(showWindows(patch, "basis"), "Unavailable")
     assert.equal(showWindows({}, true), "15D")
     assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, true), undefined)
     assert.equal(showWindows({ interrupted: true }, true), undefined)

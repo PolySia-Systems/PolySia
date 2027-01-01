@@ -7,7 +7,7 @@ import { useBudgetVisit } from "./state/budget"
 import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
-import { ObservationPeriod, useObservationPeriod } from "./ui/observation-period"
+import { ObservationPeriod, SimulationBasis, useObservationPeriod } from "./ui/observation-period"
 import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
@@ -693,6 +693,16 @@ export function Discovery({
       >
         <ListHeader
           discovery
+          basis={
+            buyerSource && (
+              <SimulationBasis
+                board={board}
+                rows={displayed}
+                blocked={!!isStale || query.isFetching}
+                period={observation.active}
+              />
+            )
+          }
           period={
             buyerSource &&
             board &&
@@ -722,7 +732,7 @@ export function Discovery({
                   showLabels ? (
                     <Segments
                       {...source}
-                      className="bg-transparent gap-0.5 p-0 ps-3 rounded-none before:me-3 before:h-5 before:border-s before:border-divider"
+                      className="bg-transparent gap-0.5 p-0"
                       itemClassName={
                         toolbar.option +
                         " data-pressed:shadow-none! data-pressed:before:bg-picked data-pressed:text-primary text-caption! hover:text-primary"
