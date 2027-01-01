@@ -209,7 +209,15 @@ export function Overview({
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
   const masked = useContext(Privacy)
-  const { expanded, flag } = useContext(ActionCenter)
+  const { expanded, flag, reportConnection, noteOrders } = useContext(ActionCenter)
+  const connected = !!summary && summary.connections > summary.blocked
+  useLayoutEffect(() => {
+    reportConnection(connected && !masked)
+    return () => reportConnection(false)
+  }, [reportConnection, connected, masked])
+  useLayoutEffect(() => {
+    if (expanded && visible && !masked && summary && !pendingUnverified) noteOrders(true)
+  }, [expanded, visible, masked, summary, pendingUnverified, noteOrders])
   const attention =
     urgent ||
     !summary ||

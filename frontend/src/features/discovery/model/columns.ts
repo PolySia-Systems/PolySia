@@ -13,6 +13,7 @@ import {
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import {
+  amount,
   activityReading,
   captureFor,
   activityFor,
@@ -472,10 +473,12 @@ export function filterPage(
   })
 }
 
-// Only total the 14 completed daily changes. A replay's overall result can
+export type PeriodDays = 14 | 30 | 90
+
+// Only total the requested completed daily changes. A replay's overall result can
 // include other dates, so subtracting the best day from that total is unsafe.
-export function dailyWindow(series: Reading["series"]) {
-  if (series?.length !== 14) return
+export function dailyWindow(series: Reading["series"], days: PeriodDays = 14) {
+  if (series?.length !== days) return
   let total = 0n,
     best = 0n,
     index = 0,
@@ -520,8 +523,18 @@ export function copyDuration(board: Board, results?: OutcomesByWallet) {
   return Number.isInteger(days) && days > 0 ? days + "D" : undefined
 }
 
-export function replayWindows(subjects: { board: Board; row: Trader }[]) {
+type Subject = { board: Board; row: Trader }
+
+export function replayWindows(subjects: Subject[], period: PeriodDays = 14) {
   if (subjects.length < 2) return
+  return alignedWindows(subjects, period)
+}
+
+export function recordedWindow(subject: Subject, period: PeriodDays) {
+  return alignedWindows([subject], period)?.[0]
+}
+
+function alignedWindows(subjects: Subject[], period: PeriodDays) {
   const windows = []
   let basis: string | undefined
   const runs = new Set<string>()
@@ -529,19 +542,38 @@ export function replayWindows(subjects: { board: Board; row: Trader }[]) {
     const sample = board.discovery
     const buyer = sample?.buyers.find((b) => b.address === row.address)
     const copy = captureFor(buyer, sample?.revision)?.copy_result
-    if (!sample || !copy || copy.interrupted || runs.has(copy.run) || BigInt(copy.capital) <= 0n)
+    if (
+      board.stale ||
+      !sample ||
+      !copy ||
+      copy.interrupted ||
+      runs.has(copy.run) ||
+      BigInt(copy.capital) <= 0n
+    )
       return
     // The replay terms include the leader. Compare dates and starting capital
     // for the display scale only. Never infer equivalent execution terms.
     const day = 86_400_000
-    if (copy.start_ms > (Math.floor(copy.through_ms / day) - 14) * day) return
+    if (copy.start_ms > (Math.floor(copy.through_ms / day) - period) * day) return
     const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
     if (basis !== undefined && basis !== key) return
     basis = key
     runs.add(copy.run)
     const readings = observeRows(board, new Map())
     if (readings(row, "copy_net").value === undefined) return
-    const days = dailyWindow(readings(row, "daily_copy").series)
+    const recent = readings(row, "daily_copy").series
+    if (!recent || recent.length !== 14) return
+    const prior = copy.prior_daily
+    const prefix: NonNullable<Reading["series"]> = []
+    if (period > 14) {
+      if (!prior || ![16, 76].includes(prior.length) || prior.length < period - 14) return
+      const start = Math.floor(copy.through_ms / day) - period
+      for (const [i, v] of prior.slice(14 - period).entries()) {
+        if (typeof v !== "string" || !/^-?\d+$/.test(v)) return
+        prefix.push([new Date((start + i) * day).toISOString().slice(0, 10), amount(v)])
+      }
+    }
+    const days = dailyWindow([...prefix, ...recent], period)
     if (!days) return
     windows.push({ row, ...days })
   }

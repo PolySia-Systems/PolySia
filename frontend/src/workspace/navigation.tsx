@@ -98,7 +98,7 @@ export function Navigation<T extends string>({
   const operations = items.find((item) => item.id === "operations")
   const location = items.find((item) => item.id === route)!.label
   const { panel, setPanel } = useContext(ActionCenter)
-  const progress = useGuide()
+  const progress = useGuide(owner.personalized, masked)
   useLayoutEffect(() => {
     setOpen(false)
     setPanel(undefined)

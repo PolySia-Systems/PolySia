@@ -21,7 +21,21 @@ export const ActionCenter = createContext<{
   expand: (value: boolean) => void
   alert: string
   flag: (value: string) => void
-}>({ setPanel: () => {}, expanded: false, expand: () => {}, alert: "", flag: () => {} })
+  connected: boolean
+  reportConnection: (value: boolean) => void
+  openedOrders: boolean
+  noteOrders: (value: boolean) => void
+}>({
+  connected: false,
+  reportConnection: () => {},
+  openedOrders: false,
+  noteOrders: () => {},
+  setPanel: () => {},
+  expanded: false,
+  expand: () => {},
+  alert: "",
+  flag: () => {},
+})
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
   const slot = useContext(NoticeSlot)
@@ -56,6 +70,8 @@ export function Workspace({
 
   const [panel, setPanel] = useState<Panel>()
   const [expanded, expand] = useState(false)
+  const [connected, reportConnection] = useState(false)
+  const [openedOrders, noteOrders] = useState(false)
   const [alert, flag] = useState("Checking restrictions and alerts.")
   const [rail, setRail] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -63,7 +79,20 @@ export function Workspace({
     <TabTheme value={appearance}>
       <PageToolsSlot value={{ toolbar, setToolbar, rail, setRail }}>
         <TableSpacing value={tableSpacing ?? "auto"}>
-          <ActionCenter value={{ panel, setPanel, expanded, expand, alert, flag }}>
+          <ActionCenter
+            value={{
+              panel,
+              setPanel,
+              expanded,
+              expand,
+              alert,
+              flag,
+              connected,
+              reportConnection,
+              openedOrders,
+              noteOrders,
+            }}
+          >
             <SidebarProvider research={hasTools}>
               <a
                 className="sr-only focus-visible:not-sr-only fixed z-50 bg-surface p-3"

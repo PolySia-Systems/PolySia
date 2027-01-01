@@ -71,14 +71,14 @@ export function DailyBars({
   return (
     <svg
       aria-hidden
-      viewBox="0 0 84 32"
+      viewBox={"0 0 " + series.length * 6 + " 32"}
       className={ceiling !== undefined ? "w-full h-14" : "ms-auto size-full max-w-36 h-9"}
       preserveAspectRatio="none"
     >
       {marker !== undefined && (
         <rect x={6 * marker} width={6} height={32} className="fill-primary" opacity=".23" />
       )}
-      <path d="M0 16H84" stroke="currentColor" opacity=".22" />
+      <path d={"M0 16H" + series.length * 6} stroke="currentColor" opacity=".22" />
       {values.map((n, i) => {
         const x = i * 6 + 1
         if (n === undefined)

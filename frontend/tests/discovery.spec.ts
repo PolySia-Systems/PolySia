@@ -2833,6 +2833,18 @@ test("retained public history cannot hide missing copy reasons; buyer research r
   await option(page, "Data source", "Buyer research")
   await button(page, "Search once").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const periods = button(page, "Observation period")
+  await periods.click()
+  const periodPanel = page.getByRole("dialog", { name: "Observation period" })
+  await expect(periodPanel.getByRole("status")).toContainText("No complete 30-day replays")
+  for (const days of [90, 14]) {
+    await periodPanel.getByRole("button", { name: days + "D" }).click()
+    await expect(periodPanel.getByRole("status")).toContainText(
+      "No complete " + days + "-day replays"
+    )
+  }
+  await page.keyboard.press("Escape")
+  await expect(periods).toBeFocused()
   const notice = page.getByRole("status").filter({ hasText: "No recorded copies for these buyers" })
   async function missing() {
     await expect(notice).toContainText("Replay batch full for 1")

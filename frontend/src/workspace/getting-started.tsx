@@ -10,7 +10,7 @@ const steps = {
   identity: "Verify the workspace",
   profile: "Personalize your profile",
   account: "Connect an account",
-  orders: "Review outstanding orders",
+  orders: "Open the order overview",
 } as const
 
 export function GettingStarted() {
@@ -26,14 +26,14 @@ export function GettingStarted() {
 }
 
 // Personal checklist only. Acknowledging a step never grants access or decides readiness.
-export function useGuide() {
-  const [reviewed, setReviewed] = useState<ReadonlySet<string>>(() => new Set())
-  function mark(step: string, checked: boolean) {
-    const next = new Set(reviewed)
-    if (checked) next.add(step)
-    else next.delete(step)
-    setReviewed(next)
-  }
+export function useGuide(personalized: boolean, masked: boolean) {
+  const { connected, openedOrders } = useContext(ActionCenter)
+  const [verified, mark] = useState(false)
+  const reviewed = new Set<string>()
+  if (verified) reviewed.add(steps.identity)
+  if (personalized && !masked) reviewed.add(steps.profile)
+  if (connected && !masked) reviewed.add(steps.account)
+  if (openedOrders && !masked) reviewed.add(steps.orders)
   return { reviewed, mark }
 }
 
@@ -91,7 +91,8 @@ export function GuideSteps({
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted-foreground">
-        Track your own review in this tab. The checklist grants no trading access.
+        Confirm the installation ID yourself. The remaining steps reflect activity in this tab while
+        details are visible. This checklist grants no trading access.
       </p>
       <div className="flex items-center justify-between gap-2 text-sm">
         <span role="status">
@@ -111,10 +112,11 @@ export function GuideSteps({
       <ol className="guideList grid divide-y">
         {guide.map(({ title, description, action }) => (
           <li key={title} className="guideItem grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1 py-3">
-            <Label className="col-span-full min-h-target cursor-pointer gap-2.5">
+            <Label className="col-span-full min-h-target gap-2.5">
               <Checkbox
                 checked={reviewed.has(title)}
-                onCheckedChange={(v) => mark(title, v === true)}
+                disabled={title !== steps.identity || !session.target}
+                onCheckedChange={(v) => mark(v === true)}
               />
               {title}
             </Label>

@@ -3326,6 +3326,15 @@
             "title": "Leader",
             "type": "string"
           },
+          "prior_daily": {
+            "items": {
+              "$ref": "#/components/schemas/Signed"
+            },
+            "maxItems": 76,
+            "minItems": 16,
+            "title": "Prior Daily",
+            "type": "array"
+          },
           "proof": {
             "$ref": "#/components/schemas/ReplayProof"
           },

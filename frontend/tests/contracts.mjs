@@ -233,7 +233,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "858407c130c513ec0ae308ddc3600fb7eb2df900fad6ad7a09971478a98ea7d7",
+    "447f95e287cbaa68b99f529ef11578d687fb187f7afa41f0ec126c580231338b",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.
@@ -1299,10 +1299,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       daily: Array(14).fill("250000"),
     }
     phase = "window boundaries"
-    const showWindows = (patch = {}, duration = false) => {
+    const showWindows = (patch = {}, duration = false, period = 14, common = {}) => {
       const copies = [
-        closed,
-        { ...closed, leader: bob, run: "second", terms: "b".repeat(64), ...patch },
+        { ...closed, ...common },
+        { ...closed, ...common, leader: bob, run: "second", terms: "b".repeat(64), ...patch },
       ]
       const group = copies.map((copy) => ({
         address: copy.leader,
@@ -1318,7 +1318,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
       }
       if (duration) return copyDuration({ ...report, rows: group }, new Map())
-      return replayWindows(group.map((row) => ({ row, board: report })))
+      return replayWindows(
+        group.map((row) => ({ row, board: report })),
+        period
+      )
     }
     assert.equal(showWindows({}, true), "15D")
     assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, true), undefined)
@@ -1333,6 +1336,20 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       { start_ms: closed.start_ms + 1 },
     ])
       assert.equal(showWindows(patch), undefined)
+    const long = { start_ms: closed.through_ms - 91 * day, prior_daily: Array(76).fill("500000") }
+    assert.equal(showWindows({}, false, 14, long)?.[0].total, "3.50")
+    assert.equal(showWindows({}, false, 30, long)?.[0].total, "11.50")
+    assert.equal(showWindows({}, false, 90, long)?.[0].total, "41.50")
+    assert.equal(showWindows({}, false, 90, long)?.[1].without, "41.00")
+    assert.equal(showWindows({}, false, 30, closed), undefined)
+    for (const patch of [
+      { prior_daily: long.prior_daily.slice(1) },
+      { prior_daily: long.prior_daily.slice(-16) },
+      { daily: closed.daily.with(9, null) },
+      { interrupted: true },
+      { prior_daily: long.prior_daily.with(0, null) },
+    ])
+      assert.equal(showWindows(patch, false, 90, long), undefined)
     phase = "priority panels"
     const first = { event: "1", wallet: bob, control: "3" }
     const second = { event: "2", wallet: controlWallet, control: "4" }

@@ -100,6 +100,10 @@ class CopyResult(Strict):
     start_ms: int
     through_ms: int
     daily: Annotated[list[metrics.Signed | None], Field(min_length=14, max_length=14)]
+    # Only the contiguous prefix of a completely covered 30 or 90 day window.
+    prior_daily: Annotated[list[metrics.Signed], Field(min_length=16, max_length=76)] = Field(
+        default=None, exclude_if=is_none
+    )
     full: ReplayWindow
     recent: Literal["full"] | ReplayWindow
     reference_status: str
@@ -109,6 +113,11 @@ class CopyResult(Strict):
 
     @model_validator(mode="after")
     def check_windows(self):
+        if self.prior_daily is not None:
+            days = len(self.prior_daily) + len(self.daily)
+            if (days not in (30, 90) or self.interrupted or None in self.daily
+                    or self.start_ms > (self.through_ms // DAY - days) * DAY):
+                raise ValueError("unverified daily history")
         if (self.full.outcomes.markets <= 20) != (self.recent == "full"):
             raise ValueError("unexpected recent replay window")
         if self.recent != "full" and self.recent.outcomes.markets != 20:
@@ -220,11 +229,11 @@ def totals(grouped):
     )
 
 
-def daily(points, start, end, covered):
+def daily(points, start, end, covered, days):
     # The supplied tape is the universe. A missing mark affects its two adjacent
     # changes. The first date before activation cannot borrow the initial balance.
     stop = end // DAY * DAY
-    first = stop - 14 * DAY
+    first = stop - days * DAY
     boundaries = list(
         equity_boundaries(
             Ledger().snapshot(), points, min(first, start // DAY * DAY), stop, start, end, None, None
@@ -240,6 +249,16 @@ def daily(points, start, end, covered):
         str(b - a) if at in covered and a is not None and b is not None else None
         for at, a, b in zip(range(first, stop, DAY), values[:-1], values[1:], strict=True)
     ]
+
+
+def daily_receipt(changes):
+    # A missing day breaks the longer interval, never the shorter suffix.
+    result = {"daily": changes[-14:]}
+    for days in (90, 30):
+        if len(changes) >= days and None not in changes[-days:]:
+            result["prior_daily"] = changes[-days:-14]
+            break
+    return result
 
 
 def project(run, cfg, state, rows, observations):
@@ -451,7 +470,9 @@ def project(run, cfg, state, rows, observations):
     covered = set()
     through = end // DAY * DAY
     spans = sorted(coverage)
-    for midnight in range(through - 14 * DAY, through, DAY):
+    elapsed = (through - start) // DAY
+    days = 14 if interrupted or elapsed < 30 else 30 if elapsed < 90 else 90
+    for midnight in range(through - days * DAY, through, DAY):
         if any(a < midnight + DAY and b > midnight for a, b in interruptions):
             continue
         cursor = midnight
@@ -503,7 +524,7 @@ def project(run, cfg, state, rows, observations):
             return_percent=metrics.percent(full.net, basis["capital"]),
             start_ms=start,
             through_ms=end,
-            daily=daily(points, start, end, covered),
+            **daily_receipt(daily(points, start, end, covered, days)),
         ),
     )
 

@@ -7,6 +7,7 @@ import { useBudgetVisit } from "./state/budget"
 import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
+import { ObservationPeriod } from "./ui/observation-period"
 import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
@@ -557,6 +558,9 @@ export function Discovery({
   )
   const rankingActions = buyerSource ? (
     <div className="flex items-center flex-wrap gap-x-3 ms-auto @max-[36rem]:w-full @max-[36rem]:justify-between @max-[36rem]:gap-x-1">
+      {board && sample && hasRows && (
+        <ObservationPeriod board={board} rows={displayed} blocked={!!isStale || query.isFetching} />
+      )}
       {modeControl}
       {hasRows && compareControl}
     </div>

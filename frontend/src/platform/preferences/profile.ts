@@ -62,6 +62,7 @@ export function useProfile(installation?: string) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(profile)
   return {
     profile,
+    personalized: profile !== empty,
     draft,
     setDraft,
     dirty,

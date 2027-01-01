@@ -1307,21 +1307,8 @@
   #workspace [data-traders] th button {
     font-size: var(--p-label-size);
   }
-  /* Keep the compact scan controls in their own rows. Touch, narrow screens
-     and the active comparison dock keep the larger interaction targets. */
-  @container density (min-width: 48rem) {
-    #workspace [data-traders="study"] thead :is(button, .min-h-target) {
-      min-height: max(1.75rem, calc(var(--p-thead) - 1px));
-      height: auto;
-      padding-block: 0;
-    }
-  }
+  /* Keep the full input target in scan controls, including narrow tablets. */
   #workspace [data-rankings] [data-sample-notes] {
-    padding-block: 0;
-  }
-  #workspace [data-sample-notes] :is(button, .min-h-target) {
-    min-height: max(1.75rem, calc(var(--p-control-h) - 1px));
-    height: auto;
     padding-block: 0;
   }
   #workspace [data-traders] [id^="inspect-"] {
