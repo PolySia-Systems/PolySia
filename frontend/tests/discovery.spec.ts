@@ -909,6 +909,22 @@ for (const appearance of ["Light", "Dark"]) {
       await expect(watchlist).toContainText("1 of 1 starred")
       await page.keyboard.press("Escape")
       await expect(watchlist).toBeHidden()
+      if (appearance === "Light") {
+        const previous = page.viewportSize()!
+        // The narrow rail and its open drawer share a portal at this boundary.
+        await page.setViewportSize({ width: 741, height: 844 })
+        const opener = page.getByRole("button", { name: /^Workspace menu/ })
+        await opener.press("Enter")
+        const menu = page.getByRole("dialog", { name: "Menu" })
+        await menu.getByRole("button", { name: "Compare traders" }).press("Enter")
+        const comparison = page.getByRole("dialog").filter({ hasText: "Northstar" })
+        await expect(comparison).toBeVisible()
+        await page.keyboard.press("Escape")
+        await expect(comparison).toBeHidden()
+        await expect(opener).toBeFocused()
+        await expect(pick).toBeChecked()
+        await page.setViewportSize(previous)
+      }
       await pick.uncheck()
       await favorites.click()
       await star.click()

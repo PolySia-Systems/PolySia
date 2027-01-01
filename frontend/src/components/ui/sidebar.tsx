@@ -217,7 +217,9 @@ function Sidebar({
             <SheetDescription>Workspace · {location}</SheetDescription>
           </SheetHeader>
           <nav aria-label="Workspace" className="railDrawer">
-            {children}
+            {/* A closing sheet stays mounted for its transition. The rail owns
+                the shortcut portal again as soon as the menu closes. */}
+            {open && children}
           </nav>
         </SheetContent>
       )}

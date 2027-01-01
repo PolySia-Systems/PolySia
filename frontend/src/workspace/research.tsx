@@ -1,4 +1,5 @@
 import type { MouseEvent } from "react"
+import { useSidebar } from "@/components/ui/sidebar"
 import { shortAddress } from "@/domain/wallet"
 import { TraderMark } from "@/components/wallet-mark"
 import { GitCompareArrows, Star } from "lucide-react"
@@ -21,6 +22,12 @@ export function ResearchShortcuts({
   compare: (trigger: HTMLButtonElement) => void
   disabled?: boolean
 }) {
+  const { setOpen } = useSidebar()
+  // Read the invoking control before a drawer close remounts the rail.
+  function invoke(action: () => void) {
+    action()
+    setOpen(false)
+  }
   return (
     <QuickAccess>
       <hr />
@@ -29,7 +36,7 @@ export function ResearchShortcuts({
         variant="ghost"
         aria-label="Watchlist"
         title="Watchlist"
-        onClick={watch}
+        onClick={() => invoke(watch)}
       >
         <Star aria-hidden />
         <small>Watchlist</small>
@@ -41,7 +48,9 @@ export function ResearchShortcuts({
         aria-label="Compare traders"
         title="Compare"
         disabled={disabled}
-        onClick={(event: MouseEvent<HTMLButtonElement>) => compare(event.currentTarget)}
+        onClick={(event: MouseEvent<HTMLButtonElement>) =>
+          invoke(() => compare(event.currentTarget))
+        }
       >
         <GitCompareArrows aria-hidden />
         <small>Compare</small>
@@ -53,7 +62,7 @@ export function ResearchShortcuts({
           key={address}
           aria-label={"Open starred trader " + address}
           title={address}
-          onClick={() => inspect(address)}
+          onClick={() => invoke(() => inspect(address))}
         >
           <TraderMark address={address} />
           <small>{shortAddress(address)}</small>

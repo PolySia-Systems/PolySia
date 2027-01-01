@@ -192,7 +192,7 @@ export function useRankingPage(
     inspect,
     close,
     compare: (trigger: HTMLButtonElement) => {
-      opener.current = trigger.id
+      opener.current = trigger.closest("[data-workspace-menu]") ? "panel" : trigger.id
       setComparisonVisit(visit)
     },
     returnFocus: () => {
