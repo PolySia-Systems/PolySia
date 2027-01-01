@@ -170,6 +170,7 @@ function Loading() {
 export function Discovery({
   savedPeriod,
   shortcuts,
+  resumePublished = false,
   requestedProfile,
   consumed,
   startBudget,
@@ -183,6 +184,7 @@ export function Discovery({
   build,
 }: {
   shortcuts: ResearchTools
+  resumePublished?: boolean
   requestedProfile?: string
   consumed: () => void
   startBudget?: () => void
@@ -263,7 +265,7 @@ export function Discovery({
     expand,
     close,
     compare,
-  } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
+  } = useRankings(savedPeriod, singlePane, visible, restoreComparison, resumePublished)
   const { compactSort, observeSort, menuProps } = useRankingSort(sort, visible)
   const research = useStanding(
     { family, category, period, sort },
@@ -803,7 +805,7 @@ export function Discovery({
           {unavailable.unrecorded > 0 && (
             <span>{unavailable.unrecorded} without a recording. Run an independent replay.</span>
           )}
-          <span>See My copy for each wallet.</span>
+          <span>See Copy results for each wallet.</span>
         </div>
       )}
       {sample && (hasRows ? <AppliedFilters filter={filter} change={onFilter} /> : review)}
@@ -1050,6 +1052,7 @@ export function Discovery({
                   focusMetric={focusMetric}
                   setFocusMetric={setFocusMetric}
                   overview={!advanced}
+                  featured={advanced && columns.question === "overview"}
                   filtered={
                     !!term.trim() ||
                     filter.kind !== "all" ||

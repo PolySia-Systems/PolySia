@@ -775,10 +775,10 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   const count = external.length
   const views = page.getByRole("group", { name: "Research view" })
   if (await views.isVisible())
-    await views.getByRole("button", { name: "Risk", exact: true }).click()
+    await views.getByRole("button", { name: "Exposure", exact: true }).click()
   else {
     await page.getByRole("combobox", { name: "Research view" }).click()
-    await page.getByRole("option", { name: "Risk", exact: true }).click()
+    await page.getByRole("option", { name: "Exposure", exact: true }).click()
   }
   await expect(grid.getByRole("row").filter({ hasText: "Cedar" })).toContainText("9.00")
   await button("Customize").click()

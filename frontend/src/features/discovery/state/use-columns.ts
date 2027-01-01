@@ -89,7 +89,7 @@ export function useColumns(
   const [chosen, setQuestion] = useState<Question>()
   const [ordering, setOrdering] = useState<Pick<TableLayout, "sort" | "descending">>()
   const question =
-    chosen ?? (now?.preferences.discovery_layout?.predictions_advanced ? "personal" : "all")
+    chosen ?? (now?.preferences.discovery_layout?.predictions_advanced ? "personal" : "overview")
   function choose(q: Question) {
     setQuestion(q)
     setOrdering(undefined)
@@ -107,7 +107,7 @@ export function useColumns(
   )
   const base = preset(question, personal)
   const initial =
-    question === "all" && comparable && !base.sort
+    (question === "all" || question === "overview") && comparable && !base.sort
       ? { sort: "priority" as const, descending: true }
       : undefined
   const applied = { ...base, ...(ordering ?? initial) }
@@ -122,11 +122,11 @@ export function useColumns(
   return {
     pair,
     // Scope the table and both inspectors together. The original Shadow
-    // comparison remains available when switching back to My copy.
+    // comparison remains available when switching back to Copy results.
     results:
       question === "study"
         ? undefined
-        : question === "all" && recorded
+        : (question === "all" || question === "overview") && recorded
           ? new Map<string, never>()
           : pair.results,
     question,

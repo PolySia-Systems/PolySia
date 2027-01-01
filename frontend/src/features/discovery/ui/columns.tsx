@@ -60,9 +60,9 @@ function QuestionMenu({
   toolbar?: ViewMode
 }) {
   const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
-  type View = Question | "overview"
+  type View = Question
   const mainViews = {
-    ...(toolbar && { overview: "Overview" }),
+    overview: questions.overview,
     copy: questions.copy,
     risk: questions.risk,
     all: questions.all,
@@ -119,8 +119,8 @@ function QuestionMenu({
   // Overview is a projection. Never overwrite the user's saved order when
   // returning to it, and keep the last research view available in Advanced.
   function choose(view: View) {
-    if (view !== "overview") columns.choose(view)
-    toolbar?.change(view !== "overview")
+    columns.choose(view)
+    if (view !== "overview") toolbar?.change(true)
   }
   return (
     <div className="contents" ref={controls}>

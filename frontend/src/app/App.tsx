@@ -396,6 +396,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
+                resumePublished={signedIn}
                 shortcuts={shortcuts}
                 requestedProfile={profile}
                 consumed={() => showProfile(undefined)}

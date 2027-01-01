@@ -168,12 +168,14 @@ export function useRankingPage(
 
   return {
     ...route,
+    freshEntry: !entry.search && !entry.state.context && !entry.state.explicitSource && !focus,
+    resumePublication: useCallback(() => replace({}, "?source=buyers"), [replace]),
     buyerSource: new URLSearchParams(entry.search).get("source") === "buyers",
     changeSource(buyers: boolean) {
       const params = new URLSearchParams(entry.search)
       if (buyers) params.set("source", "buyers")
       else params.delete("source")
-      push("?" + params, { trail, inspected: focus })
+      push("?" + params, { trail, inspected: focus, explicitSource: true })
     },
     focus,
     discardInspection: useCallback(() => replace({ traderVisit: undefined }), [replace]),

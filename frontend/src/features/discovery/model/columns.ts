@@ -25,9 +25,10 @@ export { fields, groups, type Reading, type FieldId } from "@/domain/study"
 export const ids = Object.keys(fields) as FieldId[]
 export const questions = {
   all: "All " + ids.length,
+  overview: "Overview",
   trader: "Trader evidence",
-  copy: "My copy",
-  risk: "Risk",
+  copy: "Copy results",
+  risk: "Exposure",
   personal: "My layout",
 }
 export type Question = keyof typeof questions | "study"
@@ -41,6 +42,21 @@ const leadFields: FieldId[] = [
   "daily_copy",
 ]
 const presets: Record<Question, FieldId[]> = {
+  overview: [
+    "wallet",
+    "priority",
+    "realized",
+    "leader_curve",
+    "copy_net",
+    "daily_copy",
+    "copy_wins",
+    "profit_gap",
+    "profit_factor",
+    "markets",
+    "active_days",
+    "turnover_return",
+    "average_buy",
+  ],
   all: [...leadFields, ...ids.filter((k) => !leadFields.includes(k))],
   study: [
     "wallet",
@@ -60,8 +76,31 @@ const presets: Record<Question, FieldId[]> = {
     "realized",
     "leader_curve",
   ],
-  risk: ["wallet", "opposite_inventory", "markets", "average_buy", "active_days", "profit_gap"],
-  copy: ["wallet", "copy_net", "daily_copy", "copy_wins", "profit_gap", "profit_factor"],
+  risk: [
+    "wallet",
+    "priority",
+    "leader_curve",
+    "profit_gap",
+    "opposite_inventory",
+    "turnover_return",
+    "markets",
+    "average_buy",
+    "active_days",
+    "recent_gap",
+  ],
+  copy: [
+    "wallet",
+    "priority",
+    "copy_net",
+    "daily_copy",
+    "copy_wins",
+    "profit_gap",
+    "profit_factor",
+    "recent_net",
+    "recent_wins",
+    "recent_gap",
+    "markets",
+  ],
 }
 // Adapt only the standard overview when the entire page lacks a replay.
 // Mixed coverage, paired Shadow evidence and personal views keep every field.

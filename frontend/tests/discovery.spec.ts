@@ -2805,10 +2805,13 @@ test("retained public history cannot hide missing copy reasons; buyer research r
   }
   await expect(grid).toBeVisible()
   await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
+  await expect(grid.getByRole("columnheader")).toHaveCount(14) // selection and Premier overview
+  await option(page, "Research view", "All 17")
+  await expect(grid.getByRole("columnheader")).toHaveCount(18)
   await button(page, "Standard").click()
   await missing()
   await button(page, "Advanced").press("Enter")
-  await option(page, "Research view", "My copy")
+  await option(page, "Research view", "Copy results")
   const row = grid.locator("tbody tr").filter({ hasText: buyers[0].name })
   await row.getByRole("checkbox").check()
   await row.getByRole("button", { name: /^Inspect/ }).press("Enter")
@@ -2922,11 +2925,11 @@ async function exerciseColumns(
   const keys = () => boxes.evaluateAll((nodes) => nodes.map((el) => el.getAttribute("aria-label")))
   const original = await keys()
   expect(new Set(original).size).toBe(2)
-  for (const name of ["Trader evidence", "Risk", "My copy", "My layout"]) {
+  for (const name of ["Trader evidence", "Exposure", "Copy results", "My layout"]) {
     await option(page, "Research view", name)
     expect(await keys()).toEqual(original)
     await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
-    if (name === "My copy") {
+    if (name === "Copy results") {
       await expect(grid.getByText("66.7", { exact: true })).toHaveCount(2)
       await expect(grid.getByText("0.23", { exact: true })).toHaveCount(1)
       await expect(grid.getByText("6.00", { exact: true })).toHaveCount(1)
@@ -2937,7 +2940,7 @@ async function exerciseColumns(
       await expect(grid).toContainText("7.69")
       await expect(grid).toContainText("/ 100 · test simulation")
     }
-    if (name === "Risk") {
+    if (name === "Exposure") {
       await expect(grid).toContainText("100.00")
       await expect(grid).toContainText("1/1 classified")
       await expect(grid).toContainText("9.00")

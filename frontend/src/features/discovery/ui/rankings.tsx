@@ -88,9 +88,9 @@ const headings: Record<FieldId, [string, number]> = {
 // Stable relative widths keep adjacent plots aligned with their PnL and
 // leave enough room for a marked wallet, star and local priority place.
 const overviewWidths: Partial<Record<FieldId, number>> = {
-  wallet: 222,
+  wallet: 210,
   priority: 72,
-  realized: 98,
+  realized: 90,
   leader_curve: 105,
   copy_net: 88,
   daily_copy: 88,
@@ -157,6 +157,7 @@ type Props = {
   holdDifferences?: boolean
   benchmark?: Trader
   overview?: boolean
+  featured?: boolean
   filtered?: boolean
   contained?: boolean
   favorites?: {
@@ -310,6 +311,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
     favorites,
     overview,
     gridFields,
+    featured,
   } = useRanking()
   const lead = priority
   // Use one score per identity. Preserve a personal layout's explicit order.
@@ -317,7 +319,20 @@ function Inspect({ row }: { row: { original: Trader } }) {
   const showScore =
     promoteScore ||
     (overview && lead && lead !== "priority" && layout && !layout.hidden.includes("priority"))
-  const details = promoteScore ? gridFields?.slice(1) : gridFields
+  const visibleDetails = promoteScore ? gridFields?.slice(1) : gridFields
+  // A rank-only row can have lifetime earnings with no history series.
+  // Show the actual amount with its own label, never a synthesized plot.
+  const details = visibleDetails?.map((id) =>
+    featured &&
+    promoteScore &&
+    id === "leader_curve" &&
+    layout?.sort !== "leader_curve" &&
+    !visibleDetails.includes("realized") &&
+    !read(row.original, id).series?.length &&
+    read(row.original, "realized").value !== undefined
+      ? "realized"
+      : id
+  )
   const chart =
     lead === "copy_net" ? "daily_copy" : lead === "realized" ? "leader_curve" : undefined
   const pairedWin =
@@ -699,15 +714,22 @@ export const Rankings = memo(function Rankings(props: Props) {
       setSurface(null)
     }
   }, [])
-  const view = presentationState(layout, room, rem, props.overview)
+  const view = presentationState(layout, room, rem, props.overview || props.featured)
   const read = observeRows(board, props.results)
-  // Standard prioritizes scanning. Advanced reveals the selected fields in
-  // the same order as the desktop table without a second display preference.
+  // The Premier overview promotes the score and four readings on phones.
+  // All other advanced views preserve the complete selected field order.
   const { focusMetric, setFocusMetric } = props
   const narrowFields = view.measures
   const scope = narrowFields.join("|")
+  const card: FieldId[] = ["priority", "leader_curve", "copy_net", "copy_wins", "profit_gap"]
+  const sorted = layout?.sort
+  if (sorted && sorted !== "wallet" && !card.includes(sorted)) card[card.length - 1] = sorted
   const gridFields =
-    view.narrow && !props.overview && narrowFields.length ? narrowFields : undefined
+    view.narrow && !props.overview && narrowFields.length
+      ? props.featured
+        ? card
+        : narrowFields
+      : undefined
   const priority = props.overview
     ? focusMetric?.view === scope
       ? focusMetric.field
@@ -718,7 +740,7 @@ export const Rankings = memo(function Rankings(props: Props) {
   const sort = layout?.sort
   const paused = sort && orderHeld(board, sort, props.results, props.compatible)
   const places =
-    props.overview &&
+    (props.overview || props.featured) &&
     !props.filtered &&
     !view.narrow &&
     sort === "priority" &&
