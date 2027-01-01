@@ -1313,6 +1313,8 @@
   gap: 9px;
 }
 #workspace #views button {
+  min-width: max-content;
+  white-space: nowrap;
   font-size: var(--p-text-size);
   letter-spacing: -0.014em;
   gap: 6px;
