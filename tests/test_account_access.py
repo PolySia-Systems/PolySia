@@ -406,6 +406,9 @@ class InstalledOwner(TestCase):
         self.assertEqual(send(dict(body,scope=dict(options,wallet=B))).status_code,409)
         self.assertEqual(send(dict(body,key="invalid")).status_code,400)
         self.assertEqual(send(dict(body,scope=dict(options,minutes=61))).status_code,409)
+        from time import monotonic
+        with patch.object(accounts, "monotonic", return_value=monotonic()+220):
+            self.assertEqual(send(body).status_code,409)
         response = send(body)
         self.assertEqual(response.status_code,200)
         ticket = response.json()

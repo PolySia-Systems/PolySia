@@ -137,6 +137,9 @@ class Owner:
                              if value.generation == state["generation"] and 0 <= now-value.started < LIFETIME}
             if len(self.sessions) >= 16:
                 self.sessions.pop(next(iter(self.sessions)))
+            handoff = state.get("connection")
+            if handoff and all(s.reference != handoff.get("initiator") for s in self.sessions.values()):
+                state.pop("connection")
             self.sessions[digest(bearer)] = Session(state["generation"], now, host)
             from polysia.foundation import product_version
             return SignedIn(installation=self.installation, bearer=bearer, lifetime=LIFETIME, version=product_version())
@@ -153,8 +156,8 @@ class Owner:
         state = json.loads((self.directory / "access").read_bytes())
         return state.get("generation") == session.generation and state.get("installation") == self.installation
 
-    def session_reference(self, headers):
-        return self.sessions[digest(headers["authorization"][7:])].reference
+    def session(self, headers):
+        return self.sessions[digest(headers["authorization"][7:])]
 
     def _active(self, headers):
         # Caller holds owner_commit. Never use a bearer digest as a display identifier.
@@ -193,16 +196,22 @@ class Owner:
         return digest(operation+" "+headers["authorization"])
 
 
-def pickup(target,revision,directory=DIRECTORY):
+def pickup(target,revision,directory=DIRECTORY,*,confirm=None):
     """Only the fixed SSH operation may claim the pending request for local input."""
     with locked(directory) as state:
         entry = state.get("connection")
-        if (not entry or entry["claimed"] or state.get("installation")!=target
+        if (not entry or entry["claimed"] != (confirm is not None) or entry.get("accepted")
+                or state.get("installation")!=target or monotonic() >= entry.get("until", 0)
                 or entry["request"]["release"]!=revision
                 or entry["request"]["lifetime"].replace("-","")!=target
                 or entry["request"]["expires_ms"]<=time()*1000):
             raise ValueError("Return to Accounts and request a new connection.")
-        entry["claimed"] = True
+        if confirm is not None:
+            if digest(json.dumps(entry["request"]) + "\n") != confirm:
+                raise ValueError("The launch request changed.")
+            entry["accepted"] = True
+        else:
+            entry["claimed"] = True
         return entry["request"]
 
 
@@ -364,6 +373,12 @@ if __name__ == "__main__":
             deliver(DIRECTORY, *sys.argv[2:], sys.stdin.buffer, print)
         except (ValueError, OSError):
             sys.exit("No matching read request. Return to Accounts.")
+    elif len(sys.argv)==5 and sys.argv[1]=="accept-input":
+        try:
+            pickup(*sys.argv[2:4], confirm=sys.argv[4])
+            print("accepted")
+        except (ValueError, KeyError, OSError):
+            sys.exit("The pending connection changed.")
     elif len(sys.argv)==4 and sys.argv[1]=="pickup":
         try:
             print(json.dumps(pickup(*sys.argv[2:])))

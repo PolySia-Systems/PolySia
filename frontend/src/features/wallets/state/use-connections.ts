@@ -7,7 +7,49 @@ export { usePublicText as useLocalName } from "@/platform/workspace/action"
 import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
 
-export function useConnections(id: string | null, select: (id: string | null) => void) {
+// Keep the panel ticket in the authenticated workspace when private views unmount.
+// Only non-secret request metadata lives here. Never restart a pending action on remount.
+export function useAccessHandoff(id: string | null) {
+  const [checking, setChecking] = useState(false)
+  const [issue, setIssue] = useState("")
+  const [existing, setExisting] = useState<string>()
+  const attemptRef = useRef<string | null>(null)
+  useLayoutEffect(
+    () => () => {
+      attemptRef.current = null
+    },
+    [id]
+  )
+  const [pending, setPending] = useState<{
+    ticket: api.ConnectionTicket
+    plan: api.ConnectionPlan
+    deadline: number
+  }>()
+  const [notice, explain] = useState("")
+  const [readCode, setReadCode] = useState<string>()
+  return {
+    checking,
+    setChecking,
+    issue,
+    setIssue,
+    existing,
+    setExisting,
+    attemptRef,
+    pending,
+    setPending,
+    notice,
+    explain,
+    readCode,
+    setReadCode,
+  }
+}
+export type Handoff = ReturnType<typeof useAccessHandoff>
+
+export function useConnections(
+  id: string | null,
+  select: (id: string | null) => void,
+  handoff: Handoff
+) {
   const client = useQueryClient()
   const records = useDirectory()
   const [present, setPresent] = useState(navigator.onLine)
@@ -45,22 +87,21 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       ? { ...selected, status: "expired" as const }
       : selected
   const action = useAction(api.decide)
-  const [checking, setChecking] = useState(false)
-  const [issue, setIssue] = useState("")
-  const [existing, setExisting] = useState<string>()
-  const attempt = useRef<string | null>(null)
-  useLayoutEffect(
-    () => () => {
-      attempt.current = null
-    },
-    [id]
-  )
-  const [pending, setPending] = useState<{
-    ticket: api.ConnectionTicket
-    plan: api.ConnectionPlan
-    deadline: number
-  }>()
-  const [notice, explain] = useState("")
+  const {
+    checking,
+    setChecking,
+    issue,
+    setIssue,
+    existing,
+    setExisting,
+    attemptRef,
+    pending,
+    setPending,
+    notice,
+    explain,
+    readCode,
+    setReadCode,
+  } = handoff
   const waiting = useCurrent(pending?.deadline)
   const prepared = scope?.signing.find(
     (s) => s.session === row?.session && s.wallet === row?.wallet
@@ -76,7 +117,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     (!row || (!row.paused && !row.delegation))
 
   async function requestSigner(limits: api.ConnectionPlan["scope"]) {
-    if (busy || pending || attempt.current || scope?.execution !== "live") return
+    if (busy || pending || attemptRef.current || scope?.execution !== "live") return
     const operation = crypto.randomUUID()
     const lifetime = scope.lifetime
     const plan = {
@@ -91,26 +132,26 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         : {}),
     }
     const deadline = performance.now() + 90000
-    attempt.current = operation
+    attemptRef.current = operation
     setChecking(true)
     explain("")
     try {
       const ticket = await api.requestSigner(plan)
-      if (attempt.current === operation) setPending({ ticket, plan, deadline })
+      if (attemptRef.current === operation) setPending({ ticket, plan, deadline })
     } catch {
       explain(
         "Request unconfirmed. Check limits, sign-in and worker status. A pending request expires in 90 seconds."
       )
     } finally {
-      attempt.current = null
+      attemptRef.current = null
       setChecking(false)
     }
   }
 
   async function resolveSigner(cancel: boolean) {
-    if (!pending || busy || attempt.current || (!cancel && !(matches && waiting))) return
+    if (!pending || busy || attemptRef.current || (!cancel && !(matches && waiting))) return
     const { ticket, plan } = pending
-    attempt.current = ticket.operation
+    attemptRef.current = ticket.operation
     setChecking(true)
     explain("")
     try {
@@ -123,7 +164,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       await client.cancelQueries({ queryKey: ["account-section"] })
       client.removeQueries({ queryKey: ["account-section"] })
       const verified = await refreshDirectory()
-      if (attempt.current !== ticket.operation) return
+      if (attemptRef.current !== ticket.operation) return
       const result = verified?.accounts.find(
         (a) => a.operation === ticket.operation && a.status === "readable"
       )
@@ -152,16 +193,15 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         "Reply unconfirmed. Verify account status. Unfinished requests expire after 90 seconds."
       )
     } finally {
-      attempt.current = null
+      attemptRef.current = null
       setChecking(false)
       setPending(undefined)
     }
   }
-  const [readCode, setReadCode] = useState<string>()
   async function enroll(replacing: boolean, delegated: boolean, hours: number) {
-    if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
+    if (busy || attemptRef.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
-    attempt.current = operation
+    attemptRef.current = operation
     setChecking(true)
     setIssue("")
     setReadCode(operation.slice(0, 8))
@@ -174,11 +214,11 @@ export function useConnections(id: string | null, select: (id: string | null) =>
           duplicate = api.duplicate(error)
           return undefined
         })
-      if (attempt.current !== operation) return
+      if (attemptRef.current !== operation) return
       await client.cancelQueries({ queryKey: ["account-section"] })
       client.removeQueries({ queryKey: ["account-section"] })
       const readback = await records.refetch()
-      if (attempt.current !== operation) return
+      if (attemptRef.current !== operation) return
       if (
         !replacing &&
         duplicate &&
@@ -210,7 +250,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       }
       select(current.wallet)
     } finally {
-      attempt.current = null
+      attemptRef.current = null
       setReadCode(undefined)
       setChecking(false)
     }

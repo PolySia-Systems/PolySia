@@ -24,7 +24,7 @@ export function useOrderAttention(observe = false) {
   return useQuery({
     queryKey: ["order-attention"],
     queryFn: ({ signal }) => outstanding(signal),
-    refetchInterval: (q) => (observe && !q.state.error ? 25000 : false),
+    refetchInterval: (q) => (observe && (!q.state.error || q.state.data?.pending) ? 25000 : false),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: "always",

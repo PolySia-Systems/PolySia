@@ -1104,6 +1104,14 @@ def connection_channel(project,port):
                 if not raw.endswith(b"\n") or len(raw)>68:
                     child.stdin.close()
                     return 1
+                if not read:
+                    # The SSH dialog may outlive its initiating tab. Recheck the exact
+                    # public ticket under the app lock before releasing any input.
+                    from hashlib import sha256
+                    verified = subprocess.check_output(["docker","exec",services["app"]["Id"],
+                        "python","-m","polysia.api.owner","accept-input",target,revision,
+                        sha256(ticket).hexdigest()], timeout=10, stderr=subprocess.DEVNULL)
+                    require(verified==b"accepted\n", "Expired launch request.")
                 child.stdin.write(raw)
                 del raw
                 child.stdin.close()

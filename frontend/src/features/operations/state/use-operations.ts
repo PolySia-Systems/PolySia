@@ -1,4 +1,4 @@
-import { useCurrent } from "@/platform/workspace/use-directory"
+import { useCurrent, refreshAttention } from "@/platform/workspace/use-directory"
 import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -62,7 +62,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     try {
       await changeControl(change)
     } finally {
-      await Promise.all([control.refetch(), client.resetQueries({ queryKey: ["order-attention"] })])
+      await Promise.all([control.refetch(), refreshAttention(client)])
     }
   })
   const notice = useQuery({

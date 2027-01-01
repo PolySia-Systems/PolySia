@@ -64,6 +64,34 @@ class OwnerAccess(TestCase):
         for path in self.directory.iterdir():
             self.assertNotIn(secret.encode(), path.read_bytes())
 
+    def test_launch_prompt_rechecks_identity_revocation_expiry_and_single_use(self):
+        access = self.app.state.owner
+        target, revision = access.installation, "b" * 40
+        row = dict(lifetime=target, release=revision, expires_ms=10**14)
+        def pending():
+            with owner.locked(self.directory) as state:
+                state["connection"] = dict(request=row, claimed=False, until=clock()+90)
+            ticket = owner.pickup(target, revision, self.directory)
+            return owner.digest(json.dumps(ticket) + "\n")
+
+        def confirm(value):
+            return owner.pickup(target, revision, self.directory, confirm=value)
+
+        first = pending()
+        owner.issue(self.directory, reset=True)
+        with self.assertRaises(ValueError):
+            confirm(first)
+        row["operation"] = "replacement"
+        second = pending()
+        with self.assertRaises(ValueError):
+            confirm(first)
+        self.assertEqual(confirm(second), row)
+        with self.assertRaises(ValueError):
+            confirm(second)
+        pending()
+        with patch.object(owner,"monotonic",return_value=clock()+91), self.assertRaises(ValueError):
+            confirm(second)
+
     def sign_in(self):
         target, code = owner.issue(self.directory)
         data = dict(installation=target, code=code)

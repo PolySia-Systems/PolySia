@@ -409,6 +409,11 @@ def future_market():
                 observed[service] = dict(Id=service,HostConfig=dict(NetworkMode=project+"_default"),
                     Config=dict(Env=["POLYSIA_EXECUTION_MODE=live","POLYSIA_LIVE_ENABLED=true"]))
         def pickup(command,**options):
+            if command[6]=="accept-input":
+                assert command[:-1]==["docker","exec","app","python","-m","polysia.api.owner",
+                                      "accept-input",target,revision]
+                panel.pickup(target,revision,login.directory,confirm=command[-1])
+                return b"accepted\n"
             assert command==["docker","exec","app","python","-m","polysia.api.owner","pickup",target,revision]
             row = panel.pickup(target,revision,login.directory)
             try:

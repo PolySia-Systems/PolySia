@@ -603,6 +603,10 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     expect(Object.keys(plan).sort()).toEqual(["delegated", "lifetime", "operation"])
     const code = page.locator("[data-read-request]")
     await expect(code).toHaveText(plan.operation.slice(0, 8))
+    await button("Hide account details").click()
+    await expect(code).toHaveCount(0)
+    await button("Check account access").click()
+    await expect(code).toHaveText(plan.operation.slice(0, 8))
     const reply = execFileSync(
       "docker",
       [

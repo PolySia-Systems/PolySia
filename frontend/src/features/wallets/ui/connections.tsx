@@ -24,7 +24,13 @@ import { formatDecimal } from "@/financial/decimal"
 import { buyCeiling } from "@/domain/capacity"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
-import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
+import {
+  type Handoff,
+  useConnections,
+  useAccount,
+  useLocalName,
+  type Access,
+} from "../state/use-connections"
 import { PermissionLayout, type AccountArea } from "./permission-layout"
 import { Exposure } from "./exposure"
 import { Statement, useStatementSelection, type Inventory } from "./statement"
@@ -1059,17 +1065,19 @@ function ReceiptLink({ wallet, intent }: { wallet: string; intent: string }) {
 }
 
 export function Connections({
+  handoff,
   priorityIntent,
   wallet,
   select,
   adding,
 }: {
+  handoff: Handoff
   priorityIntent?: string
   wallet: string | null
   select: (id: string | null) => void
   adding: boolean
 }) {
-  const connection = useConnections(wallet, select)
+  const connection = useConnections(wallet, select, handoff)
   const { scope, present, row, busy, failed, denied, records } = connection
   const section = useRef<HTMLDivElement>(null)
   const focused = useRef<HTMLElement | null>(null)

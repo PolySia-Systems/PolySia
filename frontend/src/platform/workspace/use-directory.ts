@@ -64,3 +64,15 @@ export function useSection(
     refetchOnWindowFocus: !more,
   })
 }
+
+// Preserve only the unresolved bit until a definitive read. An invalidated
+// restriction or private order must not survive as current evidence.
+export async function refreshAttention(client: import("@tanstack/react-query").QueryClient) {
+  const queryKey = ["order-attention"]
+  await client.cancelQueries({ queryKey })
+  client.setQueryData<Awaited<ReturnType<typeof api.outstanding>>>(
+    queryKey,
+    (previous) => previous && { pending: previous.pending, validUntil: 0 }
+  )
+  await client.invalidateQueries({ queryKey })
+}
