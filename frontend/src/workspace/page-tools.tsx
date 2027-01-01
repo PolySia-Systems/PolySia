@@ -18,7 +18,18 @@ import { Button } from "@/components/ui/button"
 import type { useTabAppearance } from "@/platform/preferences/settings"
 
 export function useStarredTraders() {
-  return useTabMarks("polysia.discovery.stars", isWalletAddress)
+  const [marks, toggle] = useTabMarks("polysia.discovery.stars", isWalletAddress)
+  // Public labels improve tab search. Only addresses go to session storage.
+  const [names, remember] = useState<ReadonlyMap<string, string>>(() => new Map())
+  function star(address: string, label?: string) {
+    if (!isWalletAddress(address)) return
+    const next = new Map(names)
+    if (!marks.has(address) && label) next.set(address, label)
+    else next.delete(address)
+    remember(next)
+    toggle(address)
+  }
+  return [marks, star, names] as const
 }
 
 export const TabTheme = createContext<ReturnType<typeof useTabAppearance> | null>(null)

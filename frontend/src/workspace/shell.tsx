@@ -10,9 +10,9 @@ import { createPortal } from "react-dom"
 export const ActionCenter = createContext<{
   expanded: boolean
   expand: (value: boolean) => void
-  alert: boolean
-  flag: (value: boolean) => void
-}>({ expanded: false, expand: () => {}, alert: false, flag: () => {} })
+  alert: string
+  flag: (value: string) => void
+}>({ expanded: false, expand: () => {}, alert: "", flag: () => {} })
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
   const slot = useContext(NoticeSlot)
@@ -46,7 +46,7 @@ export function Workspace({
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
   const [expanded, expand] = useState(false)
-  const [alert, flag] = useState(true)
+  const [alert, flag] = useState("Checking restrictions and alerts.")
   const [rail, setRail] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   return (

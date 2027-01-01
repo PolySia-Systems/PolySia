@@ -310,6 +310,8 @@ class OwnerAccess(TestCase):
                           observed=int(time()))
             path.write_text(json.dumps(status))
             self.assertEqual(read()["destination"],"234")
+            with patch("time.time", return_value=status["observed"]+179.25):
+                self.assertEqual(self.client.get("/api/diagnostics").json()["notification_valid_ms"],750)
             for changes in (dict(installation="b"*32),dict(observed=1),dict(token="never-export")):
                 path.write_text(json.dumps(status|changes))
                 self.assertEqual(read()["mode"],"unverified")

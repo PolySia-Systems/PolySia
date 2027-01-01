@@ -12498,6 +12498,12 @@
             "title": "Entries",
             "type": "array"
           },
+          "notification_valid_ms": {
+            "maximum": 30000.0,
+            "minimum": 0.0,
+            "title": "Notification Valid Ms",
+            "type": "integer"
+          },
           "notifications": {
             "$ref": "#/components/schemas/AlertStatus"
           },
@@ -12507,6 +12513,7 @@
           }
         },
         "required": [
+          "notification_valid_ms",
           "notifications",
           "entries",
           "truncated",

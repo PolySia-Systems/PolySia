@@ -218,10 +218,22 @@ export function Overview({
     alerts.mode === "unverified" ||
     active.length > 0 ||
     state !== "open"
+  const message =
+    [
+      urgent ? "An unresolved order may still fill. Review it in Accounts." : "",
+      state === "halted"
+        ? "Live halted for all accounts."
+        : state === "entries_paused"
+          ? "New entries paused for all accounts."
+          : "",
+      readEnding ? "Read access ends in under five minutes." : "",
+    ]
+      .filter(Boolean)
+      .join(" ") || (attention ? "Check account restrictions and alerts before continuing." : "")
   useLayoutEffect(() => {
-    flag(attention)
-    return () => flag(true)
-  }, [attention, flag])
+    flag(message)
+    return () => flag("Checking restrictions and alerts.")
+  }, [message, flag])
   const reminder = readEnding && !masked ? <ReadReminder /> : null
   if (!visible) return reminder
   const blocked = state === "halted" || state === "entries_paused"

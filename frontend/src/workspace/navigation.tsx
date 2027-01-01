@@ -370,9 +370,7 @@ export function Navigation<T extends string>({
                         Resume profile edits
                       </Button>
                     )}
-                    {alert && (
-                      <p role="status">Check account restrictions and alerts before continuing.</p>
-                    )}
+                    {alert && <p role="status">{alert}</p>}
                     {session.active &&
                       (masked ? (
                         <Button variant="outline" onClick={() => setPanel("Profile and settings")}>

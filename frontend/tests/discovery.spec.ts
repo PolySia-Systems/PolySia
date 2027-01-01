@@ -997,6 +997,8 @@ for (const appearance of ["Light", "Dark"]) {
         await expect(page.getByRole("dialog")).toContainText("Northstar")
         await page.keyboard.press("Escape")
         await button(page, "Watchlist").click()
+        await dialog.getByRole("searchbox").fill("northst")
+        await expect(dialog.getByText("Northstar", { exact: true })).toBeVisible()
         await button(page, "Unstar").click()
         await expect(page.getByText("Your watchlist is empty")).toBeVisible()
         await page.keyboard.press("Escape")

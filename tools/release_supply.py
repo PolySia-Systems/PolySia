@@ -118,6 +118,14 @@ def unpack(archive, target):
                 with source.extractfile(item) as stream, destination.open("xb") as output:
                     shutil.copyfileobj(stream, output)
                 destination.chmod(0o755 if item.mode & 0o111 else 0o644)
+    # Grafana reads this static tree through a read-only mount as uid 472.
+    # mkdir honors the installing operator's umask, including 077. Keep the
+    # rest of the release, private parent and generated credentials untouched.
+    public = Path("deploy/monitoring/provisioning")
+    folders = {parent for path in seen for parent in path.parents
+               if parent.is_relative_to(public)}
+    for folder in folders:
+        (target / folder).chmod(0o755)
 
 
 def validate_package(metadata, head):

@@ -35,7 +35,7 @@ export const historyQuery = {
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
     const started = performance.now()
     const { data } = await recentDiagnostics(policy(signal))
-    return { ...data, validUntil: started + 30000 }
+    return { ...data, validUntil: started + Math.min(data.notification_valid_ms, 30000) }
   },
   retry: false,
   staleTime: 30000,

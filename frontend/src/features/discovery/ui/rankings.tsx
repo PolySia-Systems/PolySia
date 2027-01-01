@@ -162,7 +162,7 @@ type Props = {
   contained?: boolean
   favorites?: {
     stars: ReadonlySet<string>
-    star: (address: string) => void
+    star: (address: string, label?: string) => void
     onlyStarred: boolean
     toggleStarred: () => void
   }
@@ -356,7 +356,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
             aria-label={"Star " + wallets.name(row.original)}
             title="Star in this tab"
             className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
-            onClick={() => favorites.star(row.original.address)}
+            onClick={() => favorites.star(row.original.address, wallets.name(row.original))}
           >
             <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
           </Button>

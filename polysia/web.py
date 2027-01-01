@@ -233,6 +233,7 @@ def alert_status(installation):
 
 
 class RecentDiagnostics(Strict):
+    notification_valid_ms: Annotated[int, Field(ge=0, le=30000)]
     notifications: AlertStatus
     entries: list[Diagnostic]
     truncated: bool
@@ -243,7 +244,13 @@ class RecentDiagnostics(Strict):
 def recent_diagnostics(request: Request):
     if not request.app.state.installed:
         raise Refusal(403)
-    return dict(diagnostics.recent(),notifications=alert_status(request.app.state.owner.installation))
+    from time import time
+    status = alert_status(request.app.state.owner.installation)
+    # Bound client display by the remaining age of the host observation.
+    remaining = 30000
+    if status.mode == "enabled":
+        remaining = max(0, min(remaining, int((status.observed + 180 - time()) * 1000)))
+    return dict(diagnostics.recent(), notifications=status, notification_valid_ms=remaining)
 
 
 @operations.get("/api/host", **operation("hostObservation", response_model=owner.HostObservation))

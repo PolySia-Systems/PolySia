@@ -2866,12 +2866,52 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await page.getByRole("link", { name: "PolySia home", exact: true }).click()
   await page.getByRole("button", { name: /^Action center/ }).press("Enter")
   const center = page.getByRole("dialog", { name: "Action center" })
+  await expect(center).toContainText("An unresolved order may still fill.")
   await center.getByRole("button", { name: "Recent" }).click()
   await expect(center).not.toContainText(intent)
   await expect(center).not.toContainText(account.wallet)
   await center.getByRole("button", { name: /Review privacy/ }).click()
   await expect(button(page, "Show private details")).toBeVisible()
   expect(commands).toEqual([])
+})
+
+test("directory-first risk survives loss of both reads while no private evidence is retained", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account } = await accountFixture(page)
+  scope.mode = "provider"
+  const intent = crypto.randomUUID()
+  Object.assign(scope, {
+    outstanding: [{ wallet: account.wallet, intent, status: "uncertain", reserve: "4.000000" }],
+    more_outstanding: false,
+  })
+  let lost = false
+  await page.route("**/api/order-attention", (r) =>
+    lost ? r.abort("connectionreset") : r.fulfill({ json: { pending: false } })
+  )
+  await page.goto("/?tool=wallets")
+  await expect(button(page, "Check account access")).toBeVisible()
+  const notice = page.getByText(/An unresolved order may still fill/)
+  await expect(notice).toHaveCount(0)
+  await button(page, "Check account access").click()
+  await expect(
+    page.getByText("Order status unknown. It may still fill.", { exact: true })
+  ).toBeVisible()
+  await expect(notice).toBeVisible()
+  lost = true
+  const interrupted = page.waitForRequest("**/api/connections")
+  await page.route("**/api/connections", (r) => r.abort("connectionreset"))
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await interrupted
+  await expect(
+    page
+      .getByRole("region", { name: "Account permission" })
+      .getByRole("button", { name: "Retry", exact: true })
+  ).toBeVisible()
+  await expect(notice).toContainText("Current status unverified")
+  await expect(page.locator("main:visible")).not.toContainText(intent)
+  await expect(page.locator("main:visible")).not.toContainText(account.wallet)
 })
 
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({

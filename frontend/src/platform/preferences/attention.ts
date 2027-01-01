@@ -4,7 +4,12 @@ export { useAlertHistory }
 import { readers } from "@/platform/workspace/readers"
 import { useRuntime, useSession } from "./session"
 import { useQuery } from "@tanstack/react-query"
-import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
+import {
+  useCurrent,
+  useDirectory,
+  useSection,
+  readAttention,
+} from "@/platform/workspace/use-directory"
 import { scopeLost, type Access, outstanding, readControl } from "@/platform/workspace/connections"
 
 export { useCurrent }
@@ -15,8 +20,12 @@ export type AccountWork = NonNullable<
 export function useOrderAttention(observe = false) {
   return useQuery({
     queryKey: ["order-attention"],
-    queryFn: ({ signal }) => outstanding(signal),
-    refetchInterval: (q) => (observe && (!q.state.error || q.state.data?.pending) ? 25000 : false),
+    queryFn: ({ client, signal }) => readAttention(client, signal),
+    refetchInterval: (q) =>
+      observe &&
+      (!q.state.error || q.state.data?.pending || (q.state.data && !scopeLost(q.state.error)))
+        ? 25000
+        : false,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: "always",

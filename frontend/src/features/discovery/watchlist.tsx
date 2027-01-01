@@ -21,7 +21,7 @@ import {
 import { WalletAddress } from "@/financial/identity"
 
 export function Watchlist({
-  marks: [stars, toggle],
+  marks: [stars, toggle, names],
   open,
   change,
   inspect,
@@ -51,12 +51,14 @@ export function Watchlist({
     .filter(
       ({ address, record }) =>
         (!available || kind === "all" || (kind === "notes" ? record?.note.trim() : record)) &&
-        matchesList(query, address, record?.label, record?.name, record?.note)
+        matchesList(query, address, names.get(address), record?.label, record?.name, record?.note)
     )
   if (order !== "added")
     visible.sort((a, b) => {
       const label = (item: typeof a) =>
-        order === "name" ? item.record?.label || item.record?.name || item.address : item.address
+        order === "name"
+          ? item.record?.label || item.record?.name || names.get(item.address) || item.address
+          : item.address
       return label(a).localeCompare(label(b)) || a.address.localeCompare(b.address)
     })
   const reset = () => {
@@ -136,9 +138,9 @@ export function Watchlist({
                       <div className="flex items-center gap-2">
                         <TraderMark address={address} className="size-8" />
                         <div className="min-w-0">
-                          {record && (
+                          {(record || names.has(address)) && (
                             <strong>
-                              <bdi>{record.label || record.name}</bdi>
+                              <bdi>{record?.label || record?.name || names.get(address)}</bdi>
                             </strong>
                           )}
                           <WalletAddress address={address} compact />
