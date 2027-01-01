@@ -744,7 +744,6 @@ export function Discovery({
                       {...source}
                       returnToTriggerOnly
                       className="me-auto @max-[32rem]:me-0 @max-[22rem]:text-xs bg-transparent border-transparent shadow-none text-caption font-semibold px-1 @max-[24rem]:[&>svg:first-child]:hidden"
-                      valueClassName={buyerSource ? "min-[741px]:@max-[46rem]:sr-only" : undefined}
                       icon={buyerSource ? <ScanSearch /> : <Trophy />}
                     />
                   )

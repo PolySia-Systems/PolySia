@@ -2466,6 +2466,12 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await page.keyboard.press("Enter")
     const details = page.getByRole("dialog", { name: "Simulated copy basis" })
     await expect(details).toContainText("verified and uninterrupted replay")
+    const title = details.getByRole("heading", { name: "Simulated copy basis" })
+    await expect(title).toBeInViewport()
+    expect(
+      await title.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+    ).toBeLessThanOrEqual(2)
+    expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.keyboard.press("Escape")
     await expect(basis).toBeFocused()
     await expect(heading.locator(":scope > .headbtn [data-act=ws-budget]")).toHaveAccessibleName(
@@ -2888,6 +2894,11 @@ test("retained public history cannot hide missing copy reasons; buyer research r
   await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
   await expect(grid.getByRole("columnheader")).toHaveCount(14) // selection and Premier overview
   await page.setViewportSize({ width: 741, height: 795 })
+  const selectedSource = page
+    .getByRole("combobox", { name: "Data source" })
+    .getByText("Buyer research")
+  await expect(selectedSource).toBeInViewport()
+  expect(await selectedSource.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(1)
   await expect(grid.getByRole("columnheader", { name: "Leader PnL history" })).toBeVisible()
   await expect(grid.getByRole("columnheader", { name: "Copy win rate" })).toBeVisible()
   await expect(grid.getByRole("columnheader")).toHaveCount(7)
