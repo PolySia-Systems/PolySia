@@ -334,7 +334,8 @@ async function contradictoryPairs(page: Page) {
   }
   pending = substitution("refusal", "5.13", [1])
   const viewport = page.viewportSize()!
-  await page.setViewportSize({ width: 390, height: 844 })
+  // Leave the result below the fold even in Premier's denser layout.
+  await page.setViewportSize({ width: 390, height: 610 })
   await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
   await expect(result).not.toBeInViewport()
   await cap.fill("5.13")
@@ -3248,9 +3249,9 @@ test("a concurrent default already saved is not a change to save again", async (
   })
   const row = page.getByRole("table", { name: "Trader rankings" }).locator("tbody tr").first()
   for (const [label, height] of [
-    ["Standard", "62px"],
-    ["Compact", "54px"],
-    ["Auto", "54px"],
+    ["Standard", "53px"],
+    ["Compact", "46px"],
+    ["Auto", "46px"],
   ] as const) {
     const before = changes.length
     if (label === "Auto") {
@@ -3269,12 +3270,12 @@ test("a concurrent default already saved is not a change to save again", async (
     await expect(row).toHaveCSS("height", height)
     if (label === "Compact") {
       await page.setViewportSize({ width: 1440, height: 980 })
-      await expect(row).toHaveCSS("height", "54px")
+      await expect(row).toHaveCSS("height", "46px")
       const small = await page.addStyleTag({ content: "main {max-width:390px}" })
       await expect(page.getByText(/Compact stays saved/)).toBeVisible()
-      await expect(row).not.toHaveCSS("height", "54px")
+      await expect(row).not.toHaveCSS("height", "46px")
       await small.evaluate((el) => (el as Element).remove())
-      await expect(row).toHaveCSS("height", "54px")
+      await expect(row).toHaveCSS("height", "46px")
       await page.setViewportSize({ width: 1280, height: 720 })
     }
     await page.getByRole("link", { name: "Settings", exact: true }).click()

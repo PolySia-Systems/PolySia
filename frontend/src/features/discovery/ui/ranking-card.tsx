@@ -73,6 +73,7 @@ export function RankingCard({
 
   return (
     <Card
+      data-rankings=""
       className={
         sample
           ? "overflow-clip rounded-none! border-x-0 bg-transparent shadow-none " +

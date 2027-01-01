@@ -978,6 +978,7 @@ export const Rankings = memo(function Rankings(props: Props) {
             : undefined
         }
         style={layout && !view.narrow ? { minWidth: view.width } : undefined}
+        data-traders={layout ? "study" : "market"}
         density={layout ? "comparison" : "rankings"}
         contained={props.contained}
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}

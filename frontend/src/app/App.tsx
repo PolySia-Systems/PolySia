@@ -1,3 +1,4 @@
+import { Density } from "@/features/settings/density"
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
@@ -201,6 +202,12 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
+          density={signedIn && !!settings.data && !shield && <Density />}
+          connectAccount={
+            signedIn && !shield
+              ? () => navigate("wallets", undefined, "connect-account")
+              : undefined
+          }
           hasTools={hasTools}
           tabSettings={preferences && !shield}
           route={route}
@@ -349,9 +356,6 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
-                connectAccount={
-                  signedIn ? () => navigate("wallets", undefined, "connect-account") : undefined
-                }
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
                 resume={() => navigate(home)}

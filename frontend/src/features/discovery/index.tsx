@@ -17,7 +17,6 @@ import {
   ChevronRight,
   Trophy,
   Wallet,
-  UserRoundPlus,
   ScanSearch,
   Diff,
   CalendarDays,
@@ -148,7 +147,7 @@ function InspectionSteps({
   )
 }
 const boardLayout =
-  "grid grid-cols-[minmax(0,1fr)_clamp(21rem,32%,25rem)] items-start gap-5 @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
+  "grid grid-cols-[minmax(0,1fr)_clamp(22rem,32%,25rem)] items-start gap-5 @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
 function Loading() {
   return (
     <div className={boardLayout} aria-hidden="true">
@@ -170,7 +169,6 @@ export function Discovery({
   savedPeriod,
   startBudget,
   startWallet,
-  connectAccount,
   zone,
   visible,
   resume,
@@ -181,7 +179,6 @@ export function Discovery({
 }: {
   startBudget?: () => void
   startWallet?: () => void
-  connectAccount?: () => void
   savedPeriod: Period
   zone: string
   visible: boolean
@@ -192,7 +189,7 @@ export function Discovery({
   build: (intent: Target) => void
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
-  const [advanced, setAdvanced] = useState(false)
+  const [advanced, setAdvanced] = useState(true)
   const [budgetOpen, setBudgetOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [differences, setDifferences] = useState(false)
@@ -607,14 +604,20 @@ export function Discovery({
     </Alert>
   ) : null
   return (
-    <div className={focused ? "flex h-dvh flex-col pt-1" : "contents"}>
+    <div id="discovery" className={focused ? "flex h-dvh flex-col pt-1" : "contents"}>
       <div hidden={focused}>
         <PageTools
           focusSearch={focusSearch}
           heading={heading}
-          end={focused ? null : rankingActions}
+          end={
+            focused ? null : (
+              <div data-ranking-controls="" className="contents">
+                {rankingActions}
+              </div>
+            )
+          }
           label="Filter traders on this page"
-          placeholder="Filter page by trader or wallet…"
+          placeholder="Search trader or wallet"
           query={term}
           text={filterText}
           change={changeTerm}
@@ -654,18 +657,9 @@ export function Discovery({
                 aria-expanded={budgetOpen}
                 onClick={() => setBudgetOpen(!budgetOpen)}
               >
-                <Wallet aria-hidden className="@max-[22rem]:hidden" /> Start with a budget
+                <Wallet aria-hidden className="@max-[22rem]:hidden" />{" "}
+                <span className="budgetLabel">Start with a budget</span>
               </Button>
-              {connectAccount && (
-                <Button
-                  id="connect-account"
-                  variant="ghost"
-                  className={toolbar.field}
-                  onClick={connectAccount}
-                >
-                  <UserRoundPlus aria-hidden /> Connect account
-                </Button>
-              )}
               {changed && !buyerSource && (
                 <Button
                   variant="ghost"
@@ -763,6 +757,7 @@ export function Discovery({
       )}
       {sample && (hasRows ? <AppliedFilters filter={filter} change={onFilter} /> : review)}
       <div
+        data-market-tools=""
         hidden={buyerSource}
         className="flex flex-wrap gap-x-3 gap-y-1 items-center mb-1 @max-[46rem]:gap-1"
       >

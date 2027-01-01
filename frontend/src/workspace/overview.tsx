@@ -1,3 +1,5 @@
+import { useContext, useLayoutEffect } from "react"
+import { ActionCenter } from "./shell"
 import { buyCeiling } from "@/domain/capacity"
 import { Fragment } from "react"
 import { ArrowUpRight, CircleAlert, RefreshCw, ShieldCheck, ShieldAlert } from "lucide-react"
@@ -194,6 +196,12 @@ export function Overview({
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
+  const { expanded, flag } = useContext(ActionCenter)
+  const attention = urgent || !summary || active.length > 0 || state !== "open"
+  useLayoutEffect(() => {
+    flag(attention)
+    return () => flag(false)
+  }, [attention, flag])
   const blocked = state === "halted" || state === "entries_paused"
   const stateLabel = state
     ? state === "halted"
@@ -233,7 +241,7 @@ export function Overview({
     <section
       aria-label="Owner overview"
       data-entry-decision={urgent ? "order" : record || !checking ? "normal" : undefined}
-      className="@container grid gap-2 border-b pb-3 text-caption wrap-anywhere"
+      className="@container grid gap-2 empty:hidden text-caption wrap-anywhere"
     >
       {urgent && (
         <section
@@ -287,80 +295,84 @@ export function Overview({
           )}
         </section>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {!urgent && status}
-          <span className="text-muted-foreground">
-            Installation {session.target?.slice(-8)} · v{session.version}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!urgent && <a {...accounts()}>Account access</a>}
-          <a {...operations}>Controls and alerts</a>
-          <Button
-            variant="ghost"
-            disabled={checking}
-            focusableWhenDisabled
-            onClick={() => void refresh()}
-          >
-            <RefreshCw aria-hidden /> Refresh overview
-          </Button>
-        </div>
-      </div>
-      {fallback && (
-        <p role="status" className="text-warning">
-          Installation revision {fallback.revision} · Account access and outstanding orders
-          unverified.
-        </p>
-      )}
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-muted-foreground">
-        {summary && (
-          <p>
-            <span className="font-medium text-foreground">
-              {summary.connections
-                ? summary.connections +
-                  " connections · " +
-                  summary.blocked +
-                  " paused or unavailable"
-                : "No connected account"}
-            </span>
-            {" · As of "}
-            {utc(summary.observed)} · Separate trading permission required
-          </p>
-        )}
-        <p>
-          Alerts{" "}
-          <span className={active.length ? "font-medium text-warning" : "text-foreground"}>
-            {alerts?.mode ?? "unverified"}
-          </span>
-          {alerts?.observed && <> · {utc(alerts.observed * 1000)}</>}
-          {active.length > 0 && (
-            <> · Needs attention · {active.map((e) => e.category).join(", ")}</>
+      {(expanded || urgent) && (
+        <div id="account-overview" className="@container grid gap-3 wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              {!urgent && status}
+              <span className="text-muted-foreground">
+                Installation {session.target?.slice(-8)} · v{session.version}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!urgent && <a {...accounts()}>Account access</a>}
+              <a {...operations}>Controls and alerts</a>
+              <Button
+                variant="ghost"
+                disabled={checking}
+                focusableWhenDisabled
+                onClick={() => void refresh()}
+              >
+                <RefreshCw aria-hidden /> Refresh overview
+              </Button>
+            </div>
+          </div>
+          {fallback && (
+            <p role="status" className="text-warning">
+              Installation revision {fallback.revision} · Account access and outstanding orders
+              unverified.
+            </p>
           )}
-        </p>
-        {scans ? (
-          <p>
-            {scans.holders.length} Shadow subscriptions
-            {lastPoll !== undefined
-              ? " · Oldest last poll " + utc(lastPoll)
-              : scans.holders.length
-                ? " · Polls unverified"
-                : ""}
-          </p>
-        ) : (
-          summary && <p>{summary.supervised} Shadow subscriptions · Polls unverified</p>
-        )}
-      </div>
-      {!!connections && (
-        <AccountSummary
-          {...selection}
-          work={summary?.work ?? []}
-          restricted={
-            !summary ||
-            state !== "open" ||
-            (urgent && (!item || item.wallet === selection.selected))
-          }
-        />
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-muted-foreground">
+            {summary && (
+              <p>
+                <span className="font-medium text-foreground">
+                  {summary.connections
+                    ? summary.connections +
+                      " connections · " +
+                      summary.blocked +
+                      " paused or unavailable"
+                    : "No connected account"}
+                </span>
+                {" · As of "}
+                {utc(summary.observed)} · Separate trading permission required
+              </p>
+            )}
+            <p>
+              Alerts{" "}
+              <span className={active.length ? "font-medium text-warning" : "text-foreground"}>
+                {alerts?.mode ?? "unverified"}
+              </span>
+              {alerts?.observed && <> · {utc(alerts.observed * 1000)}</>}
+              {active.length > 0 && (
+                <> · Needs attention · {active.map((e) => e.category).join(", ")}</>
+              )}
+            </p>
+            {scans ? (
+              <p>
+                {scans.holders.length} Shadow subscriptions
+                {lastPoll !== undefined
+                  ? " · Oldest last poll " + utc(lastPoll)
+                  : scans.holders.length
+                    ? " · Polls unverified"
+                    : ""}
+              </p>
+            ) : (
+              summary && <p>{summary.supervised} Shadow subscriptions · Polls unverified</p>
+            )}
+          </div>
+          {!!connections && (
+            <AccountSummary
+              {...selection}
+              work={summary?.work ?? []}
+              restricted={
+                !summary ||
+                state !== "open" ||
+                (urgent && (!item || item.wallet === selection.selected))
+              }
+            />
+          )}
+        </div>
       )}
     </section>
   )

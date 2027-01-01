@@ -23,6 +23,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       .split(" ")
     await code.fill(token)
     await button("Sign in").click()
+    await page.getByRole("button", { name: /^Action center/ }).click()
     const overview = page.getByRole("region", { name: "Owner overview" })
     await expect(overview).toContainText("No installation hold")
     if (first)

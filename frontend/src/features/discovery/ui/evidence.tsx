@@ -43,15 +43,16 @@ export function useAboveViewport(requireWhole = false) {
   const observe = useCallback(
     (node: HTMLElement | null) => {
       if (!node) return
+      const top = document.getElementById("masthead")?.getBoundingClientRect().height ?? 0
       const observer = new IntersectionObserver(
         ([entry]) => {
           setAbove(
             requireWhole
-              ? entry.boundingClientRect.top < 0
-              : !entry.isIntersecting && entry.boundingClientRect.bottom <= 0
+              ? entry.boundingClientRect.top < top
+              : !entry.isIntersecting && entry.boundingClientRect.bottom <= top
           )
         },
-        { threshold: requireWhole ? [0, 1] : 0 }
+        { threshold: requireWhole ? [0, 1] : 0, rootMargin: "-" + top + "px 0px 0px" }
       )
       observer.observe(node)
       return () => observer.disconnect()

@@ -45,7 +45,7 @@ export function ThemeSwitch() {
         setSwitching(true)
         theme.change(light ? "light" : "dark")
       }}
-      className="relative text-muted-foreground hover:text-primary"
+      className="hit relative text-muted-foreground hover:text-primary"
     >
       <Sun
         aria-hidden
@@ -215,6 +215,7 @@ export function PageTools({
   const collapsed = !!source && !fit.search && !show
   return (
     <div
+      data-page-heading=""
       ref={bar}
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[59rem]:py-4 [@media(max-height:47rem)]:py-2"
     >
@@ -238,18 +239,17 @@ export function PageTools({
           {source(fit.source)}
         </div>
       )}
+      {actions && (
+        <div className="pageActions flex min-w-0 flex-wrap items-center gap-2 ms-auto">
+          {actions}
+        </div>
+      )}
       {end}
       {toolbar &&
         createPortal(
           <>
-            <div
-              hidden={collapsed}
-              className="relative isolate before:absolute before:pointer-events-none before:-z-10 before:inset-x-0 before:inset-y-face-inset before:rounded-control before:border before:border-divider before:bg-background before:transition-colors hover:before:border-input focus-within:before:border-accent-blue focus-within:before:ring-3 focus-within:before:ring-picked min-w-[min(100%,14rem)] flex-1 max-w-[clamp(15rem,23vw,25.625rem)] me-auto @max-[53rem]:order-last @max-[53rem]:basis-full @max-[53rem]:max-w-none"
-            >
-              <Search
-                aria-hidden
-                className="size-4 absolute top-1/2 -translate-y-1/2 start-3 text-muted-foreground pointer-events-none @max-[18rem]:hidden"
-              />
+            <div id="searchBox" hidden={collapsed} className="relative isolate min-w-0">
+              <Search aria-hidden className="size-4 text-muted-foreground pointer-events-none" />
               <Input
                 ref={input}
                 type="text"
@@ -302,7 +302,7 @@ export function PageTools({
             {collapsed && (
               <Button
                 ref={trigger}
-                className="ms-auto"
+                className="hit ms-auto"
                 size="icon"
                 variant="ghost"
                 aria-label={label}
@@ -312,11 +312,6 @@ export function PageTools({
               >
                 <Search aria-hidden />
               </Button>
-            )}
-            {actions && (
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 @max-[53rem]:order-last @max-[53rem]:basis-full @min-[53rem]:ms-auto">
-                {actions}
-              </div>
             )}
           </>,
           toolbar
