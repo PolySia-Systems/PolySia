@@ -1329,6 +1329,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         const detached = simulationBasis(current, group, false, shadow)
         assert.equal(detached.label, "Unavailable")
         assert.match(detached.detail, /Shadow/)
+        const other = group[1]
+        assert.equal(observeRows(current, shadow)(other, "copy_net").value, undefined)
+        const filtered = simulationBasis(current, [other], false, shadow)
+        assert.deepEqual(filtered, detached)
         assert.match(simulationBasis(current, group, false, undefined).detail, /study/)
         const results = period ? periodReadings(current, period, false) : new Map()
         if (period && patch.capital === "1") {

@@ -324,6 +324,13 @@ function suppliedReading(board: Board, row: Trader, id: FieldId, results?: Outco
   if (reading && (!reading.revision || reading.revision === board.discovery?.revision))
     return reading
 }
+// The linked comparison owns the whole copy column, even when its wallets
+// are filtered out. Do not mix the archived replay back into that view.
+function hasShadowResults(results: OutcomesByWallet) {
+  return Array.from(results.values()).some(
+    (report) => report.copy_net && !report.copy_net.replayDays
+  )
+}
 function readField(
   board: Board,
   row: Trader,
@@ -347,12 +354,7 @@ function readField(
       cache?.set(row.address, readings)
     }
     const reading = readings[id]
-    if (
-      reading &&
-      fields[id][1] === 3 &&
-      results &&
-      Array.from(results.values()).some((report) => report.copy_net && !report.copy_net.replayDays)
-    )
+    if (reading && fields[id][1] === 3 && results && hasShadowResults(results))
       return {
         detail: buyer.automatic
           ? "Choose All 17 to inspect the recorded replay separately."
@@ -590,7 +592,7 @@ export function simulationBasis(
   const interval = results.interval
   if (interval && (interval.board !== board || interval.blocked))
     return missing("Refresh the sample to verify the selected period.")
-  if (!interval && rows.some((row) => results.get(row.address)?.copy_net))
+  if (hasShadowResults(results))
     return missing(
       "A linked Shadow result uses a separate run. Choose Overview to inspect recorded replay capital."
     )
