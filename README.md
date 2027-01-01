@@ -94,7 +94,7 @@ cd ..
 python -B -m tests.discovery_preview
 ```
 
-Open the [local entry](http://127.0.0.1:18785/) to check static delivery. This checkout intentionally serves an empty document until [Premier Plus](DESIGN.md#verify-the-design-source) is installed and connected. The task descriptions below are requirements for that transfer. Do not deploy this revision or use it for trading.
+Open the [local entry](http://127.0.0.1:18785/) to check static delivery. Compare the interface with the [approved HTML](DESIGN.md#verify-the-design-source). A rendered page alone does not establish a working connection. Do not deploy this revision or use it for trading.
 
 Run `npm --prefix frontend run required -- selected boundary.spec.ts` for isolated data checks. Run `python tools/check.py` from the root after edits. [Execution and CI](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) govern qualification.
 

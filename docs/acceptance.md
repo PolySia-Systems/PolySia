@@ -79,7 +79,7 @@ These are controlled engineering observations. Record exact candidate, inputs, i
 | ID | Due scope | Status | Demonstrated scope / remaining boundary |
 | --- | --- | --- | --- |
 | G00 | M0 | verified | Scoped [foundation](#integrated-foundation-checkpoint), fresh reviewer, workflow and diagnostic correlation; changed harness requires fresh proof. |
-| Q01 | M1 onward / [affected UI](product-interaction-requirements.md#required-check) | pending | The [earlier Discovery review](#interface-qualification) covers only its historical scope. Current rendered scores, independent and human review, owner visual approval and release decision remain open. |
+| Q01 | M1 onward / [affected UI](product-interaction-requirements.md#required-check) | pending | The [earlier Discovery review](#interface-qualification) covers only its historical scope. Current rendered task evidence, independent and human review, owner visual approval and release decision remain open. |
 | Q02 | Operator commands / M5 | partial | [Operator](#simulation-and-operator-journeys) installed command, noninteractive and recovery fixtures; full maintenance due. |
 | A01 | M1 / M5 coverage | partial | [Discovery](#evidence-by-decision) public ranked/unranked, 3-family standing, Predictions assessment and draft; sample-limited, beginner/human breadth due. |
 | A02 | M1â€“M3 | partial | [Draft / run](#strategy-and-execution) saved revision, preview, supported independent/shared Shadow, isolated Live-review lifecycle; intended account/actual funded cycle open. |
@@ -162,7 +162,7 @@ Sample = overall Predictions, not topical/multiple families. [Source coverage](a
 
 ### Discovery rankings and comparisons
 
-Apply the [required check](product-interaction-requirements.md#required-check) to the exact candidate. The renderer and its presentation-dependent test journeys have been retired at the owner’s request. Interface obligations below remain pending until the approved document is bound and equivalent evidence is reviewed.
+Apply the [required check](product-interaction-requirements.md#required-check) to the exact candidate. Check the interface derived directly from the approved HTML. Keep obligations open until the relevant installed journeys and visual evidence pass independent review.
 
 - Controlled checks still cover [cache and request boundaries](../frontend/tests/boundary.spec.ts) and [served files](../frontend/tests/entry.spec.ts). Requalify discovery, editing, privacy, permissions, operations, interrupted submissions, recovery, keyboard access, reflow, precision and attribution on the real interface.
 - Installed Research must verify persisted decisions, cross-account isolation, fresh observations, refusal and uncertain writes. Shadow must verify frozen terms, statement coverage, independent monitoring and reconciliation, including the Replay handoff.

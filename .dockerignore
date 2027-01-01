@@ -19,6 +19,8 @@
 !frontend/vite.config.ts
 !frontend/scripts/
 !frontend/scripts/*.mjs
+!frontend/scripts/inter.txt
+!frontend/scripts/lucide.txt
 !frontend/src/
 !frontend/src/**
 # Host installs and contract generation can run while BuildKit reads this tree.

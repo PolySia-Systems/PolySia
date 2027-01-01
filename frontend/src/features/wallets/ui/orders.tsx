@@ -1,0 +1,351 @@
+import { useState, useEffect } from "react"
+import { Button, Field, Feedback, Pair, Panel, Modal } from "@/components/controls"
+import { Evidence } from "@/components/evidence"
+import { useOrders, type Subject } from "../state/use-orders"
+type Control = Exclude<
+  Parameters<ReturnType<typeof useOrders>["commit"]["run"]>[0],
+  { body: unknown }
+>
+export function Orders({ subject }: { subject: Subject }) {
+  const o = useOrders(subject)
+  const { book: b, eligibility: e, proposal: p } = o
+  const [command, review] = useState<Control>()
+  const proposal = p?.result
+  const [elapsed, expire] = useState<typeof proposal>()
+  const expired = elapsed === proposal
+  useEffect(() => {
+    if (!proposal) return
+    const timer = setTimeout(() => expire(proposal), Math.max(0, proposal.expires_ms - Date.now()))
+    return () => clearTimeout(timer)
+  }, [proposal])
+  if (!b || o.read.error || o.read.isPaused)
+    return (
+      <Panel title="Orders">
+        <Feedback error={o.read.error} busy={o.read.isFetching} retry={() => void o.read.refetch()}>
+          Order authority unavailable. No action permitted.
+        </Feedback>
+      </Panel>
+    )
+  const busy = o.review.isPending || o.commit.isPending
+  const wallet = subject.wallet,
+    mandate = b.mandate
+  const held = !!o.unknown || o.unknown === null
+  const asset = e?.selected ?? ""
+  const manual = { asset, wallet, limit: o.price, nominal: o.size }
+  const canReview =
+    !busy &&
+    !held &&
+    !!e &&
+    !!asset &&
+    (o.opening ? e.canSell : e.canIncrease) &&
+    [o.size, o.price, o.maximum].every((value) => /^[0-9]{1,14}(?:\.[0-9]{1,6})?$/.test(value))
+  const restrict = (action: "pause" | "stop", member: string | null = null) =>
+    review({
+      subject,
+      mandate,
+      action,
+      operation: crypto.randomUUID(),
+      member,
+      revision: b.revision,
+      scope: member ? "member" : "account",
+    })
+  return (
+    <Panel
+      title="Orders and commitments"
+      tools={<Button onClick={() => void o.read.refetch()}>Refresh orders</Button>}
+    >
+      <code>{wallet}</code>
+      <Pair label="Execution">
+        {b.execution} · {b.restriction}
+      </Pair>
+      <Pair label="Mandate">{mandate}</Pair>
+      <Pair label="Control">
+        {b.stopped ? "Stopped" : b.paused ? "Paused" : b.ready ? "Ready" : "Held"}
+      </Pair>
+      <Pair label="Committed">{b.committed} pUSD</Pair>
+      <Pair label="Maximum debit">{b.maximum} pUSD</Pair>
+      <Pair label="Fee limit">{b.fee_limit} pUSD</Pair>
+      <Pair label="Pending or unresolved">
+        {b.records.filter((row) => !["closed", "withheld"].includes(row.status)).length}
+      </Pair>
+      {b.exit_coverage && (
+        <Evidence title="Exit coverage and missing capacity" value={b.exit_coverage} />
+      )}
+      {b.host_intervention && (
+        <p role="alert">
+          Host intervention required. Reconcile unresolved orders before continuing.
+        </p>
+      )}
+      {o.unknown === null && (
+        <p role="alert">Cannot retain the approval reference. Approval is blocked.</p>
+      )}
+      {o.unknown && (
+        <div role="alert">
+          Unknown commitment · {o.unknown}. Check the original request. A missing row does not
+          establish refusal.
+          <Button
+            disabled={busy}
+            onClick={() => review({ subject, mandate, action: "retire", intent: o.unknown! })}
+          >
+            Resolve original approval
+          </Button>
+        </div>
+      )}
+      {o.retired && <p>Verified refusal · {o.retired}</p>}
+      {!b.receipt_only && !b.stopped && (
+        <div className="wflex">
+          <Button disabled={busy || b.paused} onClick={() => restrict("pause")}>
+            Pause entries
+          </Button>
+          <Button disabled={busy} onClick={() => restrict("stop")}>
+            Stop mandate
+          </Button>
+        </div>
+      )}
+      <p className="notice">
+        Stopping does not close positions or prove settlement. Verify fills and fees before further
+        action.
+      </p>
+      {b.members.map((m) => (
+        <div key={m.draft} className="wrow">
+          <div className="wstack">
+            <b>
+              {m.name} · Revision {m.revision}
+            </b>
+            <code>{m.leader}</code>
+            <small>
+              {m.weight}% · {m.budget} pUSD · {m.held ? "Held" : "Check permission"}
+            </small>
+          </div>
+          {!b.automatic && (
+            <Button
+              disabled={!e?.canIncrease || m.held || busy || held}
+              onClick={() => void o.review.run({ draft: m.draft, terms: m.terms })}
+            >
+              Review copy
+            </Button>
+          )}
+          {!m.held && !b.stopped && !b.receipt_only && (
+            <Button disabled={busy} onClick={() => restrict("pause", m.draft)}>
+              Pause member
+            </Button>
+          )}
+        </div>
+      ))}
+      {b.manual && !b.receipt_only && (
+        <>
+          <label className="wstack">
+            Asset ID
+            <select
+              className="wselect"
+              value={asset}
+              onChange={(event) => {
+                o.discard()
+                o.setAsset(event.target.value)
+                o.setOpening("")
+              }}
+            >
+              {b.assets.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          </label>
+          <code>{asset}</code>
+          {b.manual_sales && (
+            <label className="wstack">
+              Action
+              <select
+                className="wselect"
+                value={o.opening}
+                onChange={(event) => {
+                  o.discard()
+                  o.setOpening(event.target.value)
+                  o.setMaximum("")
+                  o.setSize("")
+                }}
+              >
+                <option value="">Buy</option>
+                {e?.purchases.map((row) => (
+                  <option key={row.intent} value={row.intent}>
+                    Sell from {row.intent}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="wflex">
+            {(
+              [
+                [
+                  o.opening ? "Shares" : "Buy amount",
+                  o.size,
+                  o.setSize,
+                  o.opening ? "shares" : "pUSD",
+                ],
+                ["Limit price", o.price, o.setPrice, "pUSD/share"],
+                [o.opening ? "Maximum fee" : "Maximum debit", o.maximum, o.setMaximum, "pUSD"],
+              ] as const
+            ).map(([label, value, set, unit]) => (
+              <Field
+                key={label}
+                inputMode="decimal"
+                label={label}
+                value={value}
+                unit={unit}
+                onChange={(event) => {
+                  o.discard()
+                  set(event.target.value)
+                }}
+              />
+            ))}
+          </div>
+          <Button
+            disabled={!canReview}
+            onClick={() =>
+              void o.review.run(
+                o.opening
+                  ? {
+                      ...manual,
+                      id: crypto.randomUUID(),
+                      opening: o.opening,
+                      maximum_fee: o.maximum,
+                    }
+                  : { ...manual, id: crypto.randomUUID(), maximum: o.maximum }
+              )
+            }
+          >
+            Review {o.opening ? "sale" : "purchase"}
+          </Button>
+        </>
+      )}
+      <Feedback error={o.review.error || o.commit.error} busy={busy}>
+        {o.hold || (o.denied && "Request refused.")}
+      </Feedback>
+      {p && proposal && (
+        <Modal
+          title={"Review " + b.execution + " order"}
+          close={o.discard}
+          wide
+          actions={
+            <>
+              <Button onClick={o.discard}>Discard review</Button>
+              <Button
+                className="btn primary"
+                disabled={expired || held || busy || !e}
+                onClick={() => {
+                  if (Date.now() < proposal.expires_ms) void o.commit.run(p)
+                }}
+              >
+                Approve {proposal.action} · {b.execution}
+              </Button>
+            </>
+          }
+        >
+          <Pair label="Wallet">{wallet}</Pair>
+          <Pair label="Intent">{proposal.intent}</Pair>
+          <Pair label="Outcome">
+            {proposal.condition} · {proposal.outcome}
+          </Pair>
+          <Pair label="Asset">{proposal.asset}</Pair>
+          <Pair label="Requested">
+            {proposal.nominal} {proposal.unit}
+          </Pair>
+          <Pair label="Normalized">
+            {proposal.signed} {proposal.unit}
+          </Pair>
+          <Pair label="Limit">{proposal.limit} pUSD/share</Pair>
+          <Pair label="Fee">{proposal.fee} pUSD</Pair>
+          <Pair label="Maximum">{proposal.maximum} pUSD</Pair>
+          <Pair label="Expires">{new Date(proposal.expires_ms).toISOString()}</Pair>
+          <p>
+            {expired
+              ? "Review expired. Discard and review again."
+              : "Approval can authorize a send. Acknowledgement does not prove a fill."}
+          </p>
+        </Modal>
+      )}
+      {b.records.map((row) => (
+        <section className="wpanel" key={row.intent}>
+          <h3>
+            {row.action} · {row.status}
+          </h3>
+          <code>{row.intent}</code>
+          <Pair label="Asset">{row.asset}</Pair>
+          <Pair label="Requested">
+            {row.nominal} {row.unit}
+          </Pair>
+          <Pair label="Reserved">{row.reserve} pUSD</Pair>
+          {row.fills.map((fill, i) => (
+            <Evidence
+              key={i}
+              title={fill.kind === "settled" ? "Settled · " + fill.quantity + " shares" : fill.kind}
+              value={fill}
+            />
+          ))}
+          <Evidence title="Execution, limit and fee evidence" value={row} />
+          {row.status === "reserved" && row.unit === "pUSD" && !b.receipt_only ? (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                review({
+                  subject,
+                  mandate,
+                  action: "cancel",
+                  control: b.revision,
+                  intent: row.intent,
+                  operation: crypto.randomUUID(),
+                })
+              }
+            >
+              Cancel unsent reservation
+            </Button>
+          ) : (
+            !["reserved", "withheld"].includes(row.status) && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  review({
+                    subject,
+                    mandate,
+                    action: "reconcile",
+                    intent: row.intent,
+                    operation: crypto.randomUUID(),
+                    resolves: row.disputed_report?.reference,
+                  })
+                }
+              >
+                Reconcile receipt
+              </Button>
+            )
+          )}
+        </section>
+      ))}
+      {command && (
+        <Modal
+          title={"Review " + command.action}
+          close={() => review(undefined)}
+          actions={
+            <Button
+              disabled={busy || command.mandate !== mandate}
+              onClick={() => {
+                review(undefined)
+                void o.commit.run(command)
+              }}
+            >
+              Confirm {command.action}
+            </Button>
+          }
+        >
+          <Pair label="Wallet">{wallet}</Pair>
+          <Pair label="Mandate">{command.mandate}</Pair>
+          {"intent" in command && <Pair label="Intent">{command.intent}</Pair>}
+          {"member" in command && <Pair label="Scope">{command.member ?? "Entire account"}</Pair>}
+          <p>
+            Existing fills and commitments remain. Verify the resulting state before another
+            decision.
+          </p>
+        </Modal>
+      )}
+    </Panel>
+  )
+}

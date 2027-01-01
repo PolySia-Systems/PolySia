@@ -1,6 +1,6 @@
 # PolySia current state
 
-**Interface on hold.** The [entry](../frontend/index.html) is empty by owner request. Transfer [Premier Plus](../DESIGN.md#verify-the-design-source) directly before reconnecting the existing behavior. Installed journeys and visual qualification are outstanding. This checkout cannot be released or used for trading.
+**Qualification on hold.** The [entry](../frontend/index.html) starts from the [approved HTML](../DESIGN.md#verify-the-design-source). Continue binding existing behavior to that implementation. Installed journeys and visual qualification are outstanding. This checkout cannot be released or used for trading.
 
 ## Current source and continuation
 

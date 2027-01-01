@@ -41,7 +41,7 @@ Separate read/analysis/simulation/config/financial grants; external agent interf
 
 ### Composable UI Architecture
 
-[The entry](../frontend/index.html) has no renderer during the owner-approved reset. The [approved document](../DESIGN.md#verify-the-design-source) supplies the entire interface on transfer. Keep typed operations, query cancellation, identity, authorization, privacy, exact arithmetic and financial decisions independent of markup.
+[The entry](../frontend/index.html) evolves directly from the [approved document](../DESIGN.md#verify-the-design-source). Keep typed operations, query cancellation, identity, authorization, privacy, exact arithmetic and financial decisions independent of markup.
 
 | Capability | Owner / constraint |
 | --- | --- |

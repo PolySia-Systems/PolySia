@@ -95,8 +95,14 @@ def image_digest(path, width, minimum, *, exact=False):
 
 # Only an independently reviewed, source-controlled capture plan can authorize
 # publication. Never infer the allowlist from filenames supplied by a test run.
-VIEWS: dict[str, tuple[int, int]] = {}
-ACCOUNT_SIZE: tuple[int, int] | None = None
+VIEWS: dict[str, tuple[int, int]] = {
+    f"{width}-{theme}-{state}": size
+    for width, size in ((1536, (1920, 900)), (1280, (1280, 720)), (1920, (1920, 1080)))
+    for theme in ("dark", "light")
+    for state in ("advanced", "standard", "account")
+}
+VIEWS["390-dark-advanced"] = (390, 844)
+ACCOUNT_SIZE = (1536, 720)
 
 
 def require_views():

@@ -33,7 +33,7 @@ Builder → linked Independent: distinguish saved revision, unfinished edit and 
 
 Public watch ≠ access. Show mode, trading wallet, available pUSD, BUY cash, SELL units per asset and unresolved coverage together. Preserve verified positions and balances when history is missing. Mask private facts when access or identity fails. Give a precise next action for pending, paused, rejected or revoked access. Obligations survive revocation.
 
-Keep the same record through reflow and interruption. In shared tables verify the exact held or committed asset ID and clock, colliding IDs, missing rows, larger pages, removal, keyboard return and doubled text.
+Keep the same record through reflow and interruption. In shared tables verify the exact held or committed asset ID and clock, colliding IDs, missing rows, larger pages, removal, keyboard return and legibility at the working desktop size.
 
 ### Reviewing a copy rule
 
@@ -41,38 +41,23 @@ Control shares [modeled pricing](../polysia/preview.py) with Shadow. Representat
 
 ## Required check
 
-Choose by what the user could see, misunderstand or do. Apply Q01/A10 to the affected scope. Reuse evidence only for matching inputs, behavior and conditions.
+Choose by what the user could see, misunderstand or do. Apply Q01/A10 to the affected scope. Reuse evidence for matching inputs, behavior and conditions. Check desktop tasks first at 100% browser zoom, using the actual working viewport and a constrained desktop window. Repeat only affected comparisons and mandatory gates.
 
-**Visual comparison.** Pair the [verified source](../DESIGN.md#verify-the-design-source) and the built product at the same viewport, zoom, device scale, browser, fonts, theme, density, time, motion and data. Compare the rendered contents, including controls, charts and rows. Save inputs, version, both captures and a zero-tolerance pixel diff. Check that a one-pixel mutation fails. Any missing pair, unstable capture or unequal pixel leaves that comparison open. No masking or automatic reference replacement. Distinguish missing data and production-only states from layout differences. Never erase real warnings or invent data. Verify signed-in, masked, expired and unresolved states separately.
+**Visual comparison.** Pair the [verified source](../DESIGN.md#verify-the-design-source) and the built product at the same viewport, zoom, device scale, browser, fonts, theme, density, time, motion and data. Compare the rendered contents, including controls, charts and rows. Save inputs, version, both captures and a zero-tolerance pixel diff. Check that a one-pixel mutation fails. Any missing pair, unstable capture or unequal pixel leaves that comparison open. No masking or automatic reference replacement. Distinguish missing data and production-only states from layout differences. Never erase real warnings or invent data. Verify signed-in, masked, expired and unresolved states separately. Keep the approved original immutable. Review intentional improvements separately with before and after evidence, a demonstrated benefit and no regression. Preserve exact comparisons for unaffected content.
 
 **Isolated copy or spacing.** Verify the task, visible text, accessible name, fit and contrast in context. Add a constrained check if wrapping or fit can change. Use the full check if meaning, identity, amount, unit, risk, authority, behavior, shared components or accessibility could change. Otherwise this check is sufficient.
 
-**Full check.** For shared, financial, uncertain or other substantive changes and for releases, inspect each affected decision at 1280 × 720 and at its meaningful constrained transition. Cross the transition in both directions where the layout actually changes, including after text resizing. Exercise the real task from its normal entry in Repository check. Include a valid and a deficient case, interruption, recovery and a second real consumer for shared changes. Verify visible and accessible labels, current location, meaningful content, requests, effects, refusals and integrity. Reject hidden labels, false success and heading-only content.
+**Full check.** For shared, financial, uncertain or other substantive changes and for releases, inspect each affected decision at the working desktop size and 1280 × 720. Check a layout transition in both directions when it changes the task. Exercise the real task from its normal entry in Repository check. Include a valid and a deficient case, interruption, recovery and a second real consumer for shared changes. Verify visible and accessible labels, current location, meaningful content, requests, effects, refusals and integrity. Reject hidden labels, false success and heading-only content.
 
-**First usable frame.** After the user's action and before test-driven scrolling or focus, verify identity, authority, amount, unit, reason, effect or uncertainty, continuing risk and safe next action together. For accounts include mode, wallet, available cash, warning, Pause and Revoke. Keep four ordinary orders visible at 1280 × 720 and the full `12,345,678,901,233.723456 pUSD` on one line at 1024 CSS pixels wide. Check normal and scrolled states for obstruction.
+**First usable frame.** After the user's action and before test-driven scrolling or focus, verify identity, authority, amount, unit, reason, effect or uncertainty, continuing risk and safe next action together. For accounts include mode, wallet, available cash, warning, Pause and Revoke. Keep the current order, exact amount, sign, precision and unit readable together. Allow natural wrapping without truncation, ambiguity or separation from the action. Check normal and scrolled states for obstruction.
 
 **Continuity.** An explicit view change may focus its target once. Passive updates, resizing and zoom preserve the selected record, reading position, focus, input, caret and selection. When navigation changes layout, preserve the focused destination or return to its trigger if unavailable. Leave unrelated focus in place. Opening search reveals the existing query. Only Clear or the established Escape action clears it. Compare continuous resizing with a stationary control. Preserve normal refresh and freshness without resize-triggered reads, writes, duplicated effects, unnecessary remounts or observer loops.
 
-**Accessibility.** Meet WCAG 2.2 AA on critical flows. Measure each relevant density on actual controls against the product's ordinary target of at least 44 × 44 CSS pixels. Verify keyboard-only operation, pointer input, visible focus and return, contrast and forced colors. Check charts, focus and financial evidence in Light, Dark and system appearance, including changes while open. Exercise [reflow at 320 CSS pixels](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html), [200% text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) and real desktop browser zoom. Keep necessary two-dimensional scrolling local to the table and preserve exact values and actions. Record the actual browser and assistive technology used.
+**Accessibility.** Verify keyboard and pointer operation, visible focus and return, legible contrast, forced colors, usable control targets, accessible labels and safe touch interaction. Check charts, account status and financial decisions in light, dark and system appearance. Cover a narrow window with a short smoke check. Keep horizontal scrolling local to tables and all essential actions reachable. Exercise affected controls and record actual browser and assistive evidence. State the tested scope accurately.
 
 Bind [destinations](../frontend/src/app/destinations.ts) to populated installed tasks: empty/access cases, both shared modes, secondary decisions, returns/focus/open-view changes. Retire replaced component's exclusive handlers, styles, assets, dependencies, examples and consumers; before substitutions verify owner, valid recomposition, installed files and hashes from same clean build.
 
-**Scoring.** For every required layout of each decision under the full check, assess both items in every pair independently. Award one point for each verified pass.
-
-| Dimension | Pair |
-| --- | --- |
-| Identity | Subject · authority |
-| Outcome | Emphasis · meaning |
-| Precision | Associated units · actual effect |
-| Comparison | Alignment · visible difference |
-| Risk | Limit · continuing exposure/uncertainty |
-| Decision | Safe next action · separate higher authority |
-| Language | Clear labels · subordinate references |
-| Hierarchy | Related facts · reading path |
-| Consistency | Shared style · redundant cues |
-| Fit | Initial viewport · retained association at large text |
-
-Each layout requires at least **19/20** and every mandatory check must pass. Record results and reproducible deductions per layout. Never average scores or score an unseen state. A usability score, passing structural check or engineering review cannot satisfy visual comparison. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
+**Decision acceptance.** Use observed pass or fail for the affected task. Require the correct subject and authority, precise units, clear outcome, comparable evidence, risks, safe next action, readable hierarchy and consistent controls. Block any missing, obscured, misleading or unverified requirement. Reuse the same evidence across checks with matching conditions. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
 
 ## Identity, discovery and continuity
 

@@ -1,0 +1,162 @@
+import { test, expect } from "@playwright/test"
+import { sample } from "./observations.ts"
+import { readFile } from "node:fs/promises"
+
+test.use({ baseURL: sample })
+
+test("the built root loads a validated board and recovers from refusal without an implicit retry", async ({
+  page,
+}) => {
+  const issues: string[] = []
+  page.on("pageerror", (error) => issues.push(error.message))
+  let calls = 0
+  const pending = Promise.withResolvers<void>()
+  await page.route("**/api/explore-board?*", async (route) => {
+    if (++calls !== 1) return route.continue()
+    await pending.promise
+    return route.fulfill({ status: 400, json: { error: "Rejected filter." } })
+  })
+  const response = await page.goto("/")
+  expect(await response!.body()).toEqual(await readFile("dist/index.html"))
+  await expect(page.getByRole("region", { name: "Trader leaderboard" })).toContainText("Checking")
+  pending.resolve()
+  await expect(page.getByRole("alert")).toBeVisible()
+  expect(calls).toBe(1)
+  const read = page.waitForResponse((r) => r.url().includes("/api/explore-board?") && r.ok())
+  await page.getByRole("button", { name: "Retry", exact: true }).press("Enter")
+  const result = await (await read).json()
+  expect(result.family).toBe("predictions")
+  expect(result.rows[0].name).toBe("Northstar")
+  await expect(page.locator("tbody tr").first()).toContainText("+284,730.58")
+  await expect(page.getByText("PnL · USDC", { exact: true })).toBeVisible()
+  expect(calls).toBe(2)
+  await page.getByRole("button", { name: "Standard", exact: true }).click()
+  await expect(page.getByRole("columnheader", { name: "Provider time" })).toHaveCount(0)
+  const connect = page.getByRole("button", { name: "Connect account", exact: true })
+  await connect.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText("Read only")
+  await expect(dialog.locator("input[type=password]")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(connect).toBeFocused()
+  expect(issues).toEqual([])
+})
+
+test("a changed installation cannot disclose a board or accept an owner code", async ({ page }) => {
+  let calls = 0
+  await page.route("**/api/workspace", (r) =>
+    r.fulfill({ status: 403, headers: { "X-PolySia-Installation": "1".repeat(32) }, json: {} })
+  )
+  await page.route("**/api/sign-in", (r) => {
+    calls++
+    return r.fulfill({
+      status: 403,
+      headers: { "X-PolySia-Installation": "2".repeat(32) },
+      json: {},
+    })
+  })
+  await page.goto("/")
+  await expect(page.getByRole("dialog")).toContainText("11111111")
+  await page.getByLabel("Two-minute owner code").fill("0".repeat(16))
+  await page.getByRole("button", { name: "Sign in" }).click()
+  await expect(page.getByRole("alert")).toContainText("Installation changed")
+  await expect(page.locator("input,table")).toHaveCount(0)
+  expect(calls).toBe(1)
+})
+
+test("a board for a different scope is withheld, then paging and public comparison retain exact units", async ({
+  page,
+}) => {
+  await page.route(
+    "**/api/explore-board?*",
+    async (r) => {
+      const response = await r.fetch()
+      return r.fulfill({ response, json: { ...(await response.json()), period: "all" } })
+    },
+    { times: 1 }
+  )
+  await page.goto("/")
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.locator("tbody")).toHaveCount(0)
+  await page.getByRole("button", { name: "Retry" }).click()
+  const picks = page.locator("tbody button.add")
+  await picks.nth(0).click()
+  await picks.nth(1).click()
+  await page.locator(".headbtn .primary").click()
+  await expect(page.getByRole("dialog")).toContainText("284,730.58 USDC")
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Next page" }).click()
+  await expect(page.locator("#foot")).toContainText("Page 2")
+  await page.getByRole("button", { name: "Previous page" }).click()
+  await expect(page.locator("tbody tr").first()).toContainText("Northstar")
+})
+
+for (const [width, height, deviceScaleFactor] of [
+  [1536, 720, 1.25],
+  [1280, 720, 1],
+  [1920, 1080, 1],
+  [390, 844, 1],
+]) {
+  for (const theme of ["dark", "light"] as const) {
+    if (width === 390 && theme === "light") continue
+    test.describe(width + " " + theme, () => {
+      test.use({
+        viewport: { width, height },
+        deviceScaleFactor,
+        colorScheme: theme,
+        timezoneId: "UTC",
+        locale: "en-US",
+        reducedMotion: "reduce",
+      })
+      test("built ranking retains amounts, table modes and account boundary at normal zoom", async ({
+        page,
+      }, info) => {
+        const errors: string[] = []
+        page.on("pageerror", (err) => errors.push(err.message))
+        await page.clock.setFixedTime(new Date("2027-01-01T12:00:00Z"))
+        await page.goto("/")
+        await expect(page.locator("tbody tr, #results article").first()).toContainText(
+          "+284,730.58"
+        )
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme)
+        const loaded = await page.evaluate(async () => {
+          await document.fonts.ready
+          return {
+            zoom: visualViewport?.scale,
+            font: [...document.fonts].some((f) => f.family === "Inter" && f.status === "loaded"),
+            width: innerWidth,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          }
+        })
+        expect(loaded).toEqual({ zoom: 1, font: true, width, overflow: 0 })
+        const capture = async (state: string) => {
+          await page.mouse.move(0, 0)
+          return page.screenshot({
+            path: info.outputPath(width + "-" + theme + "-" + state + ".png"),
+            animations: "disabled",
+            caret: "hide",
+          })
+        }
+        const first = await capture("advanced")
+        if (width !== 390) {
+          await page.getByRole("button", { name: "Standard", exact: true }).click()
+          await expect(page.getByRole("columnheader", { name: "Provider time" })).toHaveCount(0)
+          expect(first.equals(await capture("standard"))).toBe(false)
+          const button = page.getByRole("button", { name: "Connect account", exact: true })
+          await button.press("Enter")
+          await expect(page.getByRole("dialog")).toContainText("No trading permission")
+          await expect(page.getByRole("dialog").getByText("Checking…")).toHaveCount(0)
+          await capture("account")
+          await page.keyboard.press("Escape")
+          await expect(button).toBeFocused()
+        } else {
+          await page.locator("#results article .person").first().click()
+          await expect(page.getByRole("dialog")).toContainText("Northstar")
+          await page.keyboard.press("Escape")
+        }
+        expect(errors).toEqual([])
+      })
+    })
+  }
+}

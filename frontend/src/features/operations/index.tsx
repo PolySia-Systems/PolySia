@@ -1,0 +1,275 @@
+import { useState } from "react"
+import { Button, Field, Feedback, Panel, Pair, Title, Modal } from "@/components/controls"
+import { Evidence } from "@/components/evidence"
+import { Export } from "@/financial/reports"
+import { download } from "@/platform/format/download"
+import { useOperations, type OperationsState } from "./state/use-operations"
+import { fields } from "./state/use-limits"
+
+function Limits({ l }: { l: OperationsState["limits"] }) {
+  return (
+    <Panel
+      title="Read limits"
+      tools={<Button onClick={() => void l.status.refetch()}>Refresh limits</Button>}
+    >
+      <Feedback
+        error={l.status.error || l.submit.error || l.check.error}
+        busy={l.submit.isPending || l.check.isPending}
+      >
+        {l.notice}
+      </Feedback>
+      {l.state && (
+        <>
+          <Pair label="Revision">{l.state.revision}</Pair>
+          <Pair label="Current limits">
+            {l.state.effective.concurrency} concurrent · {l.state.effective.budget} units
+          </Pair>
+          <Evidence title="Actual use and outstanding reads" value={l.state} />
+        </>
+      )}
+      {l.draft && (
+        <div className="wflex">
+          {fields.map((k) => (
+            <Field
+              key={k}
+              label={k === "budget" ? "Budget" : "Concurrency"}
+              unit={k === "budget" ? "units" : "reads"}
+              placeholder="Default"
+              value={l.draft!.values[k]}
+              aria-invalid={l.invalid(k)}
+              onChange={(e) => l.update(k, e.target.value)}
+            />
+          ))}
+        </div>
+      )}
+      {l.stale && (
+        <p role="alert">Limits changed. Discard this edit and review the current revision.</p>
+      )}
+      {l.unknown ? (
+        <Button disabled={l.check.isPending} onClick={() => void l.check.run(undefined)}>
+          Check original change
+        </Button>
+      ) : (
+        <div className="wflex">
+          <Button onClick={l.discard} disabled={!l.edit || l.submit.isPending}>
+            Discard
+          </Button>
+          <Button
+            disabled={
+              !l.edit || fields.some(l.invalid) || l.stale || l.submit.isPending || !l.state
+            }
+            onClick={() => void l.submit.run(!!l.review)}
+          >
+            {l.review ? "Apply reviewed limits" : "Preview limits"}
+          </Button>
+        </div>
+      )}
+      {l.review && <Evidence title="Proposed limits and effective change" value={l.review} />}
+    </Panel>
+  )
+}
+type Change = Parameters<OperationsState["protect"]["run"]>[0]
+export function Operations({
+  active,
+  reduced,
+  installed,
+}: {
+  active: boolean
+  reduced: boolean
+  installed: boolean
+}) {
+  const o = useOperations(active, reduced, installed)
+  const [change, stage] = useState<Change>()
+  const [action, select] = useState<"release" | "archive">()
+  const control = o.currentControl
+  const confirmed =
+    control && o.attempted?.command === control.command && o.attempted?.state === control.state
+  const notice = o.notice.data
+  const offer =
+    notice &&
+    "id" in notice &&
+    notice.phase === "staged" &&
+    !notice.holds.length &&
+    !o.notice.error &&
+    !o.moved
+      ? notice
+      : undefined
+  const [reviewed, identify] = useState<typeof offer>()
+  const close = () => {
+    stage(undefined)
+    select(undefined)
+  }
+  return (
+    <>
+      <Title tools={<Export data={o.summary} name="operations" />}>Command Center</Title>
+      <div className="dataGrid">
+        <div>
+          <Panel
+            title="Installation"
+            tools={<Button onClick={() => void o.health.refetch()}>Refresh status</Button>}
+          >
+            <Feedback error={o.health.error} busy={o.health.isFetching} />
+            <Pair label="Workspace">{o.summary.workspace ?? "Unverified"}</Pair>
+            <Pair label="Application">{o.ready ? "Ready" : "Not verified"}</Pair>
+            <Pair label="Revision">{o.summary.revision ?? "Unavailable"}</Pair>
+            <Pair label="Send control">{control?.state ?? "Unknown"}</Pair>
+            <p className="notice">
+              Installation-wide control affects all eligible wallets. A halt leaves existing orders
+              and positions outstanding.
+            </p>
+            {control && (
+              <div className="wflex">
+                {(["halted", "entries_paused", "open"] as const).map((v, i) => (
+                  <Button
+                    key={v}
+                    disabled={
+                      o.protect.isPending || control.state === v || (v === "open" && !o.ready)
+                    }
+                    onClick={() =>
+                      stage({ command: crypto.randomUUID(), revision: control.revision, state: v })
+                    }
+                  >
+                    {["Halt sends", "Pause entries", "Review resume"][i]}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <Feedback error={o.control.error || o.protect.error} busy={o.protect.isPending}>
+              {o.attempted &&
+                (confirmed
+                  ? "Verified installation change."
+                  : "Change unconfirmed. Verify the current restriction before retrying.")}
+            </Feedback>
+            <Button disabled={!installed} onClick={() => void o.control.refetch()}>
+              Check restriction
+            </Button>
+            <Evidence title="Runtime, health and diagnostics" value={o.health.data} />
+          </Panel>
+          <Panel title="Monitoring">
+            <Pair label="Reader slots in use">{o.holderList?.occupied ?? "Unavailable"}</Pair>
+            <Evidence title="Reader activity" value={o.holderList?.holders} />
+            <Button onClick={() => void o.host.refetch()}>Inspect host</Button>
+            <Feedback error={o.host.error} busy={o.host.isFetching}>
+              {o.host.expired && "Host observation expired."}
+            </Feedback>
+            {o.host.data && <Evidence title="Host observation" value={o.host.data} />}
+            <Button onClick={o.recheck}>Recheck access region</Button>
+            <Feedback error={o.geo.error} busy={o.geo.isFetching} />
+            {o.geo.data && (
+              <Evidence
+                title={o.fresh ? "Current access check" : "Earlier access check"}
+                value={o.geo.data}
+              />
+            )}
+            <Button onClick={() => void o.history.refetch()}>Check recent events</Button>
+            <Evidence title="Recent events" value={o.recentHistory} />
+          </Panel>
+        </div>
+        <div>
+          <Limits l={o.limits} />
+          <Panel title="Maintenance">
+            <p>
+              Changes apply to this installation. Check active work and recovery requirements first.
+            </p>
+            <Feedback error={o.notice.error || o.submit.error || o.checkStable.error}>
+              {o.result || o.discovery}
+            </Feedback>
+            {notice && <Evidence title="Release status" value={notice} />}
+            <div className="wflex">
+              <Button
+                disabled={!installed || !o.ready || o.checkStable.isPending}
+                onClick={() => void o.checkStable.run(undefined)}
+              >
+                Check stable release
+              </Button>
+              {offer && (
+                <Button
+                  disabled={!o.ready || o.submit.isPending}
+                  onClick={() => {
+                    identify(offer)
+                    select("release")
+                  }}
+                >
+                  Review staged update
+                </Button>
+              )}
+            </div>
+            <div className="wrow">
+              <Button
+                disabled={!installed || !o.ready || o.archive.isPending}
+                onClick={() => select("archive")}
+              >
+                Review recovery download
+              </Button>
+              {o.archive.isPending && <Button onClick={o.cancel}>Cancel download</Button>}
+            </div>
+            <Feedback error={o.archive.error}>{o.message}</Feedback>
+            {o.copy && (
+              <>
+                <Pair label="Verified SHA-256">{o.copy.sha}</Pair>
+                {o.copy.warning && <p role="alert">Check remaining capacity on the host.</p>}
+                <Button onClick={() => o.copy && download(o.copy.file, o.copy.name)}>
+                  Save recovery file
+                </Button>
+                <Button onClick={o.discard}>Discard file</Button>
+              </>
+            )}
+          </Panel>
+        </div>
+      </div>
+      {active && change && (
+        <Modal
+          title="Installation-wide control"
+          close={close}
+          actions={
+            <Button
+              disabled={!control || control.revision !== change.revision || o.protect.isPending}
+              onClick={() => {
+                close()
+                void o.protect.run(change)
+              }}
+            >
+              Confirm {change.state.replaceAll("_", " ")}
+            </Button>
+          }
+        >
+          <Pair label="Installation">{o.summary.workspace}</Pair>
+          <Pair label="Current">{control?.state ?? "Unknown"}</Pair>
+          <Pair label="Requested">{change.state}</Pair>
+          <p>
+            {change.state === "halted"
+              ? "Block further sends. This cannot cancel or unwind previous effects."
+              : "This can allow new orders across all eligible wallets, including existing mandates. Review outstanding orders first."}
+          </p>
+        </Modal>
+      )}
+      {active && action && (
+        <Modal
+          title={action === "release" ? "Request staged update" : "Recovery download"}
+          close={close}
+          actions={
+            <Button
+              disabled={!o.ready || (action === "release" && (!offer || offer !== reviewed))}
+              onClick={() => {
+                if (action === "archive") void o.archive.run(undefined)
+                else if (offer && offer === reviewed) void o.submit.run(offer)
+                close()
+              }}
+            >
+              Confirm {action === "release" ? "update request" : "download"}
+            </Button>
+          }
+        >
+          <p>
+            {o.summary.workspace} · {o.summary.revision}
+          </p>
+          {action === "release" ? (
+            <p>Request {reviewed?.target}. Verify completion and service identity on the host.</p>
+          ) : (
+            <p>The archive contains private installation data. Store the verified file securely.</p>
+          )}
+        </Modal>
+      )}
+    </>
+  )
+}

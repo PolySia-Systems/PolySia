@@ -137,12 +137,14 @@ export default {
       platform + "(?:preferences|format|navigation)/",
       "^src/domain/",
     ]),
+    edge(design, design),
     edge("^src/financial/", shared),
     edge("^src/domain/", [
       "^src/domain/",
       "^src/generated/(?:api/types[.]gen[.]ts|(?:metrics|entry|observation|signals|limits|choices|defaults)[.]json)$",
     ]),
     edge(platform + "workspace/", "^src/domain/"),
+    edge("^src/app/start[.]tsx$", modules + "react-dom/"),
     // External capabilities belong only to the roles that use them.
     edge(
       [view, state, "^src/app/", platform + "(?:preferences|navigation|workspace)/"],

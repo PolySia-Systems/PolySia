@@ -2,7 +2,7 @@
 
 Use [current state](docs/project-state.md) to locate the relevant [requirements](POLYSIA_MASTER_PLAN.md), [implementation owners](docs/architecture.md) and [acceptance evidence](docs/acceptance.md#requirement-map). Read only what affects the task. Follow applicable subdirectory instructions.
 
-For workspace changes, use the [verified Premier Plus source](DESIGN.md#verify-the-design-source). Start with the approved document at the empty entry. Verify the rendered content, actions, security and accessibility against equivalent inputs. Use Git history only for behavior and recovery. Separately authorized recovery may use matching release evidence.
+For workspace changes, use the [verified Premier Plus source](DESIGN.md#verify-the-design-source). Continue from the directly placed HTML. Never overwrite an integrated entry with the offline original. Verify the rendered content, actions, security and accessibility against equivalent inputs. Use Git history only for behavior and recovery. Separately authorized recovery may use matching release evidence.
 
 ## Execution
 
