@@ -174,9 +174,12 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   >()
   const [message, setMessage] = useState("")
   useEffect(() => () => cancel.current?.abort(), [])
+  // Private recovery bytes exist only for this verified Command Center visit.
+  if (copy && (!active || !ready || copy.workspace !== workspace || copy.revision !== revision))
+    setCopy(undefined)
   useEffect(() => {
-    if (moved || !active) cancel.current?.abort()
-  }, [active, moved])
+    if (!ready || !active) cancel.current?.abort()
+  }, [active, ready])
   const archive = useAction(async () => {
     const controller = new AbortController()
     cancel.current = controller
@@ -271,7 +274,15 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
           ? "Earlier request belongs to a different or unavailable offer. Check host status."
           : "",
     archive,
-    copy,
+    copy:
+      active &&
+      ready &&
+      !health.isFetching &&
+      !health.isPaused &&
+      copy?.workspace === workspace &&
+      copy?.revision === revision
+        ? copy
+        : undefined,
     message,
     discard: () => setCopy(undefined),
     cancel: () => cancel.current?.abort(),

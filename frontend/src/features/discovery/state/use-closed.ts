@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { reportQuery, matchingTerms } from "@/platform/workspace/independent"
 import { type completedDays } from "@/domain/follower"
+import type { Market } from "../model/markets"
 export type Dates = ReturnType<typeof completedDays>
 function useClosed(address: string, dates?: Dates) {
   const records = useQuery({ ...workspaceQuery, select: (w) => w.linked_runs })
@@ -22,16 +23,14 @@ function useClosed(address: string, dates?: Dates) {
   const { raw: report, days, facts } = query.data ?? {}
   if (!link || !dates)
     return {
+      retry: records.error ? () => records.refetch() : undefined,
       gap: records.error
         ? "Run directory unavailable"
         : runs?.length
           ? "Several runs match. Inspect their terms in Independent."
           : "No linked public run covering these dates.",
     }
-  if (query.isFetching || records.isFetching) return { gap: "Checking the simulation…" }
   if (
-    query.isError ||
-    query.isPaused ||
     !report ||
     !("period" in report) ||
     report.run !== link.run_id ||
@@ -42,11 +41,23 @@ function useClosed(address: string, dates?: Dates) {
     report.config.draft?.id !== link.draft_id ||
     report.config.draft.revision !== link.draft_revision
   )
-    return { gap: "A matching report could not be verified.", retry: query.refetch }
+    return query.isFetching || records.isFetching
+      ? { gap: "Checking the simulation…" }
+      : { gap: "A matching report could not be verified.", retry: () => query.refetch() }
+  if (query.isError || query.isPaused || query.isFetching || records.isFetching)
+    return {
+      days,
+      gap:
+        query.isFetching || records.isFetching
+          ? "Checking the simulation… Earlier daily evidence only."
+          : "Report unavailable. Earlier daily evidence only.",
+      retry: query.isFetching ? undefined : () => query.refetch(),
+    }
   if (report.period.equity.boundaries.at(-1)?.at_ms !== report.period.end_exclusive_ms)
     return {
+      days: days?.slice(0, -1),
       gap: "Closing receipt unavailable. Check the last UTC boundary.",
-      retry: query.refetch,
+      retry: () => query.refetch(),
     }
   return facts
     ? { facts, report, days }
@@ -56,16 +67,19 @@ function useClosed(address: string, dates?: Dates) {
         gap:
           days?.find((d) => d.gap)?.gap ??
           "The 14 days need verified coverage, closed balances and filled orders.",
-        retry: query.refetch,
+        retry: () => query.refetch(),
       }
 }
 
-export function useFollowerPair(addresses: string[]) {
+export function useFollowerPair(addresses: string[], family?: Market) {
+  const supported =
+    family === "predictions" && addresses.length === 2 && addresses[0] !== addresses[1]
   const [requested, request] = useState<{ addresses: string[]; dates: Dates }>()
   const dates =
-    requested && addresses.length === 2 && addresses.every((a) => requested.addresses.includes(a))
+    requested && supported && addresses.every((a) => requested.addresses.includes(a))
       ? requested.dates
       : undefined
+  if (requested && !dates) request(undefined)
   const left = useClosed(addresses[0], dates)
   const right = useClosed(addresses[1], dates)
   const compatible =
@@ -101,7 +115,9 @@ export function useFollowerPair(addresses: string[]) {
     results,
     compatible,
     reset: () => request(undefined),
-    check: (proposed: Dates) => request({ addresses, dates: proposed }),
+    check: (proposed: Dates) => {
+      if (supported && !dates) request({ addresses, dates: proposed })
+    },
   }
 }
 export type FollowerPair = ReturnType<typeof useFollowerPair>

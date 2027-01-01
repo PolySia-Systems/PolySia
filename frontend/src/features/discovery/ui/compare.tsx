@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Button, Feedback, Pair } from "@/components/controls"
-import { comparisonPlot, differenceText } from "../state/series"
+import { Evidence } from "@/components/evidence"
+import { completedDays, signed } from "@/domain/follower"
+import { comparisonPlot, differenceText, simulationDetail } from "../state/series"
 import type { Selection } from "../state/comparison"
 import type { FollowerPair } from "../state/use-closed"
 import type { ReplayOptions } from "../state/collection"
@@ -208,6 +210,70 @@ export function ComparePlot({
               : "Trader history comparison requires Predictions."
             : "No matched 14-day series. Each distinct replay needs the same dates and starting capital, or two linked runs need matching terms and complete daily receipts."}
         </p>
+      )}
+    </section>
+  )
+}
+
+export function LinkedDays({
+  pair,
+  picks,
+  blocked,
+}: {
+  pair: FollowerPair
+  picks: Selection["picks"]
+  blocked: boolean
+}) {
+  const [proposal] = useState(() => completedDays(Date.now()))
+  if (picks.length !== 2 || picks.some((p) => p.board.family !== "predictions")) return null
+  const dates = pair.dates ?? proposal
+  return (
+    <section className="wstack" aria-label="Linked Predictions simulations">
+      <strong>Predictions · Linked Shadow simulations</strong>
+      <span>
+        {dates.from} – {dates.through} UTC · 14 completed days from this device’s clock
+      </span>
+      {!pair.dates ? (
+        <Button disabled={blocked} onClick={() => pair.check(proposal)}>
+          Compare 14 closed UTC days
+        </Button>
+      ) : (
+        <>
+          <p>
+            {pair.compatible ? "Matched terms" : "Check terms before comparing"} · Return to
+            recorded replay to save your ranking picks.
+          </p>
+          <Button onClick={pair.reset}>Return to recorded replay</Button>
+          {[pair.left, pair.right].map((item, i) => (
+            <div key={picks[i].row.address} className="wstack">
+              <code>{picks[i].row.address}</code>
+              {item.report && (
+                <Pair label="Run and journal">
+                  {item.report.run} · {item.report.period.journal_through_seq}
+                </Pair>
+              )}
+              {item.gap && <p role="alert">{item.gap} No verified total for this interval.</p>}
+              {item.days?.map((d) => (
+                <div key={d.date}>
+                  <Pair label={d.date + " UTC"}>
+                    {d.net === undefined
+                      ? d.gap || "Unavailable"
+                      : signed(d.net) + " simulated USD"}
+                  </Pair>
+                  <Evidence title="Daily evidence" value={simulationDetail(d)} />
+                </div>
+              ))}
+              {item.retry && (
+                <Button disabled={blocked} onClick={() => void item.retry?.()}>
+                  Retry report for these dates
+                </Button>
+              )}
+              {item.facts && (
+                <Evidence title="Closed simulation" value={simulationDetail(item.facts)} />
+              )}
+            </div>
+          ))}
+        </>
       )}
     </section>
   )

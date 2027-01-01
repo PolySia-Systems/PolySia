@@ -133,15 +133,78 @@ export function Budget({
 }
 
 export function Research({ d, close }: { d: ReturnType<typeof useSample>; close: () => void }) {
-  const [limit, set] = useState("")
-  const { limits, trial, status, pending } = d
+  const [ceilings, set] = useState<Record<string, string>>({})
+  const { limits, trial, status, pending, uncertain } = d
+  if (uncertain) {
+    const original =
+      uncertain.action === "start"
+        ? uncertain
+        : status?.history.find(
+            (g) => g.search === uncertain.search && g.generation === uncertain.generation
+          )
+    return (
+      <Modal title="Research tools" wide close={close}>
+        <p role="alert">Result unknown. Check the original request before starting again.</p>
+        <Pair label="Action">{uncertain.action}</Pair>
+        <Pair label="Request">
+          <code>{uncertain.reference}</code>
+        </Pair>
+        {uncertain.action !== "start" && (
+          <>
+            <Pair label="Search">
+              <code>{uncertain.search}</code>
+            </Pair>
+            <Pair label="Generation">{uncertain.generation}</Pair>
+            {uncertain.action === "limit" && (
+              <Pair label="Requested ceiling">
+                {uncertain.ceiling} attempts · Pauses future checks
+              </Pair>
+            )}
+          </>
+        )}
+        {original && (
+          <>
+            <Pair label="Read attempts">{original.units}</Pair>
+            <Pair label="Checks">{original.cycles}</Pair>
+            <Pair label="Minutes">{original.minutes}</Pair>
+            <Pair label="Dated history">{original.enrich ? "Included" : "Off"}</Pair>
+            <Pair label="Market outcomes">{original.settlements ? "Included" : "Off"}</Pair>
+            {"ceiling" in original && (
+              <Pair label="Previous ceiling">{original.ceiling} attempts</Pair>
+            )}
+            <Pair label="Recorded copies">
+              {original.trial ? "Hold to resolution · Simulation only" : "Off"}
+            </Pair>
+            {original.trial && (
+              <>
+                <Pair label="Simulated budget">{original.trial.budget_usd} USD</Pair>
+                <Pair label="Per entry">{original.trial.entry_usd} USD</Pair>
+                <Pair label="Maximum runs">{original.trial.max_runs}</Pair>
+              </>
+            )}
+          </>
+        )}
+        <Feedback error={d.error} busy={pending} />
+        <div className="wflex">
+          <Button disabled={pending} onClick={() => void d.check(uncertain.reference)}>
+            Check original request
+          </Button>
+          {d.retry && original && (
+            <Button disabled={pending} onClick={() => void d.retry?.()}>
+              Retry identical research request
+            </Button>
+          )}
+        </div>
+      </Modal>
+    )
+  }
   return (
     <Modal title="Research tools" wide close={close}>
       <p>
         Bound the public reads and duration. Recorded copies are simulations and cannot place
         orders.
       </p>
-      <fieldset disabled={pending || !!d.uncertain} style={{ border: 0, padding: 0, minWidth: 0 }}>
+      <fieldset disabled={pending} style={{ border: 0, padding: 0, minWidth: 0 }}>
         <div className="wflex">
           {(["units", "cycles", "minutes"] as const).map((field, i) => (
             <Field
@@ -226,7 +289,6 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
           !status?.can_start ||
           d.directoryFailed ||
           pending ||
-          !!d.uncertain ||
           !!d.limitIssue ||
           (!!trial && !d.assessment?.plan)
         }
@@ -234,81 +296,66 @@ export function Research({ d, close }: { d: ReturnType<typeof useSample>; close:
       >
         Start research
       </Button>
-      {d.uncertain && (
-        <p role="alert">
-          Result unknown. Check the original request before starting again.{" "}
-          <code>{d.uncertain.reference}</code>
-          <Button
-            disabled={pending}
-            onClick={() => {
-              if (d.uncertain) void d.check(d.uncertain.reference)
-            }}
-          >
-            Check original request
-          </Button>
-          {d.retry && (
-            <Button disabled={pending} onClick={() => void d.retry?.()}>
-              Retry identical research request
-            </Button>
-          )}
-        </p>
-      )}
-      {status?.history.length ? (
-        <Field
-          label="New attempt ceiling for the selected search"
-          value={limit}
-          onChange={(e) => set(e.target.value)}
-        />
-      ) : null}
-      {status?.history.map((g) => (
-        <div className="wrow" key={g.search}>
-          <div className="wstack">
-            <code>{g.search}</code>
-            <b>
-              {g.phase} · {g.completed}/{g.cycles} checks
-            </b>
-            <small>
-              {g.used}/{g.ceiling} attempts · {g.reason}
-            </small>
+      {status?.history.map((g) => {
+        const key = g.search + "/" + g.generation
+        const limit = ceilings[key] ?? ""
+        return (
+          <div className="wrow" key={g.search}>
+            <div className="wstack">
+              <code>{g.search}</code>
+              <b>
+                {g.phase} · {g.completed}/{g.cycles} checks
+              </b>
+              <small>
+                {g.used}/{g.ceiling} attempts · {g.reason}
+              </small>
+            </div>
+            <div className="wflex">
+              <Button
+                disabled={!g.available || pending}
+                onClick={() => {
+                  void d.check(g.search)
+                  close()
+                }}
+              >
+                Open
+              </Button>
+              {g.actions?.includes("limit") && (
+                <Field
+                  label={"New attempt ceiling for " + g.search}
+                  value={limit}
+                  disabled={pending || d.directoryFailed}
+                  onChange={(e) => set({ ...ceilings, [key]: e.target.value })}
+                />
+              )}
+              {g.actions?.map((action) =>
+                action === "stop" || action === "resume" ? (
+                  <Button
+                    key={action}
+                    disabled={pending || d.directoryFailed}
+                    onClick={() => void d.change(action, g.search, g.generation)}
+                  >
+                    {action === "stop" ? "Stop" : "Resume"}
+                  </Button>
+                ) : action === "limit" ? (
+                  <Button
+                    key={action}
+                    disabled={
+                      pending ||
+                      d.directoryFailed ||
+                      !/^[1-9]\d*$/.test(limit) ||
+                      !Number.isSafeInteger(Number(limit))
+                    }
+                    onClick={() => void d.limit(g.search, g.generation, Number(limit))}
+                  >
+                    Apply ceiling
+                  </Button>
+                ) : null
+              )}
+            </div>
           </div>
-          <div className="wflex">
-            <Button
-              disabled={!g.available || pending || !!d.uncertain}
-              onClick={() => {
-                void d.check(g.search)
-                close()
-              }}
-            >
-              Open
-            </Button>
-            {g.actions?.map((action) =>
-              action === "stop" || action === "resume" ? (
-                <Button
-                  key={action}
-                  disabled={pending || !!d.uncertain || d.directoryFailed}
-                  onClick={() => void d.change(action, g.search, g.generation)}
-                >
-                  {action === "stop" ? "Stop" : "Resume"}
-                </Button>
-              ) : action === "limit" ? (
-                <Button
-                  key={action}
-                  disabled={
-                    pending ||
-                    !!d.uncertain ||
-                    d.directoryFailed ||
-                    !/^[1-9]\d*$/.test(limit) ||
-                    !Number.isSafeInteger(Number(limit))
-                  }
-                  onClick={() => void d.limit(g.search, g.generation, Number(limit))}
-                >
-                  Apply ceiling
-                </Button>
-              ) : null
-            )}
-          </div>
-        </div>
-      ))}
+        )
+      })}
     </Modal>
   )
 }

@@ -209,8 +209,30 @@ test("private notes, visibility, defaults and pinned buyer evidence survive a re
     await button(page, "Check saved record").click()
   })
   await expect(note).toBeEditable()
+  await note.fill("Synthetic local edit")
+  const peer = await page.context().newPage()
+  try {
+    await peer.goto("/?tool=library")
+    await peer.getByLabel("Research note").fill("Independent tab note")
+    await peer.getByLabel("Show in Library").uncheck()
+    await commit(peer, "Save changes", "selection-edit")
+    await expect(peer.getByLabel("Research note")).toHaveCount(0)
+  } finally {
+    await peer.close()
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(note).toHaveCount(0)
+  await button(page, "Show archived").click()
+  const conflict = page.getByRole("alert").filter({ hasText: "Compare both revisions" })
+  await expect(conflict).toContainText("Your edit from revision 4")
+  await expect(conflict).toContainText("Saved revision 5")
+  await expect(conflict).toContainText("Synthetic local edit")
+  await expect(conflict).toContainText("Independent tab note")
+  await expect(button(page, "Save changes")).toBeDisabled()
+  await button(page, "Review my changes").click()
+  await expect(note).toHaveValue("Synthetic local edit")
+  await expect(page.getByLabel("Show in Library")).not.toBeChecked()
   for (const [text, visible] of [
-    ["Synthetic research note", false],
     ["Synthetic local edit", true],
     ["Synthetic local edit", false],
     ["Synthetic local edit", true],
@@ -241,7 +263,7 @@ test("private notes, visibility, defaults and pinned buyer evidence survive a re
     async () => {
       await expect(button(page, "Check original request")).toBeEnabled()
       await expect(button(page, "Retry identical research request")).toHaveCount(0)
-      await expect(button(page, "Start research")).toBeDisabled()
+      await expect(button(page, "Start research")).toHaveCount(0)
       await page.keyboard.press("Escape")
       await navigate("Command Center")
       await expect(button(page, "Refresh limits")).toBeVisible()

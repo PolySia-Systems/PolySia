@@ -58,10 +58,43 @@ function Bookmark({ record, build, visible }: { record: Saved; build: Build; vis
         {b.text.warning || b.message}
       </Feedback>
       {b.conflict && !b.pending && (
-        <p role="alert">
-          This record changed. <Button onClick={() => b.rebase(false)}>Use latest values</Button>
-          <Button onClick={() => b.rebase(true)}>Review my changes</Button>
-        </p>
+        <div role="alert" className="notice wstack">
+          <strong>This record changed. Compare both revisions before resolving.</strong>
+          {(
+            [
+              ["Your edit from revision ", b.input],
+              ["Saved revision ", b.current],
+            ] as const
+          ).map(([label, entry]) => (
+            <div key={label}>
+              <b>
+                {label}
+                {entry.revision}
+              </b>
+              <Pair label="Label">
+                <bdi>{entry.label || "No label"}</bdi>
+              </Pair>
+              <Pair label="Research note">
+                <bdi style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                  {entry.note || "No note"}
+                </bdi>
+              </Pair>
+              <Pair label="Visibility">{entry.visible ? "Current" : "Archived"}</Pair>
+            </div>
+          ))}
+          <p>
+            Changes to separate fields are combined. Choose which values to use for conflicting
+            fields. Review before saving.
+          </p>
+          <div className="wflex">
+            <Button disabled={b.busy} onClick={() => b.rebase(false)}>
+              Use latest values
+            </Button>
+            <Button disabled={b.busy} onClick={() => b.rebase(true)}>
+              Review my changes
+            </Button>
+          </div>
+        </div>
       )}
       {b.pending ? (
         <>

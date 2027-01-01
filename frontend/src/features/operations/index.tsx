@@ -100,13 +100,42 @@ function Limits({ l }: { l: OperationsState["limits"] }) {
           ))}
         </div>
       )}
-      {l.stale && (
+      {l.stale && !l.unknown && (
         <p role="alert">Limits changed. Discard this edit and review the current revision.</p>
       )}
       {l.unknown ? (
-        <Button disabled={l.check.isPending} onClick={() => void l.check.run(undefined)}>
-          Check original change
-        </Button>
+        <div className="wstack">
+          <Pair label="Unresolved request">
+            <code>{l.unknown.request.reference}</code>
+          </Pair>
+          <Pair label="Original revision">{l.unknown.request.revision}</Pair>
+          <Pair label="Reviewed change">
+            Concurrency {l.unknown.after.concurrency ?? "Default"} · Budget{" "}
+            {l.unknown.after.budget ?? "Default"}
+          </Pair>
+          {!l.canCheck && (
+            <p role="alert">
+              Verify the original installation, restore tab authorization and refresh limits before
+              checking this change.
+            </p>
+          )}
+          <div className="wflex">
+            <Button
+              disabled={!l.canCheck || l.check.isPending || l.submit.isPending}
+              onClick={() => void l.check.run(false)}
+            >
+              Check original change
+            </Button>
+            {l.repeat && l.allowed && (
+              <Button
+                disabled={!l.canCheck || l.check.isPending || l.submit.isPending}
+                onClick={() => void l.check.run(true)}
+              >
+                Retry identical limit change
+              </Button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="wflex">
           <Button onClick={l.discard} disabled={!l.edit || l.submit.isPending}>

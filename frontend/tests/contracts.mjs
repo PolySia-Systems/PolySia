@@ -1359,7 +1359,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       daily: Array(14).fill("250000"),
     }
     phase = "window boundaries"
-    const { comparisonPlot, differenceText } = await server.ssrLoadModule(
+    const { comparisonPlot, differenceText, simulationDetail } = await server.ssrLoadModule(
       "/src/features/discovery/state/series.ts"
     )
     const showWindows = (patch = {}, duration = false, period = 14, common = {}) => {
@@ -1469,9 +1469,68 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(showWindows()?.[0].total, "3.50")
     assert.equal(showWindows()?.[1].without, "3.25")
     const pair = { daily: closed.daily.with(7, "500000") }
+    const display = simulationDetail({
+      net: 10n ** 18n,
+      days: [{ gap: "Observation gap" }, { net: -1n, postings: [{ fee: "0.001" }] }],
+      markets: { recent: { entries: [{ net: 0n }] } },
+    })
+    assert.equal(display.net, "1.00 simulated USD")
+    assert.equal(display.days[0].gap, "Observation gap")
+    assert.equal(display.days[1].net, "-0.000000000000000001 simulated USD")
+    assert.equal(display.days[1].postings[0].fee, "0.001 simulated USD")
+    assert.equal(display.markets.recent.entries[0].net, "0.00 simulated USD")
     const original = showWindows(pair, "plot")
     const omitted = showWindows(pair, "omit")
     assert.equal(original.dates.length, 15)
+    const linkedPicks = board.rows.map((row, i) => ({
+      row: { ...row, name: ["North", "South"][i] },
+      board: simulated,
+    }))
+    const dates = { from: original.dates[1], through: original.dates[14] }
+    const { LinkedDays } = await server.ssrLoadModule("/src/features/discovery/ui/compare.tsx")
+    const { createElement } = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const partial = renderToStaticMarkup(
+      createElement(LinkedDays, {
+        pair: {
+          dates,
+          left: { gap: "Interrupted", days: [{ date: dates.from, net: -1n }] },
+          right: { days: [{ date: dates.through, net: 10n ** 18n }] },
+        },
+        picks: linkedPicks,
+        blocked: false,
+      })
+    )
+    for (const part of [
+      dates.from,
+      dates.through,
+      "Interrupted",
+      "No verified total",
+      "-0.000000000000000001 simulated USD",
+      "1.00 simulated USD",
+    ])
+      assert.ok(partial.includes(part))
+    assert.ok(!partial.includes("1000000000000000000"))
+    const linkedPair = {
+      dates,
+      compatible: true,
+      results: new Map(
+        original.lines.map((l, i) => [board.rows[i].address, { daily_copy: { series: l.daily } }])
+      ),
+    }
+    const plot = (picks, source = linkedPair) =>
+      comparisonPlot(picks, source, { plot: "copy", omit: false }, false)
+    assert.equal(plot(linkedPicks).dates[1], dates.from)
+    for (const family of ["perps", "combos"])
+      assert.equal(
+        plot(linkedPicks.map((p) => ({ ...p, board: { ...p.board, family } }))),
+        undefined
+      )
+    assert.equal(plot(linkedPicks, { ...linkedPair, compatible: false }), undefined)
+    assert.equal(
+      plot(linkedPicks, { ...linkedPair, dates: { ...dates, through: dates.from } }),
+      undefined
+    )
     assert.deepEqual(
       original.lines.map((line) => differenceText(line.values.at(-1))),
       ["3.50", "3.75"]

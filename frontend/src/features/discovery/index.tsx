@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef, useLayoutEffect } from "react"
 import { observationTime } from "@/platform/format/time"
 import { buyerPageSize } from "@/domain/ranking"
-import { ComparePlot } from "./ui/compare"
-import { completedDays } from "@/domain/follower"
+import { ComparePlot, LinkedDays } from "./ui/compare"
 import type { SavedComparison } from "@/domain/saved-comparison"
 import { useColumns } from "./state/use-columns"
 import { comparisonGroup, restorePicks, type Group } from "./state/collection"
@@ -1052,40 +1051,22 @@ export function Discovery(props: Props) {
                       Save comparison
                     </Button>
                   )}
-                {c.picks.length === 2 && (
-                  <>
-                    <Button
-                      disabled={!!r.isStale || c.earlier || c.earlierSample}
-                      onClick={() => pair.check(completedDays(Date.now()))}
-                    >
-                      Compare 14 closed UTC days
-                    </Button>
-                    {pair.dates && (
-                      <>
-                        <p>
-                          {pair.dates.from} – {pair.dates.through} UTC ·{" "}
-                          {pair.compatible ? "Matched terms" : "Check terms before comparing"} ·
-                          Return to recorded replay to save your ranking picks.
-                        </p>
-                        <Button onClick={pair.reset}>Return to recorded replay</Button>
-                        {[pair.left, pair.right].map((item, i) => (
-                          <div key={addresses[i]}>
-                            <code>{addresses[i]}</code>
-                            {item.gap ? (
-                              <>
-                                <p>{item.gap}</p>
-                                {item.retry && (
-                                  <Button onClick={() => void item.retry?.()}>Retry report</Button>
-                                )}
-                              </>
-                            ) : (
-                              <Evidence title="Closed simulation" value={item.facts} />
-                            )}
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </>
+                {family === "predictions" && c.picks.length === 2 && (
+                  <LinkedDays
+                    key={addresses.join("/")}
+                    picks={c.picks}
+                    pair={pair}
+                    blocked={
+                      !board ||
+                      !!board.stale ||
+                      !!r.isStale ||
+                      c.earlier ||
+                      c.earlierSample ||
+                      !comparison?.shared ||
+                      comparison.metric !== board.sort ||
+                      c.picks.some((p) => !!p.board.stale)
+                    }
+                  />
                 )}
                 {board?.discovery && addresses.length > 0 && (
                   <BuyerReview sample={board.discovery} addresses={addresses} />

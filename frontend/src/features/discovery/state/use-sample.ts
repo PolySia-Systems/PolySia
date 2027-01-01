@@ -27,7 +27,7 @@ export function useSample(visible: boolean) {
   const [opened, setOpened] = useState<string>()
   const [status, setStatus] = useState<SearchState>()
   const [draft, setDraft] = useState<{ lifetime: string; trial: ResearchTrial }>()
-  // Leaving the buyer source withdraws the unsent simulation choice.
+  // Only the unsent draft is withdrawn. Recovery displays the original command itself.
   if (!visible && draft) setDraft(undefined)
   const trial = draft && draft.lifetime === status?.lifetime ? draft.trial : undefined
   const assessment = trial && assessAmounts(trial)

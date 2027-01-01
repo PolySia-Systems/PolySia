@@ -607,3 +607,270 @@ test("account and system notices follow preferences while risk warnings remain v
   await expect(action(page, "Accounts blocked")).toBeVisible()
   await expect(toast).toHaveCount(0)
 })
+
+const diagnostic = (scope: string) => {
+  const reference = "3".repeat(32)
+  return {
+    headers: { "X-PolySia-Installation": installation, "X-PolySia-Reference": reference },
+    json: {
+      error: "Rejected",
+      outcome: "refused",
+      diagnostic: {
+        scope,
+        reference,
+        reason: "rejected",
+        observed_at: new Date().toISOString(),
+        next_action: "Check the original.",
+      },
+    },
+  }
+}
+for (const command of ["start", "limit"] as const) {
+  test(
+    "interrupted research " +
+      command +
+      " shows the exact scope and retries only a checked original",
+    async ({ page }) => {
+      await isolated(page, "sales")
+      const search = uuid(33)
+      const now = Date.now()
+      const history =
+        command === "start"
+          ? []
+          : [
+              {
+                actions: ["limit", "stop"],
+                available: false,
+                ceiling: 15,
+                closed: false,
+                completed: 0,
+                control: search,
+                current: true,
+                cycles: 3,
+                due_ms: now,
+                expires_ms: now + 600000,
+                generation: 2,
+                minutes: 10,
+                pages: 0,
+                phase: "ready",
+                reason: "",
+                search,
+                settled: false,
+                units: 15,
+                used: 0,
+              },
+            ]
+      const attempts: string[] = []
+      const lookedUp: string[] = []
+      await page.route("**/api/explore-sample**", (route) => {
+        const req = route.request()
+        if (req.method() === "POST") {
+          attempts.push(req.postData()!)
+          return route.abort()
+        }
+        const original = new URL(req.url()).searchParams.get("reference")
+        if (original) {
+          lookedUp.push(original)
+          return route.fulfill({ status: 404, ...diagnostic("searchHistory") })
+        }
+        return route.fulfill({
+          headers: { "X-PolySia-Installation": installation },
+          json: {
+            history,
+            can_start: true,
+            lifetime,
+            now_ms: Date.now(),
+            request: null,
+            selected: null,
+            sample: null,
+            applied: null,
+          },
+        })
+      })
+      await enter(page)
+      await action(page, "Research tools").first().click()
+      const modal = page.getByRole("dialog")
+      await expect(action(page, "Start research")).toBeEnabled()
+      if (command === "start") {
+        await modal.getByLabel("Read attempts").fill("20")
+        await modal.getByLabel("Checks", { exact: true }).fill("3")
+        await modal.getByLabel("Minutes").fill("12")
+        await modal.getByLabel(/Test copies on supplied/).check()
+        await modal.getByLabel(/^Simulated budget/).fill("80.00")
+        await modal.getByLabel(/^Per entry/).fill("4.25")
+        await modal.getByLabel("Maximum runs").fill("4")
+        await action(page, "Start research").click()
+      } else {
+        await modal.getByLabel("New attempt ceiling for " + search).fill("12")
+        await action(page, "Apply ceiling").click()
+      }
+      await expect(modal).toContainText("Result unknown")
+      await page.keyboard.press("Escape")
+      await link(page, "Command Center").click()
+      await link(page, "Discovery").click()
+      await action(page, "Review pending research request").click()
+      await expect(modal).toContainText("Action" + command)
+      await expect(modal.locator("input")).toHaveCount(0)
+      await expect(action(page, "Start research")).toHaveCount(0)
+      expect(attempts).toHaveLength(1)
+      const original = JSON.parse(attempts[0])
+      expect(original.action).toBe(command)
+      await expect(modal).toContainText(original.reference)
+      if (command === "start") {
+        expect(original).toMatchObject({
+          units: 20,
+          cycles: 3,
+          minutes: 12,
+          enrich: true,
+          settlements: true,
+          trial: {
+            budget_usd: "80.00",
+            entry_usd: "4.25",
+            max_runs: 4,
+            policy: "hold_to_resolution",
+          },
+        })
+        for (const text of [
+          "Read attempts20",
+          "Checks3",
+          "Minutes12",
+          "Dated historyIncluded",
+          "Market outcomesIncluded",
+          "Hold to resolution",
+          "80.00 USD",
+          "4.25 USD",
+          "Maximum runs4",
+        ])
+          await expect(modal).toContainText(text)
+      } else {
+        expect(original).toMatchObject({ search, generation: 2, ceiling: 12 })
+        for (const text of [
+          search,
+          "Generation2",
+          "Previous ceiling15 attempts",
+          "Requested ceiling12 attempts",
+        ])
+          await expect(modal).toContainText(text)
+      }
+      const retry = action(page, "Retry identical research request")
+      await expect(retry).toHaveCount(0)
+      await action(page, "Check original request").click()
+      await expect(retry).toBeEnabled()
+      expect(lookedUp).toEqual([original.reference])
+      expect(attempts).toHaveLength(1)
+      await retry.click()
+      await expect.poll(() => attempts.length).toBe(2)
+      expect(attempts[1]).toBe(attempts[0])
+      await expect(retry).toHaveCount(0)
+    }
+  )
+}
+for (const competing of [false, true]) {
+  test(
+    "an undelivered limit change " +
+      (competing
+        ? "is fenced by a verified competing revision"
+        : "permits only one identical retry after readback"),
+    async ({ page }) => {
+      await isolated(page, "sales")
+      const before = { concurrency: null, budget: null }
+      const maximum = { concurrency: 4, budget: 20 }
+      let revision = 1,
+        attempts = 0,
+        effects = 0,
+        failedRead = false
+      const messages: string[] = []
+      await page.route("**/api/read-*", (route) => {
+        const req = route.request()
+        const respond = (json: unknown) =>
+          route.fulfill({ headers: { "X-PolySia-Installation": installation }, json })
+        if (req.method() === "GET") {
+          const requested =
+            revision === 1 ? before : { concurrency: competing ? 3 : 2, budget: null }
+          return respond({
+            lifetime,
+            revision,
+            applied: revision,
+            requested,
+            maximum,
+            effective: { concurrency: requested.concurrency ?? 4, budget: 20 },
+            permitted: true,
+            held: false,
+            unresolved: 0,
+            outstanding: 0,
+            protected_active: 0,
+            protected_spent: 0,
+            reserved_units: 0,
+            spent: 0,
+            window_ms: 10000,
+            observed_ms: Date.now(),
+            next_unit_ms: null,
+            reason: "automatic",
+            routes: [],
+            deliveries: [],
+            recent: [],
+          })
+        }
+        messages.push(req.postData()!)
+        const body = req.postDataJSON()
+        const commit = req.url().endsWith("/read-apply")
+        if (commit) {
+          attempts++
+          if (attempts === 1) {
+            if (competing) revision++
+            return route.abort()
+          }
+          expect(competing).toBe(false)
+          expect(revision).toBe(1)
+          revision++
+          effects++
+        } else if (attempts === 1) {
+          if (!failedRead) {
+            failedRead = true
+            return route.abort()
+          }
+          if (competing) return route.fulfill({ status: 409, ...diagnostic("previewLimits") })
+        }
+        return respond({
+          request: body,
+          before,
+          after: body.change,
+          resulting_revision: 2,
+          committed: commit,
+          authority: commit ? uuid(32) : null,
+        })
+      })
+      await enter(page)
+      await link(page, "Command Center").click()
+      const panel = page
+        .locator("section.wpanel")
+        .filter({ has: page.getByRole("heading", { name: "Read limits", exact: true }) })
+      await panel.getByLabel(/^Concurrency/).fill("2")
+      await action(page, "Preview limits").click()
+      await action(page, "Apply reviewed limits").click()
+      const retry = action(page, "Retry identical limit change"),
+        inspect = action(page, "Check original change")
+      await expect(panel).toContainText("Unresolved request")
+      await expect(retry).toHaveCount(0)
+      await inspect.click()
+      await expect.poll(() => failedRead).toBe(true)
+      await expect(inspect).toBeEnabled()
+      await expect(retry).toHaveCount(0)
+      await inspect.click()
+      if (competing) {
+        await expect(panel).toContainText("Original request conflicted")
+        await expect(retry).toHaveCount(0)
+        await action(page, "Discard").click()
+        await expect(panel.getByLabel(/^Concurrency/)).toHaveValue("3")
+      } else {
+        await expect(retry).toBeEnabled()
+        await retry.click()
+        await expect(panel).toContainText("Confirmed original change at revision 2")
+        await expect(retry).toHaveCount(0)
+      }
+      expect(effects).toBe(competing ? 0 : 1)
+      expect(attempts).toBe(competing ? 1 : 2)
+      expect(new Set(messages).size).toBe(1)
+    }
+  )
+}

@@ -33,7 +33,7 @@ export function useColumns(
   recorded: boolean,
   board?: Board
 ) {
-  const pair = useFollowerPair(addresses)
+  const pair = useFollowerPair(addresses, board?.family)
   const retained = [
     useRetainedHistory(active),
     useRetainedHistory(addresses[0]),

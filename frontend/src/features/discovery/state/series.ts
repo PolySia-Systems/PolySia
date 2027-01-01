@@ -1,4 +1,5 @@
 import { differenceText, trySignedScale } from "@/domain/amounts"
+import { signed } from "@/domain/follower"
 import { instant } from "@/domain/instant"
 import { dailyWindow, recordedWindow, replayWindows, type Reading } from "../model/columns"
 import { traderIdentities } from "../model/markets"
@@ -44,14 +45,18 @@ export function comparisonPlot(
   options: ReplayOptions,
   blocked: boolean
 ) {
-  if (!picks.length || blocked || picks.some((p) => p.board.stale)) return
+  if (
+    !picks.length ||
+    blocked ||
+    picks.some((p) => p.board.stale || p.board.family !== "predictions")
+  )
+    return
   const names = traderIdentities(picks.map((p) => p.row))
   const labels = picks.map((p) => names.name(p.row))
   const lines: Line[] = []
   if (options.plot === "leader") {
     let dates: string[] = []
     for (const [i, p] of picks.entries()) {
-      if (p.board.family !== "predictions") return
       const history = pair.results.get(p.row.address)?.leader_curve
       const series = history?.series
       if (!history?.value || !series || series.length < 2) return
@@ -108,5 +113,18 @@ export function comparisonPlot(
     })
   }
   return aligned(lines, ["Start", ...dates], "USD")
+}
+// Every bigint from the verified follower ledger is a signed 18-place USD amount.
+// Posted journal fee and gross strings preserve their source precision.
+export function simulationDetail(value: unknown, field = ""): unknown {
+  if (typeof value === "bigint") return signed(value) + " simulated USD"
+  if (typeof value === "string") {
+    if (field === "rate") return value + "%"
+    if (field === "gross" || field === "fee") return value + " simulated USD"
+  }
+  if (Array.isArray(value)) return value.map((v) => simulationDetail(v))
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, simulationDetail(v, k)]))
+  return value
 }
 export { differenceText }

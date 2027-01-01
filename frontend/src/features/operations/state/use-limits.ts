@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import { useAction, useProtect, refused } from "@/platform/workspace/action"
+import { useAction, useProtect, refused, readbackConflict } from "@/platform/workspace/action"
 import * as api from "../data/limits"
 
 export const fields = ["concurrency", "budget"] as const
@@ -32,6 +32,7 @@ export function useLimits(active: boolean) {
   const [review, show] = useState<Review>()
   const [notice, say] = useState("")
   const [unknown, hold] = useState<Review>()
+  const [repeat, allowRepeat] = useState(false)
   useProtect(!!edit || !!unknown)
   const draft =
     edit ??
@@ -46,7 +47,11 @@ export function useLimits(active: boolean) {
     })
   const stale = !!edit && (edit.revision !== state?.revision || edit.lifetime !== state?.lifetime)
   const allowed = active && !!state?.permitted && !state.held && !stale && !!key.data
+  const sameInstallation = state?.lifetime === unknown?.request.lifetime
+  const canCheck =
+    active && !!state?.permitted && !state.held && sameInstallation && !status.isFetching
   if (review && !allowed) show(undefined)
+  if (repeat && !allowed) allowRepeat(false)
   function update(k: Key, value: string) {
     if (!allowed || submit.isPending || unknown) return
     show(undefined)
@@ -57,24 +62,43 @@ export function useLimits(active: boolean) {
     const v = draft?.values[k]
     return !!v && (!/^[1-9][0-9]*$/.test(v) || Number(v) > (state?.maximum[k] ?? rules[k].maximum))
   }
-  const check = useAction(async () => {
-    if (!unknown) return
-    const receipt = await api.change({
-      body: unknown.request,
-      before: unknown.before,
-      commit: false,
-      readBack: true,
-    })
-    if (receipt.committed) {
-      hold(undefined)
-      set(undefined)
-      say(
-        "Confirmed original change at revision " +
-          receipt.resulting_revision +
-          ". Compare the current limits below."
-      )
-      await status.refetch()
-    } else say("No matching commit yet. A request may still be in flight. Do not repeat it.")
+  const check = useAction(async (retry: boolean) => {
+    if (!unknown || !canCheck || (retry && (!repeat || !allowed))) return
+    allowRepeat(false)
+    try {
+      const receipt = await api.change({
+        body: unknown.request,
+        before: unknown.before,
+        commit: retry,
+        readBack: !retry,
+      })
+      if (receipt.committed) {
+        hold(undefined)
+        set(undefined)
+        say(
+          "Confirmed original change at revision " +
+            receipt.resulting_revision +
+            ". Compare the current limits below."
+        )
+        await status.refetch()
+      } else {
+        say(
+          "No matching commit yet. A request may still be in flight. Only the same reference and values can be retried."
+        )
+        allowRepeat(true)
+      }
+    } catch (error) {
+      // A newer revision plus a verified conflict on the original read fences out
+      // any late apply. A network failure, expired grant or hold proves nothing.
+      if (!retry && state && state.revision > unknown.request.revision && readbackConflict(error)) {
+        hold(undefined)
+        say(
+          "Original request conflicted with a newer revision. Review the current limits before editing."
+        )
+        return
+      }
+      throw error
+    }
   })
   const submit = useAction(async (commit: boolean) => {
     if (!draft || !allowed || status.isFetching || fields.some(invalid) || unknown) return
@@ -117,6 +141,8 @@ export function useLimits(active: boolean) {
     invalid,
     submit,
     unknown,
+    canCheck,
+    repeat,
     check,
     notice,
     allowed,
