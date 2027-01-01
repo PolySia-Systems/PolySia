@@ -12,10 +12,10 @@ import { fileURLToPath } from "node:url"
 // An unreviewed journey has no qualifying digest. Neither a missing file nor
 // a receipt for a different submission can establish installed coverage.
 export const reviewed = {
-  controlled: "d61eb6c8ba2ddf9f8af9182f1f2881ae2addce7fb239594cacd6fc99ae2cb8d4",
-  research: null,
-  shadow: null,
-  execution: null,
+  controlled: "42850b143cbfd4813b335188746d3c53924bde0e283dae40511f8bc9313ab69c",
+  research: "a411d0aba623c3c6550fe94d51dbc3311853a92b5130196d82c87b731fb6d4a6",
+  shadow: "7a6b13594c71a18ee1616012dfc9f83e03d493bc766dfe40110a4d21acd02522",
+  execution: "8737c9758bc9212fb1ab71cfaec447e0b47d08892950bc642da92057c0301bd8",
 }
 const installed = new Map(Object.entries(partitions).map(([mode, file]) => [file, mode]))
 
