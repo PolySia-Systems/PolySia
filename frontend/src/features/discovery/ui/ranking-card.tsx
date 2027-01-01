@@ -102,6 +102,7 @@ export function RankingCard({
       )}
       <footer
         ref={footer}
+        data-sample-notes={sample && !compare ? "" : undefined}
         role={sample ? "region" : undefined}
         aria-label={sample ? "Sample information" : undefined}
         className={

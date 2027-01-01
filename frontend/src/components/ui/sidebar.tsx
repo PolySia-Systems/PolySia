@@ -108,7 +108,9 @@ function SidebarProvider({
         setMode(next)
         if (next === "wide") setOpen(false)
       }
-      setTight(next === "bar" ? innerHeight < 680 : innerHeight < 845 || content.clientWidth < 1140)
+      setTight(
+        width < tabletRem ? innerHeight < 680 : innerHeight < 845 || content.clientWidth < 1140
+      )
       setLimited((research && width < 84.375) || (Boolean(room) && width < 87.5))
       // Larger text can move a focused receipt below the viewport even
       // when the available width in pixels has not changed.

@@ -184,6 +184,10 @@ function scanLabel(raw: string, n: bigint, signed: boolean, average = false) {
           : 3
       : 0
   if (!places && !average) return formatDecimal(raw, signed && !!abs)
+  if (places === 3 && abs >= 100_000n * scale) {
+    const tenths = (abs + 50n * scale) / (100n * scale)
+    return prefix + String(tenths / 10n) + "." + String(tenths % 10n) + "K"
+  }
   const divisor = (scale * 10n ** BigInt(places)) / 100n
   const cents = (abs + divisor / 2n) / divisor
   if (!cents && abs) return formatDecimal(raw, signed)

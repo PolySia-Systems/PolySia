@@ -1229,8 +1229,18 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   const reviewHeading = page.getByRole("heading", { name: "One unsaved change" })
   const zone = page.getByLabel("Time zone · IANA")
   await page.setViewportSize({ width: 867, height: 844 })
+  const reviewBoundary = await zone.evaluate((field) => {
+    let host = field.parentElement
+    while (host && !getComputedStyle(host).containerName.split(" ").includes("preferences")) {
+      host = host.parentElement
+    }
+    if (!host) throw new Error("Missing preferences container")
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    return Math.ceil(innerWidth - host.getBoundingClientRect().width + 49 * rem)
+  })
+  await page.setViewportSize({ width: reviewBoundary - 1, height: 844 })
   await reviewSpacing.focus()
-  await page.setViewportSize({ width: 868, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary, height: 844 })
   await expect(reviewSpacing).toBeFocused()
   await reviewSpacing.press("Enter")
   await expect(reviewHeading).toBeFocused()
@@ -1240,9 +1250,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await reviewSpacing.press("Enter")
   await expect(reviewHeading).toBeFocused()
   await expect(button(page, "Save defaults")).toBeInViewport({ ratio: 1 })
-  await page.setViewportSize({ width: 867, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary - 1, height: 844 })
   await backToSpacing.focus()
-  await page.setViewportSize({ width: 868, height: 844 })
+  await page.setViewportSize({ width: reviewBoundary, height: 844 })
   await expect(backToSpacing).toBeFocused()
   await backToSpacing.press("Enter")
   await expect(compact).toBeFocused()
