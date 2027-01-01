@@ -196,7 +196,7 @@ function Search({
 // Keep the same trader at the reading edge when rows turn into cards.
 function useReadingAnchor(mobile: boolean) {
   const region = useRef<HTMLDivElement>(null)
-  const saved = useRef<{ address: string; focus: boolean; offset: number } | undefined>(undefined)
+  const saved = useRef<{ address: string; action?: string; offset: number } | undefined>(undefined)
   useLayoutEffect(() => {
     const list = region.current
     if (!list) return
@@ -215,17 +215,25 @@ function useReadingAnchor(mobile: boolean) {
       saved.current = current?.dataset.row
         ? {
             address: current.dataset.row,
-            focus: !!active,
+            action: active
+              ? ([".fav", ".add", ".person", ".mgrid"].find((selector) =>
+                  document.activeElement?.matches(selector)
+                ) ?? ".person")
+              : undefined,
             offset: current.getBoundingClientRect().top - edge,
           }
         : undefined
     }
     if (saved.current) {
-      const { address, focus, offset } = saved.current
+      const { address, action, offset } = saved.current
       const current = list.querySelector<HTMLElement>('[data-row="' + CSS.escape(address) + '"]')
       if (current) {
         list.scrollTop += current.getBoundingClientRect().top - top() - offset
-        if (focus) current.querySelector<HTMLElement>(".person")?.focus({ preventScroll: true })
+        if (action)
+          (
+            current.querySelector<HTMLElement>(action) ??
+            current.querySelector<HTMLElement>(".person")
+          )?.focus({ preventScroll: true })
       }
     }
     list.addEventListener("scroll", capture)
@@ -520,7 +528,8 @@ export function Discovery(props: Props) {
         <div className="wline">
           <Button onClick={() => r.changeSource(false)}>Back to rankings</Button>
           <span>
-            Buyer research · {d.limits.units} attempts · {d.limits.cycles} checks
+            Buyer research · {d.limits.units} attempts · {d.limits.cycles}{" "}
+            {d.limits.cycles === 1 ? "check" : "checks"}
           </span>
           <Button onClick={() => show("research")}>Research history</Button>
         </div>

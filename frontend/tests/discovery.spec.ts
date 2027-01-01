@@ -197,10 +197,29 @@ test("normal navigation preserves modified links, keyboard controls, focus and a
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
   await page.goBack()
   await expect(settings).toBeFocused()
-  const pick = page.locator("tbody .person").filter({ hasText: "Quasar" })
-  await pick.focus()
+  const trader = page.locator("[data-row]").filter({ hasText: "Quasar" })
+  const address = await trader.getAttribute("data-row")
+  for (const action of [".person", ".fav", ".add"]) {
+    const same = page.locator('[data-row="' + address + '"] ' + action)
+    await same.focus()
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 1440, height: 980 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await expect(
+        page
+          .locator(viewport.width === 390 ? "article .person" : "tbody .person")
+          .filter({ hasText: "Quasar" })
+      ).toBeVisible()
+      await expect(same).toBeFocused()
+      if (action !== ".person") {
+        await page.keyboard.press("Enter")
+        await expect(same).toHaveAttribute("aria-pressed", String(viewport.width === 390))
+      }
+    }
+  }
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(page.locator("article .person").filter({ hasText: "Quasar" })).toBeFocused()
   const period = page.getByRole("group", { name: "Observation period" })
   expect(await period.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
   await page.keyboard.press("/")

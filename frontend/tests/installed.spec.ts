@@ -225,6 +225,25 @@ test("isolated read access rejects cross-wallet evidence and revocation hides pr
   await connect(page)
   await expect(page.getByText("2.00 pUSD", { exact: true })).toBeVisible()
   await expect(page.getByText("5.00 pUSD", { exact: true })).toHaveCount(0)
+  const firstFrame = async () => {
+    const cash = page.locator(".wpair").filter({ hasText: "Cash after commitments" })
+    await expect(cash).toContainText(/\d+\.\d+ pUSD/)
+    const identity = page.locator(".wpanel").filter({ has: button(page, "Revoke access") })
+    await expect(identity).toContainText(second)
+    await expect(identity).toContainText("isolated")
+    for (const item of [
+      identity.locator("code").first(),
+      identity.locator(".wpair").filter({ hasText: "Scope" }),
+      button(page, "Pause access"),
+      button(page, "Revoke access"),
+      page.getByText(/Read access grants no trading authority/),
+      cash,
+      page.getByText("2.00 pUSD", { exact: true }),
+    ]) {
+      await expect(item).toBeInViewport({ ratio: 1 })
+    }
+  }
+  await firstFrame()
   if (process.env.RUNNER_TEMP) {
     const output = process.env.RUNNER_TEMP!
     const image = await page.screenshot({
@@ -237,5 +256,18 @@ test("isolated read access rejects cross-wallet evidence and revocation hides pr
       createHash("sha256").update(image).digest("hex"),
       { flag: "wx" }
     )
+  }
+  for (const [width, height] of [
+    [1528, 732],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await firstFrame()
+    if (!process.env.GITHUB_ACTIONS && process.env.RUNNER_TEMP)
+      await page.screenshot({
+        path: join(process.env.RUNNER_TEMP, "read-" + width + ".png"),
+        animations: "disabled",
+        scale: "css",
+      })
   }
 })

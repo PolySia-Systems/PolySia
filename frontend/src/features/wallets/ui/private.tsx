@@ -34,7 +34,9 @@ export function Private({
     <>
       <Panel title="Wallet statement">
         <code>{row.wallet}</code>
-        <Pair label="Signer">{row.signer}</Pair>
+        <p className="notice">
+          Read access grants no trading authority. Pausing access does not cancel orders.
+        </p>
         <Pair label="Balance">{cash?.balance != null ? cash.balance + " pUSD" : "Unverified"}</Pair>
         <Pair label="Cash after commitments">
           {cash?.available != null && !cash.coverage_hold ? cash.available + " pUSD" : "Unverified"}
@@ -42,6 +44,7 @@ export function Private({
         <Pair label="Next buy ceiling">
           {buyCeiling(cash?.order_limits, !!cash?.coverage_hold)}
         </Pair>
+        <Pair label="Signer">{row.signer}</Pair>
         <Pair label="Observed">{cash?.observed ?? "Unavailable"}</Pair>
         {cash?.coverage_hold && <p role="alert">{cash.coverage_hold}</p>}
         <Button disabled={data.refreshingFunds} onClick={() => void data.retryFunds()}>

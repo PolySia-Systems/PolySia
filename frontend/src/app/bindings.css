@@ -154,6 +154,14 @@ select {
 .dataGrid > .wpanel {
   margin: 0;
 }
+.accountDirectory {
+  margin-bottom: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(445px, 100%), 1fr));
+}
+.accountDirectory > .wpanel:first-child {
+  max-height: 340px;
+  overflow: auto;
+}
 .readout {
   margin: 8px 0;
   max-height: 44vh;

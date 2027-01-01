@@ -302,57 +302,59 @@ export function Accounts({
       </Feedback>
       {scope && (
         <>
-          <Panel
-            title={scope.mode === "isolated" ? "Isolated accounts" : "Connections"}
-            tools={
-              scope.execution === "live" && (
-                <Button disabled={a.busy} onClick={() => set("live")}>
-                  Connect for Live
-                </Button>
-              )
-            }
-          >
-            {scope.accounts.map((r) => (
-              <div key={r.wallet} className="wrow">
-                <div className="wstack">
-                  <b>{r.nickname || r.label}</b>
-                  <code>{r.wallet}</code>
-                </div>
-                <div className="wflex">
-                  {r.status}
-                  {r.paused ? " · Paused" : ""}
-                  <Button
-                    disabled={a.busy || !!a.ticket}
-                    aria-pressed={row?.wallet === r.wallet}
-                    onClick={() => {
-                      a.clear()
-                      select(r.wallet)
-                      set(undefined)
-                    }}
-                  >
-                    Select account
+          <div className="dataGrid accountDirectory">
+            <Panel
+              title={scope.mode === "isolated" ? "Isolated accounts" : "Connections"}
+              tools={
+                scope.execution === "live" && (
+                  <Button disabled={a.busy} onClick={() => set("live")}>
+                    Connect for Live
                   </Button>
+                )
+              }
+            >
+              {scope.accounts.map((r) => (
+                <div key={r.wallet} className="wrow">
+                  <div className="wstack">
+                    <b>{r.nickname || r.label}</b>
+                    <code>{r.wallet}</code>
+                  </div>
+                  <div className="wflex">
+                    {r.status}
+                    {r.paused ? " · Paused" : ""}
+                    <Button
+                      disabled={a.busy || !!a.ticket}
+                      aria-pressed={row?.wallet === r.wallet}
+                      onClick={() => {
+                        a.clear()
+                        select(r.wallet)
+                        set(undefined)
+                      }}
+                    >
+                      Select account
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
-            {!scope.accounts.length && (
-              <p>No verified account. Public research remains available.</p>
-            )}
+              ))}
+              {!scope.accounts.length && (
+                <p>No verified account. Public research remains available.</p>
+              )}
+              {row && (
+                <Button
+                  disabled={a.busy || !!a.ticket}
+                  onClick={() => {
+                    select(null)
+                    set(undefined)
+                  }}
+                >
+                  Clear selection
+                </Button>
+              )}
+            </Panel>
             {row && (
-              <Button
-                disabled={a.busy || !!a.ticket}
-                onClick={() => {
-                  select(null)
-                  set(undefined)
-                }}
-              >
-                Clear selection
-              </Button>
+              <AccessControls key={"access-" + key} a={a} row={row} open={() => set("renew")} />
             )}
-          </Panel>
-          {row && (
-            <AccessControls key={"access-" + key} a={a} row={row} open={() => set("renew")} />
-          )}
+          </div>
           {row && row.status === "readable" && !row.paused ? (
             <div key={"statement-" + key}>
               <Private access={a} row={row} lifetime={scope.lifetime} />

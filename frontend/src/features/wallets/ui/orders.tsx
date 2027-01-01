@@ -176,12 +176,7 @@ export function Orders({ subject }: { subject: Subject }) {
           <div className="wflex">
             {(
               [
-                [
-                  o.opening ? "Shares" : "Buy amount",
-                  o.size,
-                  o.setSize,
-                  o.opening ? "shares" : "pUSD",
-                ],
+                ["Nominal shares", o.size, o.setSize, "shares"],
                 ["Limit price", o.price, o.setPrice, "pUSD/share"],
                 [o.opening ? "Maximum fee" : "Maximum debit", o.maximum, o.setMaximum, "pUSD"],
               ] as const
@@ -236,7 +231,7 @@ export function Orders({ subject }: { subject: Subject }) {
                   if (Date.now() < proposal.expires_ms) void o.commit.run(p)
                 }}
               >
-                Approve {proposal.action} · {b.execution}
+                Approve {proposal.unit === "shares" ? "sale" : "purchase"} · {b.execution}
               </Button>
             </>
           }
@@ -247,15 +242,17 @@ export function Orders({ subject }: { subject: Subject }) {
             {proposal.condition} · {proposal.outcome}
           </Pair>
           <Pair label="Asset">{proposal.asset}</Pair>
-          <Pair label="Requested">
-            {proposal.nominal} {proposal.unit}
-          </Pair>
-          <Pair label="Normalized">
+          <Pair label="Nominal size">{proposal.nominal} shares</Pair>
+          <Pair label={proposal.unit === "shares" ? "Signed sale" : "Signed spend"}>
             {proposal.signed} {proposal.unit}
           </Pair>
           <Pair label="Limit">{proposal.limit} pUSD/share</Pair>
           <Pair label="Fee">{proposal.fee} pUSD</Pair>
-          <Pair label="Maximum">{proposal.maximum} pUSD</Pair>
+          {proposal.unit === "pUSD" && <Pair label="Maximum debit">{proposal.maximum} pUSD</Pair>}
+          <Pair label="Origin">
+            {proposal.origin} · {proposal.member ?? "No leader"}
+          </Pair>
+          <Pair label="Mandate">{mandate}</Pair>
           <Pair label="Expires">{new Date(proposal.expires_ms).toISOString()}</Pair>
           <p>
             {expired
@@ -265,23 +262,56 @@ export function Orders({ subject }: { subject: Subject }) {
         </Modal>
       )}
       {b.records.map((row) => (
-        <section className="wpanel" key={row.intent}>
+        <article className="wpanel" key={row.intent}>
           <h3>
-            {row.action} · {row.status}
+            {row.unit === "shares" ? "Sell" : "Buy"} · {row.status}
           </h3>
           <code>{row.intent}</code>
-          <Pair label="Asset">{row.asset}</Pair>
-          <Pair label="Requested">
-            {row.nominal} {row.unit}
+          <Pair label="Wallet">{wallet}</Pair>
+          <Pair label="Origin">
+            {row.origin} · {row.member ?? "No leader"}
           </Pair>
-          <Pair label="Reserved">{row.reserve} pUSD</Pair>
-          {row.fills.map((fill, i) => (
-            <Evidence
-              key={i}
-              title={fill.kind === "settled" ? "Settled · " + fill.quantity + " shares" : fill.kind}
-              value={fill}
-            />
+          {["uncertain", "disputed", "partial", "settling"].includes(row.status) && (
+            <p role="alert">
+              Order status unresolved. Do not resend. Reconcile this receipt and check remaining
+              exposure.
+            </p>
+          )}
+          <Pair label="Asset">{row.asset}</Pair>
+          <Pair label="Nominal size">{row.nominal} shares</Pair>
+          <Pair label={row.unit === "shares" ? "Signed sale" : "Signed spend"}>
+            {row.signed} {row.unit}
+          </Pair>
+          <Pair label="Limit">{row.limit} pUSD/share</Pair>
+          <Pair label="Fee limit">{row.fee} pUSD</Pair>
+          {row.unit === "pUSD" ? (
+            <Pair label="Reserved">{row.reserve} pUSD</Pair>
+          ) : (
+            !["closed", "withheld"].includes(row.status) && (
+              <p role="alert">
+                Keep up to {row.signed} shares set aside until the sale is reconciled.
+              </p>
+            )
+          )}
+          {row.fills.map((fill) => (
+            <div className="wstack" key={fill.venue_order + "/" + fill.trade}>
+              <b>
+                {fill.kind === "settled"
+                  ? "Settled"
+                  : fill.kind === "fill"
+                    ? "Pending settlement"
+                    : "Voided"}{" "}
+                · {fill.quantity} shares
+              </b>
+              <Pair label="Price">{fill.price} pUSD/share</Pair>
+              <Pair label="Fee">{fill.fee} pUSD</Pair>
+              <Pair label={fill.side === "BUY" ? "Cost" : "Net proceeds"}>{fill.cost} pUSD</Pair>
+              <Evidence title="Venue and trade references" value={fill} />
+            </div>
           ))}
+          {row.timing && !row.timing.admitted_from_ms && (
+            <p>Exact outbound time unknown. Check the recorded receipt times.</p>
+          )}
           <Evidence title="Execution, limit and fee evidence" value={row} />
           {row.status === "reserved" && row.unit === "pUSD" && !b.receipt_only ? (
             <Button
@@ -318,7 +348,7 @@ export function Orders({ subject }: { subject: Subject }) {
               </Button>
             )
           )}
-        </section>
+        </article>
       ))}
       {command && (
         <Modal
