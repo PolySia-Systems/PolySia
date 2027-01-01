@@ -36,6 +36,7 @@ function History({ draft }: { draft: Saved }) {
   )
 }
 type Props = {
+  masked: boolean
   active: boolean
   zone: string
   target?: Target
@@ -43,7 +44,7 @@ type Props = {
   independent: (id: string) => void
   shared: () => void
 }
-export function Builder({ active, zone, target, discover, independent, shared }: Props) {
+export function Builder({ masked, active, zone, target, discover, independent, shared }: Props) {
   const a = useActivation()
   const s = a.stage
   const b = useBuilder(zone, target, !!s, discover, active)
@@ -337,10 +338,12 @@ export function Builder({ active, zone, target, discover, independent, shared }:
               <>
                 <div className="wflex">
                   <Button onClick={() => void a.review(saved)}>Review Shadow</Button>
-                  <Button onClick={() => void a.review(saved, true)}>
+                  <Button disabled={masked} onClick={() => void a.review(saved, true)}>
                     Review Live eligibility
                   </Button>
-                  <Button onClick={() => set(!fund)}>Copy budget</Button>
+                  <Button disabled={masked} onClick={() => set(!fund)}>
+                    Copy budget
+                  </Button>
                 </div>
                 {b.links[saved.id]?.map((l) => (
                   <Button key={l.run_id} onClick={() => independent(l.run_id)}>
@@ -378,7 +381,7 @@ export function Builder({ active, zone, target, discover, independent, shared }:
           </Panel>
         </div>
       </div>
-      {active && fund && validSaved && (
+      {active && !masked && fund && validSaved && (
         <Allocation
           key={saved.id + ":" + saved.revision}
           saved={saved}
@@ -400,7 +403,7 @@ export function Builder({ active, zone, target, discover, independent, shared }:
           You are editing {input.name || input.id}.
         </Modal>
       )}
-      {active && s && (
+      {active && s && (!masked || s.kind !== "live") && (
         <Modal
           title={s.kind === "live" ? "Live eligibility" : "Independent Shadow"}
           close={() => {

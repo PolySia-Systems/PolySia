@@ -290,6 +290,9 @@ export function Accounts({
         Accounts
       </Title>
       {panel === "public" && <Watchlist />}
+      {a.readCode && panel !== "read" && panel !== "renew" && (
+        <Pair label="Read request pending in private launcher">{a.readCode}</Pair>
+      )}
       <Feedback
         error={a.records.error || a.failed}
         busy={a.records.isFetching || a.busy}

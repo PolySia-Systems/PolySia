@@ -4,12 +4,14 @@ import { Evidence } from "@/components/evidence"
 import { Icon } from "@/components/icons"
 
 export function Attention({
+  masked,
   show,
   open,
   close,
   accounts,
   operations,
 }: {
+  masked: boolean
   show: boolean
   open: () => void
   close: () => void
@@ -55,10 +57,16 @@ export function Attention({
           {pending ? (
             <div role="alert">
               <b>{pending.status}</b>
-              <p>{pending.wallet}</p>
-              <Pair label="Outstanding">
-                {pending.sale_shares ? pending.sale_shares + " shares" : pending.reserve + " pUSD"}
-              </Pair>
+              {!masked && (
+                <>
+                  <p>{pending.wallet}</p>
+                  <Pair label="Outstanding">
+                    {pending.sale_shares
+                      ? pending.sale_shares + " shares"
+                      : pending.reserve + " pUSD"}
+                  </Pair>
+                </>
+              )}
               <p>Reconcile this order before retrying.</p>
             </div>
           ) : a.pendingUnverified || !state ? (
@@ -68,8 +76,12 @@ export function Attention({
           )}
           {a.readEnding && <p role="alert">Read access expires soon.</p>}
           <Pair label="Blocked accounts">{state?.blocked ?? "Unknown"}</Pair>
-          <Evidence title="Workers and leader coverage" value={state?.work} />
-          <Evidence title="Notifications" value={a.alerts} />
+          {!masked && (
+            <>
+              <Evidence title="Workers and leader coverage" value={state?.work} />
+              <Evidence title="Notifications" value={a.alerts} />
+            </>
+          )}
           <Button disabled={a.checking} onClick={() => void a.refresh()}>
             Refresh status
           </Button>

@@ -72,10 +72,12 @@ type Change = Parameters<OperationsState["protect"]["run"]>[0]
 export function Operations({
   active,
   reduced,
+  masked,
   installed,
 }: {
   active: boolean
   reduced: boolean
+  masked: boolean
   installed: boolean
 }) {
   const o = useOperations(active, reduced, installed)
@@ -202,7 +204,7 @@ export function Operations({
             </div>
             <div className="wrow">
               <Button
-                disabled={!installed || !o.ready || o.archive.isPending}
+                disabled={masked || !installed || !o.ready || o.archive.isPending}
                 onClick={() => select("archive")}
               >
                 Review recovery download
@@ -210,7 +212,7 @@ export function Operations({
               {o.archive.isPending && <Button onClick={o.cancel}>Cancel download</Button>}
             </div>
             <Feedback error={o.archive.error}>{o.message}</Feedback>
-            {o.copy && (
+            {!masked && o.copy && (
               <>
                 <Pair label="Verified SHA-256">{o.copy.sha}</Pair>
                 {o.copy.warning && <p role="alert">Check remaining capacity on the host.</p>}
@@ -249,7 +251,7 @@ export function Operations({
           </p>
         </Modal>
       )}
-      {active && action && (
+      {active && action && (!masked || action !== "archive") && (
         <Modal
           title={action === "release" ? "Request staged update" : "Recovery download"}
           close={close}

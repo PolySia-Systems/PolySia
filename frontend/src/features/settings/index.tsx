@@ -5,7 +5,17 @@ import { modes, periods, spacingOptions, refreshRates } from "@/domain/preferenc
 import { policies } from "@/domain/strategy"
 import { useDefaults } from "./state/use-settings"
 
-export function Settings({ active, resetTheme }: { active: boolean; resetTheme: () => void }) {
+export function Settings({
+  active,
+  resetTheme,
+  compact,
+  savedSpacing,
+}: {
+  active: boolean
+  resetTheme: () => void
+  compact: boolean
+  savedSpacing: string
+}) {
   const [history, show] = useState(false)
   const d = useDefaults(active, history && active)
   const choices = {
@@ -34,6 +44,11 @@ export function Settings({ active, resetTheme }: { active: boolean; resetTheme: 
         <p className="notice">
           These defaults apply to new work. Saved revisions, active runs and permissions keep their
           own terms.
+        </p>
+        <p>
+          Saved spacing · {savedSpacing}. In use · {compact ? "Compact" : "Standard"}. Auto fits
+          more rows when space is limited. On narrow tables, higher-priority fields stay visible
+          first.
         </p>
         <div className="dataGrid">
           {(Object.keys(choices) as Array<keyof typeof choices>).map((key, i) => (

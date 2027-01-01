@@ -4,7 +4,8 @@ import { Evidence } from "@/components/evidence"
 import { isWalletAddress } from "@/domain/wallet"
 import { buyCeiling } from "@/domain/capacity"
 import { useAccount, useLocalName, type useConnections } from "../state/use-connections"
-import { usePeriodDates, useStatementPeriod } from "../state/use-statement"
+import { useStatementSelection, useStatementPeriod } from "../state/use-statement"
+import { Statement } from "./statement"
 import { Orders } from "./orders"
 type Access = ReturnType<typeof useConnections>
 export function Private({
@@ -18,7 +19,9 @@ export function Private({
 }) {
   const data = useAccount(lifetime, row, true, a)
   const scope = data.past?.activity_window
-  const edit = usePeriodDates(scope?.through)
+  const selection = useStatementSelection(scope?.through)
+  const edit = selection.editor
+  const text = useLocalName()
   const s = useStatementPeriod(edit, scope?.through, scope?.snapshot, data.period, true)
   const cash = data.cash
   const allowed =
@@ -39,11 +42,24 @@ export function Private({
         </p>
         <Pair label="Balance">{cash?.balance != null ? cash.balance + " pUSD" : "Unverified"}</Pair>
         <Pair label="Cash after commitments">
-          {cash?.available != null && !cash.coverage_hold ? cash.available + " pUSD" : "Unverified"}
+          {cash?.available != null && !cash.coverage_hold
+            ? (cash.order_limits?.available ?? cash.available) + " pUSD"
+            : "Unverified"}
         </Pair>
         <Pair label="Next buy ceiling">
           {buyCeiling(cash?.order_limits, !!cash?.coverage_hold)}
         </Pair>
+        {cash?.order_limits && (
+          <>
+            <Pair label="After open orders">
+              {cash.available == null ? "Unknown" : cash.available + " pUSD"}
+            </Pair>
+            <Pair label="Unposted commitments">{cash.order_limits.unposted} pUSD</Pair>
+            <Pair label="Execution">
+              {cash.order_limits.execution ?? "Unverified"} · {cash.order_limits.restriction}
+            </Pair>
+          </>
+        )}
         <Pair label="Signer">{row.signer}</Pair>
         <Pair label="Observed">{cash?.observed ?? "Unavailable"}</Pair>
         {cash?.coverage_hold && <p role="alert">{cash.coverage_hold}</p>}
@@ -58,40 +74,18 @@ export function Private({
             <Evidence title="SELL commitments per asset" value={cash.sell_commitments} />
           </>
         )}
-        <div className="wrow">
-          <b>Positions</b>
-          <Button disabled={data.refreshingPositions} onClick={() => void data.retryPositions()}>
-            Refresh positions
-          </Button>
-        </div>
-        {data.held ? (
-          <Evidence title="Held assets and exact units" value={data.held} />
-        ) : (
-          <p>
-            {data.reading ? "Checking positions…" : "No verified positions. Refresh positions."}
-          </p>
-        )}
-        <div className="wrow">
-          <b>Activity</b>
-          <Button disabled={data.refreshingHistory} onClick={() => void data.retryHistory()}>
-            Refresh activity
-          </Button>
-        </div>
-        {data.historyRetained && <p role="alert">Earlier activity retained. Refresh incomplete.</p>}
-        {data.past ? (
-          <Evidence title="Trades and movements" value={data.older ?? data.past} />
-        ) : (
-          <p>{data.checking ? "Checking history…" : "Activity unavailable. Refresh activity."}</p>
-        )}
+        <Statement data={data} selection={selection} />
         {scope && (
           <>
             <Pair label="Activity through">{scope.through}</Pair>
-            {data.pageIndex > 0 && (
-              <Button onClick={() => data.readPage(data.pageIndex - 1)}>Newer activity</Button>
-            )}
-            {data.pageFailed && (
-              <p role="alert">Page unavailable. Return to current activity and verify access.</p>
-            )}
+            <Field
+              label="Filter the UTC period"
+              value={s.query ?? ""}
+              maxLength={64}
+              {...text.field(s.filter)}
+            />
+            {text.warning && <p role="alert">{text.warning}</p>}
+            <p>Up to 31 days. The period filter applies to both downloads.</p>
             {edit.dates && (
               <div className="wflex">
                 {(["start", "end"] as const).map((k) => (
@@ -107,14 +101,24 @@ export function Private({
               </div>
             )}
             <Button
-              disabled={!data.period || s.busy || !s.valid}
+              disabled={!data.period || s.busy || !s.valid || !!text.warning}
               onClick={() => void s.fetchPeriod()}
             >
               Review activity
             </Button>
             <Feedback busy={s.busy}>{s.message}</Feedback>
-            {s.review && (
+            {s.review && !text.warning && (
               <>
+                {s.review.data.signer_evidence.subtotals.map((row) => (
+                  <Pair key={row.execution} label={row.execution + " · signer postings"}>
+                    {row.settled_cash_pusd} pUSD · includes {row.fee_pusd} pUSD fees
+                  </Pair>
+                ))}
+                <p>
+                  {s.review.data.signer_evidence.unmatched} unmatched · Separate from wallet
+                  activity.{" "}
+                  {s.review.data.report.complete ? "" : "Partial activity. Totals unavailable."}
+                </p>
                 <Evidence title="Verified statement" value={s.review.data} />
                 <Button disabled={s.busy} onClick={() => void s.fetchPeriod("csv")}>
                   Download CSV

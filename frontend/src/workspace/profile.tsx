@@ -70,6 +70,14 @@ export function Profile({ owner }: { owner: Owner }) {
             ))}
           </select>
         </label>
+        <label className="tick">
+          <input
+            type="checkbox"
+            checked={owner.options.onReturn}
+            onChange={(e) => owner.update({ onReturn: e.target.checked })}
+          />
+          Hide account details on return
+        </label>
         {(Object.keys(notices) as Array<keyof typeof notices>).map((k) => (
           <label key={k} className="tick">
             <input

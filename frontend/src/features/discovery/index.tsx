@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useLayoutEffect } from "react"
 import { observationTime } from "@/platform/format/time"
+import { buyerPageSize } from "@/domain/ranking"
 import { completedDays } from "@/domain/follower"
 import type { SavedComparison } from "@/domain/saved-comparison"
 import { useColumns } from "./state/use-columns"
@@ -357,6 +358,9 @@ export function Discovery(props: Props) {
   const research = r.buyerSource
   const { pair } = columns
   const currentWindow = board?.discovery?.window
+  const activeSearch = d.status?.history.find((record) => record.search === d.opened)
+  const refresh = () =>
+    research ? (d.pageError ? d.retryPage() : void d.refresh()) : void query.refetch()
   const focusPeriod = windowed.supported ? (
     <div className="period" role="group" aria-label="Recorded interval">
       {([14, 30, 90, "full"] as const).map((n) => (
@@ -528,9 +532,37 @@ export function Discovery(props: Props) {
         <div className="wline">
           <Button onClick={() => r.changeSource(false)}>Back to rankings</Button>
           <span>
-            Buyer research · {d.limits.units} attempts · {d.limits.cycles}{" "}
-            {d.limits.cycles === 1 ? "check" : "checks"}
+            Buyer research
+            {activeSearch &&
+              " · " +
+                activeSearch.used +
+                "/" +
+                activeSearch.ceiling +
+                " attempts · " +
+                activeSearch.completed +
+                "/" +
+                activeSearch.cycles +
+                " checks"}
           </span>
+          {currentWindow && (
+            <label>
+              Buyer order{" "}
+              <select
+                className="wselect"
+                disabled={d.pending || !!d.uncertain}
+                value={currentWindow.order}
+                onChange={(e) => d.browse(e.target.value as typeof currentWindow.order, 1)}
+              >
+                <option value="seed">Original sample</option>
+                <option value="days">Most active days</option>
+                <option value="markets">Most markets</option>
+                <option value="small">Smallest average purchase</option>
+                <option value="sparse">One attributed event</option>
+                <option value="light">Light activity</option>
+              </select>{" "}
+              · {currentWindow.total} buyers
+            </label>
+          )}
           <Button onClick={() => show("research")}>Research history</Button>
         </div>
       )}
@@ -545,7 +577,7 @@ export function Discovery(props: Props) {
         <Feedback
           error={research ? d.error || d.pageError : query.error}
           busy={research ? d.pending : query.isFetching}
-          retry={() => (research ? void d.refresh() : void query.refetch())}
+          retry={refresh}
         />
         {research && !board && !d.pending && !d.error && (
           <div className="empty">
@@ -850,12 +882,16 @@ export function Discovery(props: Props) {
             label="Refresh rankings"
             icon="refresh-cw"
             disabled={query.isFetching}
-            onClick={() => (research ? void d.refresh() : void query.refetch())}
+            onClick={refresh}
           />
           <Hit
             label="Previous page"
             icon="chevron-left"
-            disabled={research ? !currentWindow || currentWindow.page <= 1 : !page.cursor}
+            disabled={
+              research
+                ? !currentWindow || currentWindow.page <= 1 || d.pending || !!d.uncertain
+                : !page.cursor
+            }
             onClick={() =>
               currentWindow
                 ? d.browse(currentWindow.order, currentWindow.page - 1)
@@ -868,7 +904,10 @@ export function Discovery(props: Props) {
             icon="chevron-right"
             disabled={
               research
-                ? !currentWindow || !board?.discovery?.buyers.length || d.browsing
+                ? !currentWindow ||
+                  currentWindow.page * buyerPageSize >= currentWindow.total ||
+                  d.pending ||
+                  !!d.uncertain
                 : !paging.canAdvance
             }
             onClick={() =>

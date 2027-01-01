@@ -207,6 +207,37 @@ export function Allocation({
               <Evidence title="Complete plan" value={receipt.plan} />
               {receipt.permission && (
                 <>
+                  <Pair label="Execution">
+                    {receipt.permission.live ? "Live" : "Isolated · No real funds"}
+                  </Pair>
+                  <Pair label="Authority">
+                    {receipt.permission.automatic ? "Automatic copy" : "No automatic copy"} ·{" "}
+                    {receipt.permission.manual ? "Manual orders" : "Copy only"}
+                  </Pair>
+                  <Pair label="Asset">
+                    {receipt.permission.asset ??
+                      (receipt.permission.future
+                        ? "Eligible future instruments"
+                        : "See restricted markets")}
+                  </Pair>
+                  {receipt.permission.market && (
+                    <Evidence title="Market and outcome" value={receipt.permission.market} />
+                  )}
+                  {receipt.permission.additional?.map((m) => (
+                    <Pair key={m.asset} label={m.slug}>
+                      {m.asset} · Outcome {m.outcome}
+                    </Pair>
+                  ))}
+                  <Pair label="Joint ceiling">
+                    {receipt.plan.maximum} pUSD · includes up to {receipt.plan.fees} pUSD fees
+                  </Pair>
+                  {receipt.replaces && (
+                    <div role="alert">
+                      This replaces mandate {receipt.replaces.mandate} · revision{" "}
+                      {receipt.replaces.revision}. Prior charges remain.{" "}
+                      <Evidence title="Carried positions" value={receipt.replaces.lots} />
+                    </div>
+                  )}
                   <Pair label="Worker">{receipt.permission.writer}</Pair>
                   <Pair label="Order count">{receipt.permission.entries}</Pair>
                   <Pair label="Per order">{receipt.permission.per_order} pUSD</Pair>
@@ -241,6 +272,45 @@ export function Allocation({
           {a.receipt && (
             <>
               <Pair label="Current control">{a.receipt.control}</Pair>
+              {a.receipt.accepted && (
+                <>
+                  <Pair label="Recorded generation">
+                    {a.receipt.accepted.review.permission?.generation ?? "Unknown"}
+                  </Pair>
+                  <Pair label="Recorded mandate">
+                    {a.receipt.accepted.review.permission?.mandate ?? "Unverified"}
+                  </Pair>
+                  <Pair label="Recorded scope">
+                    {a.receipt.accepted.review.plan.automatic
+                      ? "Automatic copy"
+                      : "No automatic copy"}{" "}
+                    · {a.receipt.accepted.review.plan.maximum} pUSD
+                  </Pair>
+                </>
+              )}
+              {a.receipt.accepted && (
+                <>
+                  <Pair label="Previous or current fee limit">
+                    {a.receipt.accepted.review.plan.fees} pUSD
+                  </Pair>
+                  <Pair label="Recorded rights">
+                    {a.receipt.accepted.review.permission?.manual ? "Manual" : "Copy"} ·{" "}
+                    {a.receipt.accepted.review.plan.reductions
+                      ? "Sales allowed within limits"
+                      : "No sales"}
+                  </Pair>
+                  {a.receipt.accepted.review.permission && (
+                    <Pair label="Recorded expiry">
+                      {new Date(a.receipt.accepted.review.permission.expires_ms).toISOString()}
+                    </Pair>
+                  )}
+                  {a.receipt.accepted.review.plan.members.map((m) => (
+                    <Pair key={m.draft} label={m.draft}>
+                      {m.weight}% · {a.receipt!.accepted!.review.budgets[m.draft]} pUSD
+                    </Pair>
+                  ))}
+                </>
+              )}
               <Evidence title="Mandate readback" value={a.receipt} />
             </>
           )}

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react"
 import { Button, Field, Feedback, Pair, Panel, Modal } from "@/components/controls"
+import { decimal, exact } from "@/domain/amounts"
 import { Evidence } from "@/components/evidence"
 import { useOrders, type Subject } from "../state/use-orders"
 type Control = Exclude<
@@ -262,12 +263,18 @@ export function Orders({ subject }: { subject: Subject }) {
         </Modal>
       )}
       {b.records.map((row) => (
-        <article className="wpanel" key={row.intent}>
+        <article className="wpanel" key={row.intent} id={"receipt-" + row.intent} tabIndex={-1}>
           <h3>
             {row.unit === "shares" ? "Sell" : "Buy"} · {row.status}
           </h3>
           <code>{row.intent}</code>
           <Pair label="Wallet">{wallet}</Pair>
+          <Pair label="Execution">
+            {b.execution === "isolated" ? "Isolated · No real funds" : "Live"}
+          </Pair>
+          <Pair label="Outcome">{row.outcome}</Pair>
+          {row.exit_reason && <Pair label="Exit reason">{row.exit_reason}</Pair>}
+          {row.opening && <Pair label="Opening intent">{row.opening}</Pair>}
           <Pair label="Origin">
             {row.origin} · {row.member ?? "No leader"}
           </Pair>
@@ -284,6 +291,27 @@ export function Orders({ subject }: { subject: Subject }) {
           </Pair>
           <Pair label="Limit">{row.limit} pUSD/share</Pair>
           <Pair label="Fee limit">{row.fee} pUSD</Pair>
+          {row.quote_fees && (
+            <>
+              <Pair label="Estimated taker fee">{row.quote_fees.estimated} pUSD</Pair>
+              <Pair label="Simulation fee">{row.quote_fees.simulated} simulated USD</Pair>
+            </>
+          )}
+          {row.disputed_report && (
+            <>
+              <p role="alert">
+                Unresolved report. Amounts below retain the original posting until the correction is
+                verified.
+              </p>
+              <Evidence title="Conflicting venue evidence" value={row.disputed_report} />
+            </>
+          )}
+          {row.unit === "shares" && row.status === "closed" && (
+            <Sale
+              signed={row.signed}
+              settled={row.fills.filter((f) => f.kind === "settled").map((f) => f.quantity)}
+            />
+          )}
           {row.unit === "pUSD" ? (
             <Pair label="Reserved">{row.reserve} pUSD</Pair>
           ) : (
@@ -344,7 +372,9 @@ export function Orders({ subject }: { subject: Subject }) {
                   })
                 }
               >
-                Reconcile receipt
+                {row.disputed_report
+                  ? "Recheck and apply verified correction"
+                  : "Reconcile receipt"}
               </Button>
             )
           )}
@@ -368,6 +398,12 @@ export function Orders({ subject }: { subject: Subject }) {
         >
           <Pair label="Wallet">{wallet}</Pair>
           <Pair label="Mandate">{command.mandate}</Pair>
+          {command.action === "reconcile" && command.resolves && (
+            <p role="alert">
+              Recheck the disputed report. Only a matching correction will change the posting. No
+              new order will be sent.
+            </p>
+          )}
           {"intent" in command && <Pair label="Intent">{command.intent}</Pair>}
           {"member" in command && <Pair label="Scope">{command.member ?? "Entire account"}</Pair>}
           <p>
@@ -377,5 +413,16 @@ export function Orders({ subject }: { subject: Subject }) {
         </Modal>
       )}
     </Panel>
+  )
+}
+
+function Sale({ signed, settled }: { signed: string; settled: string[] }) {
+  const sold = settled.reduce((n, value) => n + exact(value), 0n)
+  const remaining = exact(signed) - sold
+  return (
+    <Pair label="Sale at closure">
+      {decimal(sold)} of {signed} shares settled
+      {remaining > 0n && " · " + decimal(remaining) + " shares unsold"}
+    </Pair>
   )
 }

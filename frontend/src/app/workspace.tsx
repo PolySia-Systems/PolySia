@@ -40,6 +40,15 @@ type Props = {
 }
 export function Workspace({ prefs, theme, target, active }: Props) {
   const owner = useOwnerAccess()
+  const masked = owner.options.masked
+  useLayoutEffect(() => {
+    if (!owner.options.onReturn || masked) return
+    function conceal() {
+      if (document.hidden) owner.update({ masked: true })
+    }
+    document.addEventListener("visibilitychange", conceal)
+    return () => document.removeEventListener("visibilitychange", conceal)
+  }, [owner, masked])
   const selection = useAccountSelection()
   const library = useComparisonLibrary()
   const [dialog, open] = useState(""),
@@ -304,6 +313,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           />
           {active ? (
             <Attention
+              masked={masked}
               show={dialog === "alerts"}
               open={() => open("alerts")}
               close={close}
@@ -414,7 +424,13 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           hidden={route === "discovery"}
         >
           <div className="ws" data-page={route}>
-            {route === "wallets" && dialog !== "connect" && (
+            {route === "wallets" && masked && (
+              <p className="notice" role="status">
+                Linked accounts and downloads hidden. Use Profile and settings to show private
+                details.
+              </p>
+            )}
+            {route === "wallets" && !masked && dialog !== "connect" && (
               <Accounts
                 selection={selection}
                 connect={false}
@@ -450,6 +466,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
             {route === "library" && <Library build={(t) => go("builder", t)} />}
             <div hidden={route !== "builder"}>
               <Builder
+                masked={masked}
                 active={route === "builder"}
                 zone={prefs.zone}
                 target={visit.current.target}
@@ -462,6 +479,8 @@ export function Workspace({ prefs, theme, target, active }: Props) {
               <Settings
                 active={route === "settings"}
                 resetTheme={() => theme.change("workspace")}
+                compact={compact}
+                savedSpacing={prefs.tableSpacing}
               />
               {route === "settings" && (
                 <>
@@ -485,7 +504,12 @@ export function Workspace({ prefs, theme, target, active }: Props) {
               />
             </div>
             {route === "operations" && (
-              <Operations active reduced={prefs.refresh === "reduced"} installed={active} />
+              <Operations
+                masked={masked}
+                active
+                reduced={prefs.refresh === "reduced"}
+                installed={active}
+              />
             )}
             {visit.current.expired && (
               <p role="alert">
@@ -537,7 +561,13 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           <Button onClick={submit}>Search</Button>
         </Modal>
       )}
-      {dialog === "connect" && (
+      {dialog === "connect" && masked && (
+        <Modal title="Private details hidden" close={close}>
+          <p>Show private details in Profile and settings to connect an account.</p>
+          <Button onClick={close}>Close</Button>
+        </Modal>
+      )}
+      {dialog === "connect" && !masked && (
         <Accounts
           selection={selection}
           connect
@@ -554,6 +584,11 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           {owner.expires && <p>Session expires {new Date(owner.expires).toISOString()}</p>}
           <div className="wflex">
             <Button onClick={() => go("settings")}>Profile and settings</Button>
+            {active && (
+              <Button onClick={() => owner.update({ masked: !masked })}>
+                {masked ? "Show private details" : "Hide private details"}
+              </Button>
+            )}
             {active && <Button onClick={owner.lock}>Lock this tab</Button>}
           </div>
         </Modal>
