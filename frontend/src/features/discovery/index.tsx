@@ -651,7 +651,7 @@ export function Discovery({
         />
       )}
       <ResearchShortcuts
-        watch={shortcuts.watch}
+        {...shortcuts}
         disabled={!hasRows || !!hidden}
         compare={(trigger) => {
           closePreview()
@@ -664,7 +664,10 @@ export function Discovery({
           heading={heading}
           end={
             focused ? null : (
-              <div data-ranking-controls="" className="contents">
+              <div
+                data-ranking-controls={buyerSource ? "research" : "leaders"}
+                className="contents"
+              >
                 {rankingActions}
               </div>
             )
@@ -710,8 +713,11 @@ export function Discovery({
                 aria-expanded={budgetOpen}
                 onClick={() => setBudgetOpen(!budgetOpen)}
               >
-                <Wallet aria-hidden className="@max-[22rem]:hidden" />{" "}
-                <span className="budgetLabel">Start with a budget</span>
+                <Wallet aria-hidden className="@max-[36rem]:hidden" />{" "}
+                <span className="@max-[36rem]:sr-only">Start with a budget</span>
+                <span aria-hidden className="@min-[36rem]:hidden">
+                  Budget
+                </span>
               </Button>
               {changed && !buyerSource && (
                 <Button

@@ -1458,9 +1458,6 @@
   margin: 0;
 }
 @media (max-width: 27rem) {
-  #masthead .brand .wordmark {
-    display: none;
-  }
   #masthead .brand .symbol img {
     margin: 0;
   }
@@ -1471,7 +1468,16 @@
     display: none;
   }
 }
+@media (max-width: 379px) {
+  #masthead .brand .wordmark {
+    display: none;
+  }
+}
 @media (max-width: 740px) {
+  #workspace [data-page-heading]:has([data-ranking-controls="research"]) .pageActions {
+    gap: 4px;
+    margin-inline-end: auto;
+  }
   #workspace [data-page-heading] {
     padding-block: 0;
     gap: 0 4px;

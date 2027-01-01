@@ -1,10 +1,8 @@
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Fragment, useRef, useState, type CSSProperties } from "react"
+import { TraderMark } from "@/components/wallet-mark"
+import { Fragment, useRef, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { nameOf, shortAddress, type WalletSet, type WalletIdentity } from "@/domain/wallet"
 import { Button } from "@/components/ui/button"
-
-import { WalletMark } from "./wallet-mark"
 
 export function Identity({
   row,
@@ -30,29 +28,18 @@ export function Identity({
           .map((s) => Array.from(s)[0])
           .join("")
           .toUpperCase()
-  const seed = Array.from(row.address).reduce(
-    (hash, c) => Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0,
-    2166136261
-  )
-  // Mix both halves so related addresses are less likely to share the same tint.
-  const hue = ((seed ^ (seed >>> 16)) >>> 0) % 360
   return (
     <span translate="no" className="flex items-center min-w-0 gap-2.5 @max-[75rem]:gap-2">
-      <Avatar
-        aria-hidden="true"
+      <TraderMark
+        address={row.address}
+        initials={initials}
         className={
           compact
             ? "size-[2.25rem] text-compact @max-[75rem]:size-[2.125rem] @max-[57rem]:size-[1.875rem] @max-[36rem]:size-7 " +
               (nameOnly || showMark ? "@max-[18rem]:hidden" : "@max-[26rem]:hidden")
             : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
-        style={{ "--hue": hue } as CSSProperties}
-      >
-        <AvatarFallback className="[&>span]:sr-only [&>svg]:block">
-          <span>{initials}</span>
-          <WalletMark seed={seed} />
-        </AvatarFallback>
-      </Avatar>
+      />
       <span className="grid min-w-0 gap-0.5 text-start">
         <b
           dir="auto"

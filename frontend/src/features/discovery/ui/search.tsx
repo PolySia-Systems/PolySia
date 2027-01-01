@@ -62,7 +62,11 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
           />
         }
       >
-        <Globe aria-hidden className="@max-[22rem]:hidden" /> Find a trader
+        <Globe aria-hidden className="@max-[36rem]:hidden" />{" "}
+        <span className="@max-[36rem]:sr-only">Find a trader</span>
+        <span className="@min-[36rem]:hidden" aria-hidden>
+          Find
+        </span>
       </SheetTrigger>
       <SheetContent className="w-full max-w-[32rem]">
         <SheetHeader>

@@ -75,7 +75,15 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const marks = useStarredTraders()
   const [watching, setWatching] = useState(false)
   const [profile, showProfile] = useState<string>()
-  const shortcuts = { marks, watch: () => setWatching(true) }
+  const shortcuts = {
+    marks,
+    watch: () => setWatching(true),
+    inspect: (address: string) => {
+      setWatching(false)
+      showProfile(address)
+      if (!discovering) navigate(home)
+    },
+  }
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
@@ -244,16 +252,12 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     >
       {researchReady && (
         <>
-          {!discovering && <ResearchShortcuts watch={shortcuts.watch} compare={compareFromTool} />}
+          {!discovering && <ResearchShortcuts {...shortcuts} compare={compareFromTool} />}
           <Watchlist
             marks={marks}
             open={watching}
             change={setWatching}
-            inspect={(address) => {
-              setWatching(false)
-              showProfile(address)
-              navigate(home)
-            }}
+            inspect={shortcuts.inspect}
           />
         </>
       )}

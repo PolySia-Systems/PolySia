@@ -45,7 +45,8 @@ export function ResearchPanel({
   return (
     <section
       aria-label="Buyer research controls"
-      className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
+      data-observation={sample ? "" : undefined}
+      className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 @max-[36rem]:gap-x-0 @max-[36rem]:mb-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
     >
       {!sample && (
         <div className="basis-full border-y py-5 @min-[46rem]:py-7 grid gap-5 @min-[57rem]:grid-cols-[3fr_2fr] @min-[57rem]:gap-10">
@@ -111,7 +112,7 @@ export function ResearchPanel({
           </Button>
           <div
             className={
-              "flex flex-auto items-center gap-2 min-w-0 flex-wrap @max-[36rem]:gap-1 " +
+              "flex flex-auto items-center gap-2 min-w-0 flex-wrap @max-[36rem]:gap-0 " +
               (toolsHidden ? "[@media(max-height:27rem)]:@max-[57rem]:hidden" : "")
             }
           >
@@ -143,7 +144,7 @@ export function ResearchPanel({
       <div
         className={
           sample && !discovery.uncertain && !discovery.error
-            ? "flex flex-wrap items-center max-w-full gap-x-1 text-xs has-[[aria-expanded=true]]:basis-full @min-[57rem]:has-[[aria-describedby=one-check-limit]]:border-s @min-[57rem]:has-[[aria-describedby=one-check-limit]]:ps-3"
+            ? "flex flex-wrap items-center max-w-full gap-x-1 @max-[36rem]:gap-x-0 text-xs has-[[aria-expanded=true]]:basis-full @min-[57rem]:has-[[aria-describedby=one-check-limit]]:border-s @min-[57rem]:has-[[aria-describedby=one-check-limit]]:ps-3"
             : "flex items-center flex-wrap gap-2 basis-full text-xs"
         }
       >

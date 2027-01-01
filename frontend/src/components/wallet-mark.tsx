@@ -1,3 +1,4 @@
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { useId, type CSSProperties } from "react"
 
 // Small silhouettes stay readable at table size. Give each a distinct horizon,
@@ -142,7 +143,7 @@ const scenes = [
   </>,
 ]
 
-export function WalletMark({ seed }: { seed: number }) {
+function WalletMark({ seed }: { seed: number }) {
   const sky = useId()
   const horizon = 42 + ((seed >>> 24) % 25)
   const scene = scenes[(seed >>> 8) % scenes.length]
@@ -175,5 +176,30 @@ export function WalletMark({ seed }: { seed: number }) {
       {scene}
       <circle cx="18" cy="18" r="17.5" fill="none" stroke="currentColor" opacity=".24" />
     </svg>
+  )
+}
+
+export function TraderMark({
+  address,
+  initials,
+  className = "size-6",
+}: {
+  address: string
+  initials?: string
+  className?: string
+}) {
+  const seed = Array.from(address).reduce(
+    (hash, c) => Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0,
+    2166136261
+  )
+  // Mix both halves so related addresses are less likely to share the same tint.
+  const hue = ((seed ^ (seed >>> 16)) >>> 0) % 360
+  return (
+    <Avatar aria-hidden="true" className={className} style={{ "--hue": hue } as CSSProperties}>
+      <AvatarFallback className="[&>span]:sr-only [&>svg]:block">
+        {initials && <span>{initials}</span>}
+        <WalletMark seed={seed} />
+      </AvatarFallback>
+    </Avatar>
   )
 }

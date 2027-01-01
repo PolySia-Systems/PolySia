@@ -343,6 +343,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
       : undefined
   const spark = layout && chart && !layout.hidden.includes(chart) && read(row.original, chart)
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
+  const rankOnly = board.discovery && !buyer && !places && row.original.rank != null
   const pressed = useRef<{ board: Board; metric?: FieldId } | null>(null)
   return (
     <>
@@ -390,6 +391,15 @@ function Inspect({ row }: { row: { original: Trader } }) {
           }}
         >
           <span className="sr-only">Inspect</span>
+          {rankOnly && (
+            <span
+              className="shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+              title="Rank only · Leaderboard"
+              aria-hidden
+            >
+              #{row.original.rank}
+            </span>
+          )}
           {places && (
             <span
               aria-hidden
@@ -418,7 +428,8 @@ function Inspect({ row }: { row: { original: Trader } }) {
             {board.discovery && (
               <small
                 className={
-                  !buyer || buyer.unattributed_buy_at || (priority && !overview && !supporting)
+                  !rankOnly &&
+                  (!buyer || buyer.unattributed_buy_at || (priority && !overview && !supporting))
                     ? "block text-xs font-normal text-muted-foreground"
                     : "sr-only"
                 }
