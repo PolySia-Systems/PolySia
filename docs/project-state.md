@@ -1,12 +1,12 @@
 # PolySia current state
 
-**Qualification on hold.** The [entry](../frontend/index.html) starts from the [approved HTML](../DESIGN.md#verify-the-design-source). Continue binding existing behavior to that implementation. Installed journeys and visual qualification are outstanding. This checkout cannot be released or used for trading.
+**Integrated candidate.** The [entry](../frontend/index.html) retains the [approved HTML](../DESIGN.md#verify-the-design-source) and loads the workspace through the existing typed application interfaces. Check [PR 94](https://github.com/PolySia-Systems/PolySia/pull/94) for the exact revision, installed evidence and independent review. Keep sends halted. Candidate checks grant no release or trading authority.
 
 ## Current source and continuation
 
 [Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is integration source. Resolve actual Git revision, [required CI](https://github.com/PolySia-Systems/PolySia/actions), [acceptance scope](acceptance.md#requirement-map) and [runtime](technical-baseline.md) separately. Follow the [storage compatibility rule](recovery.md#match-the-release-before-recovery) before using existing data.
 
-For private operations and account reporting, use the [current outcome map](acceptance.md#private-operations-and-account-evidence) and the [historical account evidence from PR 84](https://github.com/PolySia-Systems/PolySia/pull/84). [PR 93](https://github.com/PolySia-Systems/PolySia/pull/93) is the Premier Plus integration. A successful engineering trial alone does not grant product acceptance. Carry forward only evidence with matching assumptions. Reconcile the current installed receipt, both service images and the independent review before declaring completion.
+For private operations and account reporting, use the [current outcome map](acceptance.md#private-operations-and-account-evidence) and the [historical account evidence from PR 84](https://github.com/PolySia-Systems/PolySia/pull/84). [PR 93](https://github.com/PolySia-Systems/PolySia/pull/93) records an earlier integration. A successful engineering trial alone does not grant product acceptance. Carry forward only evidence with matching assumptions. Reconcile the current installed receipt, both service images and the independent review before declaring completion.
 
 Use the [ownership map](architecture.md#ownership-and-change-checks) for rule changes, [contract and recovery checks](acceptance.md#change-boundaries) for their evidence, and [the installed update procedure](recovery.md#apply-an-operator-staged-application-update) for application-only compatibility. The generation 2 updater requires matching protected archives and installed tools. Retain the matching tools for earlier generations.
 

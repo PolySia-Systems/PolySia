@@ -14,7 +14,7 @@ import { Independent } from "@/features/independent"
 import { Shared } from "@/features/shared"
 import { Operations } from "@/features/operations"
 import { Settings } from "@/features/settings"
-import { portrait } from "@/components/portraits"
+import { profilePortraits } from "@/components/portraits"
 import { Attention } from "@/workspace/attention"
 import { Profile, Sessions } from "@/workspace/profile"
 import { Library } from "@/features/library"
@@ -352,7 +352,12 @@ export function Workspace({ prefs, theme, target, active }: Props) {
             onClick={() => open("identity")}
           >
             <span className="portrait" aria-hidden="true">
-              <img width="28" height="28" alt="" src={profile.photo || portrait} />
+              <img
+                width="28"
+                height="28"
+                alt=""
+                src={profile.photo || profilePortraits[profile.emblem ?? 0]}
+              />
             </span>
           </button>
         </div>

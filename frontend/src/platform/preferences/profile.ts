@@ -10,7 +10,7 @@ export const fields = {
   space: ["Workspace name", 28, "Workspace"],
   server: ["Server name", 32, "This installation"],
 } as const
-export type Profile = Record<keyof typeof fields, string> & { photo: string }
+export type Profile = Record<keyof typeof fields, string> & { photo: string; emblem?: number }
 const empty: Profile = {
   first: "",
   last: "",
@@ -35,6 +35,7 @@ function valid(p: Profile) {
         !/[\p{Cc}\p{Bidi_Control}]/u.test(p[k])
     ) &&
     (!p.handle || /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(p.handle)) &&
+    (p.emblem === undefined || (Number.isInteger(p.emblem) && p.emblem >= 0 && p.emblem <= 4)) &&
     typeof p.photo === "string" &&
     p.photo.length < 180000 &&
     (!p.photo || /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(p.photo))
@@ -57,9 +58,9 @@ export function useProfile(installation?: string) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(profile)
   return {
     profile,
-    personalized: profile !== empty,
     draft,
     setDraft,
+    resetDraft: () => setDraft(empty),
     dirty,
     save: (next: Profile) => {
       if (!valid(next)) return "Check the name fields and username."

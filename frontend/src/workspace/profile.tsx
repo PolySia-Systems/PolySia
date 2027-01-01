@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { profilePortraits } from "@/components/portraits"
+import { useRef, useState } from "react"
 import { Panel, Button, Field, Feedback, Modal } from "@/components/controls"
 import { fields, thumbnail, usePublicText } from "@/platform/preferences/profile"
 import { delays, notices, type Options } from "@/platform/preferences/privacy"
@@ -8,6 +9,9 @@ export function Profile({ owner }: { owner: Owner }) {
   const { draft, setDraft, save, dirty } = owner.owner
   const text = usePublicText()
   const [notice, tell] = useState("")
+  const request = useRef(0)
+  const [loading, pending] = useState(false)
+  const [reset, confirm] = useState(false)
   return (
     <>
       <Panel title="Profile in this tab">
@@ -23,6 +27,29 @@ export function Profile({ owner }: { owner: Owner }) {
             />
           ))}
         </div>
+        <div className="wflex" role="group" aria-label="Profile picture">
+          <img
+            width="44"
+            height="44"
+            className="avatar"
+            alt="Profile preview"
+            src={draft.photo || profilePortraits[draft.emblem ?? 0]}
+          />
+          {profilePortraits.map((image, index) => (
+            <Button
+              key={index}
+              aria-label={index === 0 ? "Default portrait" : "Portrait " + index}
+              aria-pressed={!draft.photo && (draft.emblem ?? 0) === index}
+              disabled={loading}
+              onClick={() => {
+                setDraft({ ...draft, emblem: index, photo: "" })
+                tell("")
+              }}
+            >
+              <img width="24" height="24" alt="" className="avatar" src={image} />
+            </Button>
+          ))}
+        </div>
         <div className="wflex">
           <label>
             Photo · up to 2 MB{" "}
@@ -32,28 +59,61 @@ export function Profile({ owner }: { owner: Owner }) {
               onChange={async (e) => {
                 const file = e.target.files?.[0]
                 if (!file) return
+                e.currentTarget.value = ""
+                const read = ++request.current
+                pending(true)
                 try {
                   const photo = await thumbnail(file)
+                  if (request.current !== read) return
                   setDraft((previous) => ({ ...previous, photo }))
                   tell("")
                 } catch {
-                  tell("Choose a PNG, JPEG or WebP under 2 MB.")
+                  if (request.current === read) tell("Choose a PNG, JPEG or WebP under 2 MB.")
+                } finally {
+                  if (request.current === read) pending(false)
                 }
               }}
             />
           </label>
-          <Button disabled={!draft.photo} onClick={() => setDraft({ ...draft, photo: "" })}>
+          <Button disabled={loading} onClick={() => confirm(true)}>
+            Reset profile
+          </Button>
+          <Button
+            disabled={loading || !draft.photo}
+            onClick={() => setDraft({ ...draft, photo: "" })}
+          >
             Remove photo
           </Button>
           <Button
             className="btn primary"
-            disabled={!dirty || !!text.warning}
+            disabled={loading || !dirty || !!text.warning}
             onClick={() => tell(save(draft) || "Profile saved in this tab.")}
           >
             Save profile
           </Button>
         </div>
-        <Feedback>{text.warning || notice}</Feedback>
+        <Feedback busy={loading}>{text.warning || notice}</Feedback>
+        {reset && (
+          <Modal
+            title="Reset this profile?"
+            close={() => confirm(false)}
+            actions={
+              <Button
+                onClick={() => {
+                  owner.owner.resetDraft()
+                  text.clear()
+                  tell("Review the default profile and save to keep it.")
+                  confirm(false)
+                }}
+              >
+                Use default profile
+              </Button>
+            }
+          >
+            This replaces the unsaved name and photo in this tab. The saved profile stays unchanged
+            until you save.
+          </Modal>
+        )}
       </Panel>
       <Panel title="Screen and notifications">
         <label>
@@ -88,6 +148,14 @@ export function Profile({ owner }: { owner: Owner }) {
             {notices[k]}
           </label>
         ))}
+        <Button
+          disabled={!owner.options.events}
+          onClick={() =>
+            owner.post("events", "Notification preview in this tab. No message was sent.")
+          }
+        >
+          Preview notification
+        </Button>
         {!owner.saved && <p role="alert">Browser preferences could not be stored.</p>}
       </Panel>
     </>

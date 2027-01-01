@@ -1,7 +1,13 @@
 import { useState } from "react"
 import { Title, Panel, Field, Button, Feedback, Modal } from "@/components/controls"
 import { Evidence } from "@/components/evidence"
-import { modes, periods, spacingOptions, refreshRates } from "@/domain/preferences"
+import {
+  initialPreferences,
+  modes,
+  periods,
+  spacingOptions,
+  refreshRates,
+} from "@/domain/preferences"
 import { policies } from "@/domain/strategy"
 import { useDefaults } from "./state/use-settings"
 
@@ -117,6 +123,12 @@ export function Settings({
         )}
         <div className="wflex">
           <Button onClick={() => void d.refresh()}>Refresh</Button>
+          <Button
+            disabled={d.dirty || d.busy || !!d.pending || d.conflict}
+            onClick={() => d.update(initialPreferences)}
+          >
+            Restore defaults for review
+          </Button>
           {d.pending ? (
             <>
               <Button onClick={() => void d.check()}>Check saved settings</Button>

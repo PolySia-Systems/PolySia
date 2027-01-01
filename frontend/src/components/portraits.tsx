@@ -15,6 +15,7 @@ const badges = [
 ]
 export const portrait =
   "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2080%2080%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22ridge13%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23192755%22%2F%3E%3Cstop%20offset%3D%22.64%22%20stop-color%3D%22%2371ade3%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20fill%3D%22url(%23ridge13)%22%20d%3D%22M0%200h80v80H0z%22%2F%3E%3Ccircle%20cx%3D%2253%22%20cy%3D%2227%22%20r%3D%2211%22%20fill%3D%22%23fff0bc%22%2F%3E%3Cpath%20d%3D%22M0%2045%2015%2032%2030%2043%2043%2037%2069%2051%2080%2045V80H0%22%20fill%3D%22%237c9ae4%22%2F%3E%3Cpath%20d%3D%22M0%2057%2029%2024%2052%2050%2068%2038%2080%2050V80H0%22%20fill%3D%22%23374ca7%22%2F%3E%3Cpath%20d%3D%22m18%2037%2011-13%209%2010-7-3-3%204-2-2z%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M0%2048%2019%2051%2034%2060%2051%2055%2080%2039V80H0%22%20fill%3D%22%2317276c%22%2F%3E%3Cpath%20d%3D%22M4%2035h13m40-20h9M12%2017h4m-2-2v4%22%20stroke%3D%22%23fff%22%20opacity%3D%22.67%22%20stroke-linecap%3D%22round%22%20stroke-width%3D%221.5%22%2F%3E%3C%2Fsvg%3E"
+export const profilePortraits = [portrait, ...badges.slice(0, 4)]
 export function Avatar({ wallet, size = 30 }: { wallet: string; size?: number }) {
   const badge = badges[parseInt(wallet.slice(-6), 16) % badges.length]
   return <img alt="" className="avatar" width={size} height={size} src={badge} />
