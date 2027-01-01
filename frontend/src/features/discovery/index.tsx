@@ -104,6 +104,7 @@ function Profile({
   const { address } = person
   const verified = standing.standing?.address === address ? standing.standing : undefined
   const pending = standing.unresolved(address)
+  const competing = pending && standing.competing(pending.data)
   return (
     <Modal title={nameOf(person)} close={close} wide>
       <Address key={address} value={address} label="public address" />
@@ -131,6 +132,13 @@ function Profile({
             Unconfirmed save · {markets[pending.data.family]} · {pending.data.period} ·{" "}
             {pending.data.observed_at}
           </p>
+          {competing && (
+            <p role="alert">
+              A different standing is already in Library · {competing.observed_at}. Attribution
+              unknown. Review the first saved standing in Library. This request remains unresolved
+              and cannot be retried.
+            </p>
+          )}
           <Evidence title="Original standing" value={pending.data} />
           <div className="wflex">
             <Button disabled={standing.busy} onClick={() => void standing.check(pending)}>
@@ -152,7 +160,10 @@ function Profile({
           <p>{verified.coverage}</p>
           <Evidence value={verified} title="Standing and definitions" />
           <div className="wflex">
-            {!pending && (
+            {!pending && (verified.stale || !verified.observation_id) && (
+              <p role="alert">Refresh the standing before saving.</p>
+            )}
+            {!pending && !verified.stale && !!verified.observation_id && (
               <Button
                 disabled={standing.busy || !!standing.existing(address) || !!standing.error}
                 onClick={() => void standing.save()}

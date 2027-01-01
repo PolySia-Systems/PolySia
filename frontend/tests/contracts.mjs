@@ -1486,6 +1486,41 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       row: { ...row, name: ["North", "South"][i] },
       board: simulated,
     }))
+    const { comparisonGroup } = await server.ssrLoadModule(
+      "/src/features/discovery/state/collection.ts"
+    )
+    const pageScope = { family: "predictions", category: "overall", sort: "pnl", period: "week" }
+    const groupDetail = (buyers, period, plot = "copy") =>
+      comparisonGroup(
+        linkedPicks.map((p) => ({
+          ...p,
+          board: {
+            ...p.board,
+            ...pageScope,
+            source: "Public observations",
+            discovery: buyers ? simulated.discovery : undefined,
+          },
+        })),
+        pageScope,
+        period,
+        { plot, omit: true }
+      )
+    for (const period of [14, 30, 90, "full"]) {
+      const buyerView = groupDetail(true, period)
+      assert.ok(
+        buyerView.detail.includes("Table · " + (period === "full" ? "Full replay" : period + "D"))
+      )
+      assert.match(
+        buyerView.detail,
+        /Requested chart · 14 completed UTC days · Exclude each best day/
+      )
+      assert.match(buyerView.detail, /Picks only/)
+      assert.doesNotMatch(buyerView.detail, /Copy results/)
+      const rankingView = groupDetail(false, period)
+      assert.equal(rankingView.period, undefined)
+      assert.doesNotMatch(rankingView.detail, /Table ·|Full replay|30D|90D/)
+    }
+    assert.doesNotMatch(groupDetail(true, 30, "leader").detail, /best day|14 completed/)
     const dates = { from: original.dates[1], through: original.dates[14] }
     const { LinkedDays } = await server.ssrLoadModule("/src/features/discovery/ui/compare.tsx")
     const { createElement } = await import("react")

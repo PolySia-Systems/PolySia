@@ -521,3 +521,122 @@ test("comparisons distinguish matched trader history, gaps and changing markets 
   expect(scope.get("address")).toBe(address)
   await expect(button("Save to Library")).toHaveCount(0)
 })
+
+test("a different first standing after an interrupted save stays unresolved without resubmission", async ({
+  page,
+}) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const result = page.waitForResponse("**/api/explore-board?*")
+  await page.goto("/")
+  const board = await (await result).json()
+  const row = board.rows[0]
+  const {
+    family,
+    period,
+    sort,
+    category,
+    source,
+    source_id,
+    source_version,
+    provider_at,
+    observed_at,
+    definitions,
+  } = board
+  const facts = {
+    family,
+    period,
+    sort,
+    category,
+    source,
+    source_id,
+    source_version,
+    provider_at,
+    observed_at,
+    definitions,
+    stale: false,
+  }
+  const projection = {
+    ...facts,
+    ...row,
+    observation_id: "1".repeat(64),
+    standing_observed_at: observed_at,
+    standing_available: true,
+    standing_stale: false,
+    standing_scope: { family, category, metric: "pnl_rank" },
+  }
+  const standing = {
+    ...facts,
+    coverage: board.coverage,
+    total: null,
+    address: row.address,
+    observation_id: projection.observation_id,
+    rows: [row],
+    projection,
+  }
+  const earlier = "2026-12-10T12:00:00Z"
+  const saved = {
+    family,
+    address: row.address,
+    name: row.name,
+    revision: 1,
+    label: "",
+    note: "",
+    visible: true,
+    saved_at: observed_at,
+    evidence: {
+      ...projection,
+      observation_id: "2".repeat(64),
+      observed_at: earlier,
+      standing_observed_at: earlier,
+      rank: 7,
+    },
+  }
+  let writes = 0,
+    reads = 0,
+    stale = false
+  await page.route("**/api/explore-wallet?*", (route) =>
+    route.fulfill({
+      json: stale
+        ? {
+            ...standing,
+            address: board.rows[1].address,
+            rows: [board.rows[1]],
+            stale: true,
+            observation_id: null,
+            projection: null,
+          }
+        : standing,
+    })
+  )
+  await page.route("**/api/selection", (route) => {
+    expect(route.request().postDataJSON().observation_id).toBe(projection.observation_id)
+    ++writes
+    return route.abort()
+  })
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch()
+    if (!writes) return route.fulfill({ response })
+    ++reads
+    return route.fulfill({ response, json: { ...(await response.json()), selections: [saved] } })
+  })
+  await page.locator("tbody .person").first().click()
+  await button("Check standing").click()
+  await button("Save to Library").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText("A different standing is already in Library")
+  await expect(dialog).toContainText(earlier)
+  const previous = reads
+  await button("Check saved research").click()
+  await expect.poll(() => reads).toBeGreaterThan(previous)
+  await expect(button("Check saved research")).toBeEnabled()
+  await expect(dialog).toContainText("Attribution unknown")
+  await expect(button("Retry identical save")).toHaveCount(0)
+  await expect(button("Save to Library")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.locator("tbody .person").nth(1).click()
+  stale = true
+  await button("Check standing").click()
+  await expect(dialog).toContainText("Refresh the standing before saving")
+  await expect(button("Save to Library")).toHaveCount(0)
+  expect(writes).toBe(1)
+})

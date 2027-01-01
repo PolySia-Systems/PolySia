@@ -96,6 +96,11 @@ export function useStanding(
       busy,
       pending,
       unresolved,
+      competing(data: Observation) {
+        const saved = existing(data.address, data.family)
+        if (!records.error && saved && !matchesObservation(saved.evidence, data))
+          return saved.evidence
+      },
       current,
       standing,
       compared,
@@ -154,6 +159,8 @@ export function useStanding(
       save: () =>
         standing &&
         current(standing.address) &&
+        !!standing.observation_id &&
+        !standing.stale &&
         !busy &&
         !capture.error &&
         !existing(standing.address) &&

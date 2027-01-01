@@ -44,7 +44,7 @@ export function useObservationPeriod(
     supported,
     active,
     projected,
-    savedWindow: selected ?? active ?? (supported ? ("full" as const) : undefined),
+    savedWindow: supported ? (selected ?? active ?? ("full" as const)) : undefined,
     options,
     setOptions: (next: ReplayOptions) => setChart({ ...next, selection }),
     restore: (
