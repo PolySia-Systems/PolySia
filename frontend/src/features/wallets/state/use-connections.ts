@@ -392,6 +392,7 @@ export function useAccount(
       (r) => api.scopeLost(r.error)
     )
   const [attempt, retry] = useState(0)
+  const handled = useRef(0)
   const [returned, setReturned] = useState(false)
   const stalePage =
     (page && api.pageConflict(archive.error)) || (more && api.pageConflict(continuation.error))
@@ -407,7 +408,7 @@ export function useAccount(
       await client.cancelQueries(directory)
       if (!active) return
       await client.refetchQueries(directory, { throwOnError: true })
-      if (!active || !stalePage) return
+      if (!active || (!stalePage && attempt === handled.current)) return
       const state = client.getQueryState<Awaited<ReturnType<typeof api.offers>>>(directory.queryKey)
       const access = state?.data?.accounts.find((a) => a.wallet === row.wallet)
       if (
@@ -422,6 +423,13 @@ export function useAccount(
         access.deadline <= performance.now()
       )
         return
+      // After an explicit retry, discard every section for this grant. A
+      // directory refresh alone cannot make a rejected response trustworthy.
+      if (!stalePage) {
+        handled.current = attempt
+        await client.resetQueries({ queryKey: ["account-section", subject] })
+        return
+      }
       // The old token keeps private fields hidden until fresh, scoped evidence
       // has arrived. A delayed response cannot select a page on another account.
       const result = await first({ throwOnError: true })

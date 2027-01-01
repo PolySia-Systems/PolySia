@@ -182,6 +182,12 @@ dialog :focus-visible {
   outline: 2px solid var(--sky);
   outline-offset: 2px;
 }
+@media (max-width: 425px) {
+  header .brand {
+    font-size: 0;
+    width: auto;
+  }
+}
 @media (max-width: 740px) {
   #heading .title h1 {
     max-width: calc(100vw - 250px);
@@ -203,11 +209,12 @@ dialog :focus-visible {
     row-gap: 6px;
   }
   #heading .headbtn > .period {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 max-content;
+    min-width: max-content;
   }
   #heading .headbtn > .period button {
-    padding-inline: 6px;
+    min-width: 32px;
+    padding-inline: 5px;
   }
   #heading .headbtn > .buyerBtn .icon {
     display: block;
@@ -238,5 +245,45 @@ dialog :focus-visible {
   }
   .wtop {
     height: auto;
+  }
+}
+
+a.nav {
+  text-decoration: none;
+  align-items: center;
+  justify-content: center;
+}
+#rail a.nav span {
+  display: none;
+}
+.open #rail a.nav,
+dialog a.nav {
+  justify-content: flex-start;
+  padding: 0 11px;
+}
+.open #rail a.nav span {
+  display: block;
+}
+#rail a:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: -2px;
+}
+.railShade {
+  position: fixed;
+  inset: 0;
+  background: #0005;
+  z-index: 5;
+}
+@media (max-width: 1100px) {
+  body.open #rail {
+    display: flex;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+  }
+  body.open #rail .nav {
+    padding-inline: 9px;
   }
 }

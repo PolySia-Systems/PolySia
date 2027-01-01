@@ -174,6 +174,12 @@ export function Operations({
             <Feedback error={o.notice.error || o.submit.error || o.checkStable.error}>
               {o.result || o.discovery}
             </Feedback>
+            {notice && "holds" in notice && notice.holds.length > 0 && (
+              <p role="alert">
+                Maintenance on hold. Review {notice.holds.join(" and ")} activity before requesting
+                an update.
+              </p>
+            )}
             {notice && <Evidence title="Release status" value={notice} />}
             <div className="wflex">
               <Button

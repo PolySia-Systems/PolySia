@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useLayoutEffect } from "react"
 import { observationTime } from "@/platform/format/time"
 import { completedDays } from "@/domain/follower"
 import type { SavedComparison } from "@/domain/saved-comparison"
@@ -193,8 +193,53 @@ function Search({
     </Modal>
   )
 }
+// Keep the same trader at the reading edge when rows turn into cards.
+function useReadingAnchor(mobile: boolean) {
+  const region = useRef<HTMLDivElement>(null)
+  const saved = useRef<{ address: string; focus: boolean; offset: number } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const list = region.current
+    if (!list) return
+    const row = (el: Element | null) => el?.closest<HTMLElement>("[data-row]")
+    const top = () =>
+      list.getBoundingClientRect().top +
+      (list.querySelector("thead")?.getBoundingClientRect().height ?? 0)
+    const capture = () => {
+      const active = row(document.activeElement)
+      const edge = top()
+      const current =
+        active ??
+        Array.from(list.querySelectorAll<HTMLElement>("[data-row]")).find(
+          (el) => el.getBoundingClientRect().bottom > edge
+        )
+      saved.current = current?.dataset.row
+        ? {
+            address: current.dataset.row,
+            focus: !!active,
+            offset: current.getBoundingClientRect().top - edge,
+          }
+        : undefined
+    }
+    if (saved.current) {
+      const { address, focus, offset } = saved.current
+      const current = list.querySelector<HTMLElement>('[data-row="' + CSS.escape(address) + '"]')
+      if (current) {
+        list.scrollTop += current.getBoundingClientRect().top - top() - offset
+        if (focus) current.querySelector<HTMLElement>(".person")?.focus({ preventScroll: true })
+      }
+    }
+    list.addEventListener("scroll", capture)
+    document.addEventListener("focusin", capture)
+    return () => {
+      list.removeEventListener("scroll", capture)
+      document.removeEventListener("focusin", capture)
+    }
+  }, [mobile])
+  return region
+}
 export function Discovery(props: Props) {
   const { visible, marks, toggle, watch, small, build } = props
+  const region = useReadingAnchor(props.mobile)
   const r = useRankings(props.period, sheet, visible, false, true)
   const { query, board, page, paging, comparison: c, discovery: d } = r
   const { family, period, sort, category } = page
@@ -481,6 +526,7 @@ export function Discovery(props: Props) {
         </div>
       )}
       <div
+        ref={region}
         id="results"
         role="region"
         aria-label="Trader leaderboard"
@@ -608,7 +654,7 @@ export function Discovery(props: Props) {
                     <th key={k} scope="col" aria-sort={sort === k ? "descending" : undefined}>
                       <button
                         data-act="sort"
-                        aria-label={"Sort by " + metrics[k]}
+                        aria-label={"Sort by " + metrics[k] + " · " + board.definitions[k].unit}
                         disabled={research}
                         onClick={() => r.sortBy(k)}
                         title={board.definitions[k].meaning}
@@ -634,7 +680,7 @@ export function Discovery(props: Props) {
                     >
                       <button
                         data-act="sort"
-                        aria-label={"Sort by " + labels[id][0]}
+                        aria-label={"Sort by " + table.label(id)}
                         disabled={orderHeld(board, id, readings, pair.compatible)}
                         title={labels[id][2]}
                         onClick={() => columns.sortPage(id)}
@@ -670,7 +716,7 @@ export function Discovery(props: Props) {
                     picked = !!c.rowSelection[row.address],
                     star = marks.has(key(row))
                   return (
-                    <tr key={key(row)} className={picked ? "picked" : ""}>
+                    <tr data-row={row.address} key={key(row)} className={picked ? "picked" : ""}>
                       <th scope="row">
                         <div className="identity">
                           <button
@@ -709,7 +755,21 @@ export function Discovery(props: Props) {
                               : ""
                           }
                         >
-                          <bdi>{formatDecimal(row[k], k === "pnl")}</bdi>
+                          <button
+                            className="measurement"
+                            aria-label={
+                              metrics[k] +
+                              " for " +
+                              name +
+                              " · " +
+                              formatDecimal(row[k], k === "pnl") +
+                              " " +
+                              board.definitions[k].unit
+                            }
+                            onClick={() => r.inspect(row)}
+                          >
+                            <bdi>{formatDecimal(row[k], k === "pnl")}</bdi>
+                          </button>
                         </td>
                       ))}
                       {extra.map((id) => {
@@ -737,8 +797,17 @@ export function Discovery(props: Props) {
                       })}
                       {advanced && !projected && (
                         <>
-                          <td>{label}</td>
-                          <td>{board.provider_at ?? "Unavailable"}</td>
+                          {[label, board.provider_at ?? "Unavailable"].map((item, i) => (
+                            <td key={i}>
+                              <button
+                                className="measurement"
+                                aria-label={item + " · " + name}
+                                onClick={() => r.inspect(row)}
+                              >
+                                <bdi>{item}</bdi>
+                              </button>
+                            </td>
+                          ))}
                         </>
                       )}
                       <td>

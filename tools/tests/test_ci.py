@@ -145,7 +145,7 @@ class Qualification(unittest.TestCase):
 
     def test_capture_must_be_unique_nonempty_regular_and_in_place(self):
         capture = self.captures / "sample-a.png"
-        for invalid in (png()[:22], png(1440, 100), png(320, 980)):
+        for invalid in (png()[:22], png(1440, 100), png(1440, 981), png(320, 980)):
             capture.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError, "PNG"):
                 evidence.collect_discovery(self.results, self.root)

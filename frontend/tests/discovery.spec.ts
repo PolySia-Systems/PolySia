@@ -104,6 +104,7 @@ for (const [width, height, deviceScaleFactor] of [
       test.use({
         viewport: { width, height },
         deviceScaleFactor,
+        hasTouch: width === 390,
         colorScheme: theme,
         timezoneId: "UTC",
         locale: "en-US",
@@ -160,3 +161,58 @@ for (const [width, height, deviceScaleFactor] of [
     })
   }
 }
+
+test("normal navigation preserves modified links, keyboard controls, focus and a trader across layouts", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const first = page.locator("tbody .person").first()
+  await expect(first).toContainText("Northstar")
+  await expect(page.getByRole("button", { name: "Sort by PnL · USDC", exact: true })).toBeVisible()
+  await page.locator("tbody .measurement").first().click()
+  await expect(page.getByRole("dialog")).toContainText("Northstar")
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("/")
+  await expect(page.locator("#query")).toBeFocused()
+  await page.keyboard.type("North")
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#query")).toHaveValue("")
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#query")).not.toBeFocused()
+  await page.keyboard.press("f")
+  await expect(page.locator("header")).toBeHidden()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("header")).toBeVisible()
+  await page.keyboard.press("c")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  const settings = page.getByRole("link", { name: "Settings", exact: true })
+  const popup = page.context().waitForEvent("page")
+  await settings.click({ modifiers: ["ControlOrMeta"] })
+  const tab = await popup
+  await expect(tab).toHaveURL(/tool=settings/)
+  await tab.close()
+  await expect(page).toHaveURL(sample + "/")
+  await settings.press("Enter")
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(settings).toBeFocused()
+  const pick = page.locator("tbody .person").filter({ hasText: "Quasar" })
+  await pick.focus()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator("article .person").filter({ hasText: "Quasar" })).toBeFocused()
+  const period = page.getByRole("group", { name: "Observation period" })
+  expect(await period.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  await page.keyboard.press("/")
+  await expect(page.getByLabel("Public name or wallet", { exact: true })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await page.locator("#panel").click()
+  const rail = page.locator("#rail")
+  await expect(rail.getByRole("link", { name: "Discovery" })).toBeFocused()
+  await page.keyboard.press("Shift+Tab")
+  await expect(rail.getByRole("button", { name: "Shortcuts" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(rail.getByRole("link", { name: "Discovery" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#panel")).toBeFocused()
+})

@@ -269,6 +269,7 @@ export function Builder({ active, zone, target, discover, independent, shared }:
                 )}
               </>
             )}
+            {b.effects.resolution && <p role="status">{b.effects.resolution.message}</p>}
             {b.effects.open.map((record) => (
               <div key={record.intent.input.id} role="alert">
                 Save unconfirmed · {record.intent.input.id}

@@ -187,7 +187,7 @@ def collect_discovery(results, root):
     for name, paths in captures.items():
         require(len(paths) == 1, "Expected one capture for " + name)
         path, = paths
-        digest = image_digest(path, *VIEWS[path.stem])
+        digest = image_digest(path, *VIEWS[path.stem], exact=True)
         lines.append(f"{digest}  {name}\n")
     manifest = "".join(lines).encode()
     # Keep the original digest private until the lane records its receipt.

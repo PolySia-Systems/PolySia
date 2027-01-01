@@ -244,7 +244,16 @@ export function Accounts({
   const { scope, row } = a
   const key =
     scope && row
-      ? [scope.lifetime, row.wallet, row.session, row.revision, row.status, row.paused].join("-")
+      ? [
+          scope.lifetime,
+          row.wallet,
+          row.session,
+          row.revision,
+          row.status,
+          row.paused,
+          row.operation,
+          row.signer,
+        ].join("-")
       : ""
   const show = () => {
     set(undefined)
@@ -341,16 +350,18 @@ export function Accounts({
               </Button>
             )}
           </Panel>
-          {row && <AccessControls key={key} a={a} row={row} open={() => set("renew")} />}
+          {row && (
+            <AccessControls key={"access-" + key} a={a} row={row} open={() => set("renew")} />
+          )}
           {row && row.status === "readable" && !row.paused ? (
-            <div key={key}>
+            <div key={"statement-" + key}>
               <Private access={a} row={row} lifetime={scope.lifetime} />
               <Button onClick={() => set("mandate")}>Review manual orders without a leader</Button>
               {panel === "mandate" && allocate(row.wallet)}
             </div>
           ) : row && scope.receipt_only?.includes(row.wallet) ? (
             <Orders
-              key={key}
+              key={"receipts-" + key}
               subject={{
                 wallet: row.wallet,
                 session: row.session,
@@ -361,7 +372,7 @@ export function Accounts({
           ) : null}
           {(panel === "read" || (panel === "renew" && row)) && (
             <Enrollment
-              key={key}
+              key={"enroll-" + key}
               access={a}
               replace={panel === "renew"}
               close={() => set(undefined)}

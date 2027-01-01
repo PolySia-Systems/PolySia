@@ -65,14 +65,14 @@ export function Workspace({ prefs, theme, target, active }: Props) {
   function go(next: Destination, selection?: Target, run?: string) {
     open("")
     zoom(false)
-    if (dimensions.w < 741) expand(false)
+    if (dimensions.w <= 1100) expand(false)
     if (route === next && !selection && !run) return
     const token = visit.next(
       next,
       selection,
       run,
-      document.activeElement?.id,
-      document.getElementById("workspace")?.scrollTop
+      document.activeElement?.closest("dialog") ? "switcher" : document.activeElement?.id,
+      document.getElementById(route === "discovery" ? "results" : "workspace")?.scrollTop
     )
     push(destinationUrl(next), { visit: token, context: true })
   }
@@ -96,27 +96,74 @@ export function Workspace({ prefs, theme, target, active }: Props) {
       delete document.body.dataset.density
     }
   }, [rail, focus, compact, prefs.tableSpacing, route])
+  const overlay = rail && dimensions.w <= 1100
+  useLayoutEffect(() => {
+    if (!overlay) return
+    const sidebar = document.getElementById("rail")
+    const background = document.querySelectorAll<HTMLElement>(
+      "header, #workspace, #shell main, .skip"
+    )
+    background.forEach((el) => {
+      el.inert = true
+    })
+    sidebar?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
+    return () => {
+      background.forEach((el) => {
+        el.inert = false
+      })
+      document.getElementById("panel")?.focus({ preventScroll: true })
+    }
+  }, [overlay])
+  useLayoutEffect(() => {
+    if (dialog === "find") document.getElementById("public-query")?.focus()
+  }, [dialog])
   useEffect(() => {
-    const sizing = () => resize(size())
+    const sizing = () => {
+      resize(size())
+      if (innerWidth <= 1100) zoom(false)
+    }
     const key = (e: KeyboardEvent) => {
       if (
+        e.defaultPrevented ||
         document.querySelector("dialog[open]") ||
         e.altKey ||
         e.ctrlKey ||
-        e.metaKey ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.metaKey
       )
         return
-      if (e.key === "/") {
-        e.preventDefault()
-        input.current?.focus()
+      const k = e.key.toLowerCase()
+      if (overlay) {
+        if (k === "escape") expand(false)
+        if (k === "tab") {
+          const links = Array.from(
+            document.querySelectorAll<HTMLElement>("#rail a,#rail button:not(:disabled)")
+          ).filter((el) => el.getClientRects().length)
+          const first = links[0],
+            last = links.at(-1)
+          if (e.shiftKey ? e.target === first : e.target === last) {
+            e.preventDefault()
+            ;(e.shiftKey ? last : first)?.focus()
+          }
+        }
+        return
       }
-      if (e.key === "?") open("help")
-      if (e.key === "Escape") {
-        zoom(false)
-        expand(false)
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      )
+        return
+      if (k === "/") {
+        e.preventDefault()
+        if (input.current?.getClientRects().length) input.current.focus()
+        else open("find")
+      }
+      if (k === "?") open("help")
+      if (k === "escape") zoom(false)
+      if (route === "discovery" && !e.repeat) {
+        if (k === "f" && innerWidth > 1100) zoom((v) => !v)
+        if (k === "c") compare((n) => n + 1)
       }
     }
     window.addEventListener("resize", sizing)
@@ -125,28 +172,36 @@ export function Workspace({ prefs, theme, target, active }: Props) {
       window.removeEventListener("resize", sizing)
       window.removeEventListener("keydown", key)
     }
-  }, [])
+  }, [route, overlay])
   useLayoutEffect(() => {
-    const workspace = document.getElementById("workspace")
-    if (workspace && route !== "discovery") {
+    const workspace = document.getElementById(route === "discovery" ? "results" : "workspace")
+    if (workspace && (route !== "discovery" || visit.current.scroll !== undefined)) {
       workspace.scrollTop = visit.current.scroll ?? 0
-      workspace.focus({ preventScroll: true })
+      const anchor = visit.current.anchor && document.getElementById(visit.current.anchor)
+      const target = anchor && anchor.getClientRects().length ? anchor : workspace
+      target.focus({ preventScroll: true })
     }
   }, [route, visit.current])
-  function nav(key: Destination) {
+  function nav(key: Destination, modal = false) {
     const [name, icon] = pages[key]
     return (
-      <button
+      <a
         key={key}
+        id={modal ? undefined : "nav-" + key}
+        href={destinationUrl(key)}
         aria-label={name}
         title={name}
-        onClick={() => go(key)}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+          e.preventDefault()
+          go(key)
+        }}
         className={"nav " + (route === key ? "current" : "")}
         aria-current={route === key ? "page" : undefined}
       >
         <Icon name={icon} size={19} />
         <span>{name}</span>
-      </button>
+      </a>
     )
   }
   function submit() {
@@ -197,6 +252,11 @@ export function Workspace({ prefs, theme, target, active }: Props) {
             {...text.field(search)}
             onKeyDown={(e) => {
               if (e.key === "Enter") submit()
+              if (e.key === "Escape") {
+                e.preventDefault()
+                if (query) search("")
+                else e.currentTarget.blur()
+              }
             }}
           />
           <kbd>/</kbd>
@@ -219,7 +279,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           <button
             className="sample"
             data-act="data"
-            aria-label="Workspace identity"
+            aria-label={"Workspace identity · " + (active ? target?.slice(-8) : "Research")}
             onClick={() => open("identity")}
           >
             <Icon name="shield" size={14} />
@@ -288,15 +348,23 @@ export function Workspace({ prefs, theme, target, active }: Props) {
         </div>
       </header>
       <div id="shell">
-        <aside id="rail" aria-label="Sidebar">
+        {overlay && (
+          <div className="railShade" aria-hidden="true" onPointerDown={() => expand(false)} />
+        )}
+        <aside
+          id="rail"
+          role={overlay ? "dialog" : undefined}
+          aria-modal={overlay || undefined}
+          aria-label="Sidebar"
+        >
           <nav aria-label="Research">
             <div className="rail-h">Research</div>
-            {destinations.slice(0, 3).map(nav)}
+            {destinations.slice(0, 3).map((key) => nav(key))}
           </nav>
           <hr />
           <nav aria-label="Strategies">
             <div className="rail-h">Strategies</div>
-            {destinations.slice(3, 6).map(nav)}
+            {destinations.slice(3, 6).map((key) => nav(key))}
           </nav>
           <hr />
           <nav aria-label="Quick access">
@@ -331,7 +399,7 @@ export function Workspace({ prefs, theme, target, active }: Props) {
           <div className="railtail">
             <hr />
             <div className="rail-h">Workspace</div>
-            {destinations.slice(6).map(nav)}
+            {destinations.slice(6).map((key) => nav(key))}
             <button className="nav" aria-label="Shortcuts" onClick={() => open("help")}>
               <Icon name="keyboard" />
               <span>Shortcuts</span>
@@ -450,13 +518,21 @@ export function Workspace({ prefs, theme, target, active }: Props) {
       </div>
       {dialog === "pages" && (
         <Modal title="Workspace pages" close={close}>
-          {destinations.map(nav)}
+          {destinations.map((key) => nav(key, true))}
         </Modal>
       )}
       {dialog === "find" && (
         <Modal title="Search trader or wallet" close={close}>
           <div className="wfield">
-            <input aria-label="Public name or wallet" value={query} {...text.field(search)} />
+            <input
+              id="public-query"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit()
+              }}
+              aria-label="Public name or wallet"
+              value={query}
+              {...text.field(search)}
+            />
           </div>
           <Button onClick={submit}>Search</Button>
         </Modal>
@@ -485,8 +561,8 @@ export function Workspace({ prefs, theme, target, active }: Props) {
       {dialog === "help" && (
         <Modal title="Discovery shortcuts" close={close}>
           <p>
-            Press / to search for a public name or wallet. Press ? for help and Escape to leave
-            focus mode or close a dialog.
+            Press / to search for a public name or wallet. Press C to compare, F for desktop focus
+            mode, ? for help and Escape to leave focus mode or close a dialog.
           </p>
           <p className="notice">
             A star marks a public wallet in this tab. Choose + to compare up to three traders on the
