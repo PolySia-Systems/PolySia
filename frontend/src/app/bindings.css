@@ -295,3 +295,12 @@ dialog a.nav {
     padding-inline: 9px;
   }
 }
+.draftFields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.draftFields:disabled :is(input, select) {
+  cursor: wait;
+}

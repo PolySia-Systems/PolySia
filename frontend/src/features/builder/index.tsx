@@ -64,7 +64,7 @@ export function Builder({ active, zone, target, discover, independent, shared }:
       <Title
         tools={
           <>
-            <Button icon="plus" onClick={() => b.open()}>
+            <Button icon="plus" disabled={b.locked} onClick={() => b.open()}>
               New draft
             </Button>
             <Button onClick={shared}>Forward &amp; Replay</Button>
@@ -108,98 +108,100 @@ export function Builder({ active, zone, target, discover, independent, shared }:
           tools={<span className="wtag">{b.dirty ? "Unsaved changes" : "Inactive draft"}</span>}
         >
           <code>{input.id}</code>
-          <Field
-            label="Strategy name"
-            value={input.name}
-            maxLength={80}
-            {...b.text.field((name) => b.change({ name }))}
-          />
-          <label className="wstack">
-            Saved Predictions trader
-            <select
-              className="wselect"
-              value={input.address}
-              onChange={(e) => b.change({ address: e.target.value })}
-            >
-              <option value="">Choose a saved trader</option>
-              {b.wallets.map((w) => (
-                <option value={w.address} key={w.address}>
-                  {w.name} · {w.address}
-                </option>
-              ))}
-            </select>
-          </label>
-          {b.selected ? (
-            <code>{input.address}</code>
-          ) : (
-            <Button onClick={discover}>Find and save a trader</Button>
-          )}
-          <div className="wflex">
+          <fieldset className="draftFields" disabled={b.locked} aria-label="Strategy terms">
             <Field
-              label="Debit limit"
-              unit="USD"
-              inputMode="decimal"
-              value={input.budget_usd}
-              onChange={(e) => b.change({ budget_usd: e.target.value })}
+              label="Strategy name"
+              value={input.name}
+              maxLength={80}
+              {...b.text.field((name) => b.change({ name }))}
             />
-            <Field
-              label="Per entry"
-              unit="USD"
-              inputMode="decimal"
-              value={input.entry_usd}
-              onChange={(e) => b.change({ entry_usd: e.target.value })}
-            />
-          </div>
-          <div className="wflex">
-            <label>
-              Size{" "}
+            <label className="wstack">
+              Saved Predictions trader
               <select
                 className="wselect"
-                value={input.sizing?.mode ?? "fixed"}
-                onChange={(e) => {
-                  const mode = e.target.value as Sizing["mode"]
-                  b.change({
-                    sizing:
-                      mode === "fixed"
-                        ? undefined
-                        : mode === "percentage"
-                          ? { mode, percent: b.percentage }
-                          : { mode },
-                  })
-                }}
+                value={input.address}
+                onChange={(e) => b.change({ address: e.target.value })}
               >
-                {Object.entries(sizes).map(([v, t]) => (
-                  <option key={v} value={v}>
-                    {t}
+                <option value="">Choose a saved trader</option>
+                {b.wallets.map((w) => (
+                  <option value={w.address} key={w.address}>
+                    {w.name} · {w.address}
                   </option>
                 ))}
               </select>
             </label>
-            <label>
-              Exit{" "}
-              <select
-                className="wselect"
-                value={input.policy}
-                onChange={(e) => b.change({ policy: e.target.value as typeof input.policy })}
-              >
-                {Object.entries(policies).map(([v, t]) => (
-                  <option key={v} value={v}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {input.sizing?.mode === "percentage" && (
-            <Field
-              label="Trader shares"
-              unit="%"
-              value={b.percentage}
-              onChange={(e) =>
-                b.change({ sizing: { mode: "percentage", percent: e.target.value } })
-              }
-            />
-          )}
+            {b.selected ? (
+              <code>{input.address}</code>
+            ) : (
+              <Button onClick={discover}>Find and save a trader</Button>
+            )}
+            <div className="wflex">
+              <Field
+                label="Debit limit"
+                unit="USD"
+                inputMode="decimal"
+                value={input.budget_usd}
+                onChange={(e) => b.change({ budget_usd: e.target.value })}
+              />
+              <Field
+                label="Per entry"
+                unit="USD"
+                inputMode="decimal"
+                value={input.entry_usd}
+                onChange={(e) => b.change({ entry_usd: e.target.value })}
+              />
+            </div>
+            <div className="wflex">
+              <label>
+                Size{" "}
+                <select
+                  className="wselect"
+                  value={input.sizing?.mode ?? "fixed"}
+                  onChange={(e) => {
+                    const mode = e.target.value as Sizing["mode"]
+                    b.change({
+                      sizing:
+                        mode === "fixed"
+                          ? undefined
+                          : mode === "percentage"
+                            ? { mode, percent: b.percentage }
+                            : { mode },
+                    })
+                  }}
+                >
+                  {Object.entries(sizes).map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Exit{" "}
+                <select
+                  className="wselect"
+                  value={input.policy}
+                  onChange={(e) => b.change({ policy: e.target.value as typeof input.policy })}
+                >
+                  {Object.entries(policies).map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {input.sizing?.mode === "percentage" && (
+              <Field
+                label="Trader shares"
+                unit="%"
+                value={b.percentage}
+                onChange={(e) =>
+                  b.change({ sizing: { mode: "percentage", percent: e.target.value } })
+                }
+              />
+            )}
+          </fieldset>
           <Feedback error={b.readError || b.previewError || b.effects.error} busy={b.busy}>
             {b.text.warning ||
               b.amounts.budget ||
@@ -236,7 +238,9 @@ export function Builder({ active, zone, target, discover, independent, shared }:
             </Button>
             <Button onClick={() => b.showExample(!b.exampleVisible)}>Entry illustration</Button>
           </div>
-          <RulesEditor builder={b} />
+          <fieldset className="draftFields" disabled={b.locked} aria-label="Strategy rules">
+            <RulesEditor builder={b} />
+          </fieldset>
           {b.exampleVisible && (
             <>
               <Feedback
@@ -284,18 +288,29 @@ export function Builder({ active, zone, target, discover, independent, shared }:
               </Pair>
             )}
             <Feedback error={b.assessError || b.decisions.error || a.error} busy={a.busy} />
+            {b.assessment && (
+              <Pair label="Checked budget">
+                {b.assessment.budget_usd} USD · {b.assessment.entry_usd} USD per entry
+              </Pair>
+            )}
             {b.assessment?.results.map((row) => (
               <div key={row.address} className="wrow">
                 <div className="wstack">
                   <code>{row.address}</code>
                   <b>{row.reason}</b>
+                  {b.decisions.status?.value.address === row.address &&
+                    b.decisions.status.value.assessment === b.assessment && (
+                      <p role="status">{b.decisions.status.message}</p>
+                    )}
                   <Evidence value={row} />
                 </div>
                 {b.byAddress.has(row.address) && (
                   <Button
                     disabled={
                       !!b.retained(row.address) ||
-                      b.decisions.busy ||
+                      b.locked ||
+                      !!b.assessError ||
+                      !row.observation_id ||
                       b.decisions.blocked(row.address)
                     }
                     onClick={() => void b.retain(row.address)}
@@ -306,9 +321,17 @@ export function Builder({ active, zone, target, discover, independent, shared }:
               </div>
             ))}
             {b.decisions.pending.map((p) => (
-              <Button key={p.value.address} onClick={() => void b.decisions.check(p)}>
-                Check {p.value.address}
-              </Button>
+              <div key={p.value.address} role="alert">
+                Unconfirmed decision for {p.value.address} · {p.value.assessment.budget_usd} USD
+                <Button disabled={b.decisions.busy} onClick={() => void b.decisions.check(p)}>
+                  Check original decision
+                </Button>
+                {p.retry && !p.conflict && (
+                  <Button disabled={b.decisions.busy} onClick={() => void b.decisions.retry(p)}>
+                    Retry same decision
+                  </Button>
+                )}
+              </div>
             ))}
             {validSaved && (
               <>
@@ -343,8 +366,12 @@ export function Builder({ active, zone, target, discover, independent, shared }:
                   <History draft={d} />
                 </div>
                 <div className="wflex">
-                  <Button onClick={() => b.open(d)}>Edit</Button>
-                  <Button onClick={() => b.open(d, true)}>Duplicate</Button>
+                  <Button disabled={b.locked} onClick={() => b.open(d)}>
+                    Edit
+                  </Button>
+                  <Button disabled={b.locked} onClick={() => b.open(d, true)}>
+                    Duplicate
+                  </Button>
                 </div>
               </div>
             ))}

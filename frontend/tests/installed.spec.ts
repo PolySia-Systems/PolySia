@@ -102,8 +102,41 @@ test("reopen the exact saved revision, retain two budget observations and verify
   await expect(page.locator(".wpair").filter({ hasText: "Verified revision" })).toContainText("3 ·")
   for (const total of ["65.00", "70.00"]) {
     if (total === "70.00") await budget.fill(total)
-    await button(page, "Check budget").click()
-    await commit(page, "Save decision", "selection-budget")
+    await expect(budget).toHaveValue(total)
+    const result = await commit(page, "Check budget", "research-shortlist")
+    expect(result.budget_usd).toBe(total)
+    await expect(page.locator(".wpair").filter({ hasText: "Checked budget" })).toContainText(
+      total + " USD · 7.25 USD per entry"
+    )
+    const readback = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/api/workspace" && r.ok()
+    )
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    await page.route(
+      "**/api/workspace",
+      async (route) => {
+        started.resolve()
+        await release.promise
+        await route.continue()
+      },
+      { times: 1 }
+    )
+    try {
+      const receipt = await commit(page, "Save decision", "selection-budget")
+      expect(receipt.address).toBe(first)
+      await started.promise
+      await expect(budget).toBeDisabled()
+      await expect(button(page, "Save decision")).toBeDisabled()
+    } finally {
+      release.resolve()
+    }
+    const state = await (await readback).json()
+    const current = state.selections.find((r: { address: string }) => r.address === first)
+    expect(current.budget_review.budget_usd).toBe(total)
+    expect(current.budget_review.observation_id).toBe(result.results[0].observation_id)
+    await expect(page.getByText(/Matching decision on file/)).toBeVisible()
+    await expect(budget).toBeEditable()
     await expect(button(page, "Save decision")).toBeDisabled()
   }
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -227,7 +260,7 @@ test("isolated read access rejects cross-wallet evidence and revocation hides pr
   await expect(page.getByText("5.00 pUSD", { exact: true })).toHaveCount(0)
   const firstFrame = async () => {
     const cash = page.locator(".wpair").filter({ hasText: "Cash after commitments" })
-    await expect(cash).toContainText(/\d+\.\d+ pUSD/)
+    await expect(cash).toContainText("1.60 pUSD")
     const identity = page.locator(".wpanel").filter({ has: button(page, "Revoke access") })
     await expect(identity).toContainText(second)
     await expect(identity).toContainText("isolated")
