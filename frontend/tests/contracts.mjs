@@ -1323,7 +1323,19 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         assert.equal(simulationBasis(report, [], false).label, "Unavailable")
         assert.equal(simulationBasis(report, group, true).label, "Unavailable")
         assert.equal(simulationBasis({ ...report, stale: true }, group, false).label, "Unavailable")
-        return simulationBasis(report, group, false, period || undefined).label
+        const current = { ...report, rows: group }
+        const shadow = new Map([[group[0].address, { copy_net: { value: "7.00", unit: "USD" } }]])
+        assert.equal(observeRows(current, shadow)(group[0], "copy_net").value, "7.00")
+        const detached = simulationBasis(current, group, false, shadow)
+        assert.equal(detached.label, "Unavailable")
+        assert.match(detached.detail, /Shadow/)
+        assert.match(simulationBasis(current, group, false, undefined).detail, /study/)
+        const results = period ? periodReadings(current, period, false) : new Map()
+        if (period && patch.capital === "1") {
+          assert.match(results.get(bob).copy_net.detail, /Starting capital 0\.000001 USD/)
+          assert.doesNotMatch(results.get(alice).copy_net.detail, /Starting capital 0\.000001 USD/)
+        }
+        return simulationBasis(current, group, false, results).label
       }
       if (duration === "pages") {
         // Original selections retain page-specific receipts of the same publication.

@@ -16,6 +16,7 @@ import {
   periodReadings,
   recordedWindow,
   simulationBasis,
+  type OutcomesByWallet,
   type PeriodDays,
   type Question,
 } from "../model/columns"
@@ -96,14 +97,14 @@ export function SimulationBasis({
   board,
   rows,
   blocked,
-  period,
+  results,
 }: {
   board?: Board
   rows: Trader[]
   blocked: boolean
-  period?: PeriodDays
+  results: OutcomesByWallet | undefined
 }) {
-  const basis = simulationBasis(board, rows, blocked, period)
+  const basis = simulationBasis(board, rows, blocked, results)
   return (
     <Sheet>
       <SheetTrigger

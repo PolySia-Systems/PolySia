@@ -699,7 +699,7 @@ export function Discovery({
                 board={board}
                 rows={displayed}
                 blocked={!!isStale || query.isFetching}
-                period={observation.active}
+                results={columns.results}
               />
             )
           }

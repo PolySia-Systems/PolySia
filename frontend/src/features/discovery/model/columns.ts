@@ -581,11 +581,19 @@ export function simulationBasis(
   board: Board | undefined,
   rows: Trader[],
   blocked: boolean,
-  period?: PeriodDays
+  results: OutcomesByWallet | undefined
 ) {
   const missing = (detail: string) => ({ label: "Unavailable", detail })
   if (blocked || board?.stale) return missing("Refresh the sample to verify the recorded replays.")
   if (!board?.discovery || !rows.length) return missing("No buyer replays in the current results.")
+  if (!results) return missing("This separate study does not use recorded replay capital.")
+  const interval = results.interval
+  if (interval && (interval.board !== board || interval.blocked))
+    return missing("Refresh the sample to verify the selected period.")
+  if (!interval && rows.some((row) => results.get(row.address)?.copy_net))
+    return missing(
+      "A linked Shadow result uses a separate run. Choose Overview to inspect recorded replay capital."
+    )
   const runs = new Set<string>()
   const keys = new Set<string>()
   let capital = ""
@@ -594,8 +602,13 @@ export function simulationBasis(
     const receipt = replayReceipt(subject)
     if (!receipt || runs.has(receipt.copy.run))
       return missing("Each visible trader needs a distinct, verified and uninterrupted replay.")
-    if (period && !recordedWindow(subject, period))
-      return missing("Some visible traders lack complete " + period + "-day replay evidence.")
+    if (interval) {
+      const shown = suppliedReading(board, row, "copy_net", results)
+      if (shown?.value === undefined || shown.replayDays !== interval.period)
+        return missing(
+          "Some visible traders lack complete " + interval.period + "-day replay evidence."
+        )
+    }
     runs.add(receipt.copy.run)
     keys.add(receipt.key)
     capital = receipt.copy.capital
@@ -642,7 +655,7 @@ function alignedWindows(subjects: Subject[], period: PeriodDays) {
     }
     const days = dailyWindow([...prefix, ...recent], period)
     if (!days) return
-    windows.push({ row, ...days })
+    windows.push({ row, ...days, capital: copy.capital })
   }
   return windows
 }
@@ -677,7 +690,9 @@ function periodNet(board: Board, row: Trader, period: PeriodDays, blocked: boole
           days.series[0][0] +
           " to " +
           days.series[period - 1][0] +
-          ". Simulated copy PnL after costs. Other metrics keep their own intervals.",
+          ". Simulated copy PnL after costs. Starting capital " +
+          amount(days.capital) +
+          " USD. Other metrics keep their own intervals.",
         windowMs: [
           Date.parse(days.series[0][0] + "T00:00:00Z"),
           Date.parse(days.series[period - 1][0] + "T00:00:00Z") + 86_400_000,
