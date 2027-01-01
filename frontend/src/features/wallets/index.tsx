@@ -1,5 +1,5 @@
 import { useAccessHandoff } from "./state/use-connections"
-import { Privacy, PrivateDetails } from "@/components/private"
+import { PrivateDetails } from "@/components/private"
 import {
   ChevronRight,
   Eye,
@@ -22,7 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { ItemGroup, Item } from "@/components/ui/item"
 import { Card } from "@/components/ui/card"
-import { useContext, useState } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
@@ -343,7 +343,6 @@ export default function Wallets({
 }: Props) {
   const s = useWallets(active)
   const handoff = useAccessHandoff(tradingWallet)
-  const masked = useContext(Privacy)
   const [connecting, connect] = useState(false)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
@@ -414,7 +413,7 @@ export default function Wallets({
           </div>
         </PrivateDetails>
       </div>
-      {(!connecting || masked) && <OrderWarning />}
+      <OrderWarning key={connecting ? "open" : "closed"} />
       {connecting && (
         <PrivateDetails label="Private account details">
           <Connections

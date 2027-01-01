@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
-import { readiness, historyQuery } from "@/platform/workspace/readiness"
+import { useAlertHistory } from "@/platform/workspace/use-alert-history"
+import { readiness } from "@/platform/workspace/readiness"
 import { readControl } from "@/platform/workspace/connections"
 import {
   changeControl,
@@ -55,7 +56,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
   }, [active, client])
   const host = useHostObservation()
-  const history = useQuery({ ...historyQuery, enabled: false })
+  const { status: history, history: recentHistory } = useAlertHistory(false)
   const [attempted, setAttempted] = useState<SendCommand>()
   const protect = useAction(async (change: SendCommand) => {
     setAttempted(change)
@@ -232,6 +233,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     protect,
     host,
     history,
+    recentHistory,
     limits,
     health,
     notice,

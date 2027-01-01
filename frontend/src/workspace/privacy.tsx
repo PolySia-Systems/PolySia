@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Eye, EyeOff, LockKeyhole } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,12 +15,19 @@ import { ChoiceMenu } from "@/components/controls"
 import { Privacy } from "@/components/private"
 import { useSession, lockThisTab } from "@/platform/preferences/session"
 
-import { delays, type Options, useScreenOptions } from "@/platform/preferences/privacy"
+import {
+  delays,
+  notices,
+  type Topic,
+  type Options,
+  useScreenOptions,
+} from "@/platform/preferences/privacy"
 import { Label } from "@/components/ui/label"
 
 const Controls = createContext<{
   options: Options
   update: (next: Partial<Options>) => void
+  post: (topic: Topic, message: string) => void
   lock: () => void
   saved: boolean
   expires?: number
@@ -30,6 +38,13 @@ export function OwnerScreen({ children }: { children: ReactNode }) {
   const { options, update, saved } = useScreenOptions(active, target)
   const [closing, close] = useState(false)
   const [soon, warn] = useState(false)
+  const [notice, show] = useState<{ topic: Topic; message: string }>()
+  const post = useCallback((topic: Topic, message: string) => show({ topic, message }), [])
+  useEffect(() => {
+    if (!notice) return
+    const handle = window.setTimeout(() => show(undefined), 7000)
+    return () => window.clearTimeout(handle)
+  }, [notice])
   const closingRef = useRef(false)
   const lock = useCallback(() => {
     if (!active || closingRef.current) return
@@ -75,9 +90,14 @@ export function OwnerScreen({ children }: { children: ReactNode }) {
   }, [active, expires, lock, options.idle])
   if (closing) return <main role="status">Locking this tab…</main>
   return (
-    <Controls value={{ options, update, lock, saved, expires }}>
+    <Controls value={{ options, update, lock, saved, expires, post }}>
       <Privacy value={options.masked}>
-        {soon && (
+        {notice && options[notice.topic] && (
+          <p role="status" className="text-center text-caption p-1 bg-primary/10">
+            {notice.message}
+          </p>
+        )}
+        {soon && options.expiry && (
           <p role="alert" className="text-center text-caption p-1 bg-warning/10">
             Owner access ends in under five minutes. Save your work. Orders and automations
             continue.
@@ -138,7 +158,83 @@ export function ScreenControls() {
           Session ends by {new Date(expires).toISOString().slice(11, 19)} UTC
         </p>
       )}
+      <NotificationOptions options={options} update={update} />
       {!saved && <p role="alert">This browser cannot retain these settings after you sign out.</p>}
     </section>
+  )
+}
+
+export function useNotice() {
+  return useContext(Controls)?.post
+}
+
+// Derive transitions from the same verified snapshot as the Action center.
+// Never acknowledge, dismiss or suppress an order or access warning here.
+export function useActivityNotices(accounts: string | undefined, service: string | undefined) {
+  const post = useNotice()
+  const previous = useRef<{ accounts?: string; service?: string }>({})
+  useEffect(() => {
+    const before = previous.current
+    if (service !== undefined) {
+      if (before.service !== undefined && before.service !== service)
+        post?.("service", "System status changed. Review the latest checks in the Action center.")
+      before.service = service
+    }
+    if (accounts !== undefined) {
+      if (before.accounts !== undefined && before.accounts !== accounts)
+        post?.("orders", "Account access changed. Check Accounts for current permissions.")
+      before.accounts = accounts
+    }
+  }, [accounts, service, post])
+}
+
+export function ReadReminder() {
+  const screen = useContext(Controls)
+  return screen?.options.expiry ? (
+    <p role="status" className="text-center text-caption p-1 bg-warning/10">
+      A read window ends in under five minutes. Review access in Accounts.
+    </p>
+  ) : null
+}
+
+function NotificationOptions({
+  options,
+  update,
+}: {
+  options: Options
+  update: (next: Partial<Options>) => void
+}) {
+  const [preview, setPreview] = useState(false)
+  return (
+    <Collapsible className="border-t pt-3">
+      <CollapsibleTrigger>In-app notifications</CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-3 pt-3">
+        <p className="text-caption text-muted-foreground">
+          This tab only. Order warnings, access problems and holds stay visible in the Action
+          center.
+        </p>
+        {(Object.keys(notices) as Topic[]).map((topic) => (
+          <Label key={topic} className="flex items-center justify-between gap-3 min-h-8">
+            {notices[topic]}
+            <Checkbox
+              checked={options[topic]}
+              onCheckedChange={(checked) => update({ [topic]: checked === true })}
+              className="w-8 h-[18px] rounded-full p-0.5 justify-start data-checked:justify-end bg-muted-foreground data-checked:bg-primary after:block after:size-3 after:rounded-full after:bg-background [&>span]:hidden"
+            />
+          </Label>
+        ))}
+        <p className="text-caption text-muted-foreground">
+          Get a reminder five minutes before your session or a verified read window ends.
+        </p>
+        <Button variant="outline" aria-expanded={preview} onClick={() => setPreview(!preview)}>
+          Preview reminder
+        </Button>
+        {preview && (
+          <p role="status" className="p-3 bg-warning/10 rounded-control">
+            Preview · Access ends in five minutes. Your actual session is unchanged.
+          </p>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

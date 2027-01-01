@@ -109,7 +109,7 @@ export function Protection({ state: s }: Props) {
 export function PrivateEvidence({ state: s }: Props) {
   const [filter, setFilter] = useState("")
   const [copied, say] = useState("")
-  const history = s.history.error ? undefined : s.history.data
+  const history = s.recentHistory
   const notifications = history?.notifications
   const entries = history?.entries.filter((e) =>
     [e.reference, e.reason, e.scope].some((value) => value.includes(filter.trim()))

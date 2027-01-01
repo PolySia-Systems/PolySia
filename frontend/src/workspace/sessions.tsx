@@ -1,3 +1,4 @@
+import { useNotice } from "./privacy"
 import { useState } from "react"
 import { LogOut, RefreshCw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -14,6 +15,7 @@ function label(session: SessionItem) {
 
 export function SessionControls() {
   const list = useSessionList()
+  const post = useNotice()
   const [selected, select] = useState<SessionItem | "all" | { others: SessionItem[] }>()
   const [busy, working] = useState(false)
   const [message, notify] = useState("")
@@ -37,10 +39,14 @@ export function SessionControls() {
       if ("others" in target) {
         for (const item of target.others) await endSession(item)
         notify("Reviewed sessions ended. Any newer sign-ins remain active.")
+        post?.("events", "Reviewed sessions ended. This tab remains signed in.")
         return
       }
       await endSession(target)
-      if (!target.current) notify("Ended " + label(target) + ".")
+      if (!target.current) {
+        notify("Ended " + label(target) + ".")
+        post?.("events", "Another session ended. This tab remains signed in.")
+      }
     } catch {
       notify(
         target !== "all" && "others" in target

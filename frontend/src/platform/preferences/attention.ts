@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
-import { historyQuery } from "@/platform/workspace/readiness"
+import { useAlertHistory, observeNetwork } from "@/platform/workspace/use-alert-history"
+export { useAlertHistory }
 import { readers } from "@/platform/workspace/readers"
 import { useRuntime, useSession } from "./session"
 import { useQuery } from "@tanstack/react-query"
@@ -10,15 +11,6 @@ export { useCurrent }
 export type AccountWork = NonNullable<
   NonNullable<Awaited<ReturnType<typeof outstanding>>["snapshot"]>["work"]
 >[number]
-
-function observeNetwork(wake: () => void) {
-  window.addEventListener("offline", wake)
-  window.addEventListener("online", wake)
-  return () => {
-    window.removeEventListener("offline", wake)
-    window.removeEventListener("online", wake)
-  }
-}
 
 export function useOrderAttention(observe = false) {
   return useQuery({
@@ -56,14 +48,6 @@ export function useOverviewFunds(lifetime: string, row: Access) {
   }
 }
 
-export function useAlertHistory() {
-  const status = useQuery(historyQuery)
-  const current = useCurrent(status.data?.validUntil)
-  const online = useSyncExternalStore(observeNetwork, () => navigator.onLine)
-  const alerts = online && current && !status.error ? status.data?.notifications : undefined
-  return { status, alerts, online }
-}
-
 export function useOverview() {
   const attention = useOrderAttention(true)
   const session = useSession()
@@ -86,6 +70,11 @@ export function useOverview() {
   const current = useCurrent(attention.data?.validUntil)
   const record =
     !online || attention.isError || attention.isPaused || !current ? undefined : attention.data
+  const beforeWarning = useCurrent(
+    record?.readDeadline === undefined ? undefined : record.readDeadline - 300000
+  )
+  const readable = useCurrent(record?.readDeadline)
+  const readEnding = !beforeWarning && readable
   const controlCurrent = useCurrent(control.data?.validUntil)
   const fallback =
     online &&
@@ -105,6 +94,7 @@ export function useOverview() {
       : undefined
   return {
     record,
+    readEnding,
     pendingUnverified: !record && !!attention.data?.pending,
     fallback,
     checking,

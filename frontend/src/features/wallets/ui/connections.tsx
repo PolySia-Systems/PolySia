@@ -385,7 +385,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
       {connection.readCode && (
         <div role="status" className="grid gap-2 rounded-control border p-3">
           <h3>Continue in the private launcher</h3>
-          <p>Choose Read access and enter this code within 90 seconds.</p>
+          <p>
+            Choose Read access and enter this code now. Requests last up to 90 seconds and can end
+            sooner if a fresh sign-in is required.
+          </p>
           <code data-read-request="" className="text-xl tracking-widest">
             {connection.readCode}
           </code>

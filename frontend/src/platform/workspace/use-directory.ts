@@ -72,7 +72,7 @@ export async function refreshAttention(client: import("@tanstack/react-query").Q
   await client.cancelQueries({ queryKey })
   client.setQueryData<Awaited<ReturnType<typeof api.outstanding>>>(
     queryKey,
-    (previous) => previous && { pending: previous.pending, validUntil: 0 }
+    (previous) => previous && { pending: previous.pending, readDeadline: undefined, validUntil: 0 }
   )
   await client.invalidateQueries({ queryKey })
 }

@@ -644,6 +644,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(overview["snapshot"]["priority"],dict(wallet=wallet,intent=keys["uncertain"],
                          status="uncertain",reserve="4.000000"))
         self.assertEqual(overview["snapshot"]["connections"],2)
+        self.assertEqual(overview["snapshot"]["read_expires"],min(first["expires"],other["expires"]))
         self.assertEqual(self.change(first, "remove").status_code, 200)
         directory = self.directory()
         self.assertEqual(directory["accounts"], [other])

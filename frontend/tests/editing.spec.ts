@@ -2709,6 +2709,7 @@ test("the signed-in overview keeps only the selected grant when an older positio
         snapshot: {
           lifetime: scope.lifetime,
           observed,
+          read_expires: new Date(Date.parse(observed) + 230000).toISOString(),
           connections: 2,
           blocked: 0,
           supervised: 0,
@@ -2777,6 +2778,7 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await code.fill("a".repeat(16))
   await button(page, "Sign in").press("Enter")
   const overview = page.getByRole("region", { name: "Owner overview" })
+  await expect(page.getByText(/A read window ends in under five minutes/)).toBeVisible()
   const warning = overview.getByRole("region", { name: "Order requiring attention" })
   await expect(warning).toContainText("5.050000 pUSD")
   const inspectRisk = warning.getByRole("link", {
@@ -2920,7 +2922,15 @@ test("local removal preserves the original unresolved order while a second walle
   const notice = page.getByText(/An unresolved order may still fill/)
   await expect(notice).toBeVisible()
   await expect(page.locator("body")).not.toContainText(intent)
+  await page.route("**/api/connections", (route) => route.abort("connectionreset"), { times: 1 })
   await button(page, "Check account access").click()
+  const retryDirectory = page
+    .getByRole("region", { name: "Account permission" })
+    .getByRole("button", { name: "Retry", exact: true })
+  await expect(retryDirectory).toBeVisible()
+  await expect(notice).toBeVisible()
+  await expect(page.locator("body")).not.toContainText(intent)
+  await retryDirectory.click()
   const warning = page.getByText("Order status unknown. It may still fill.", { exact: true })
   await expect(warning).toBeVisible()
   await page.getByText("Harbor", { exact: true }).click()

@@ -101,6 +101,8 @@ class AttentionSnapshot(Strict):
     connections: int
     blocked: int
     supervised: int
+    # Earliest usable read window only. This conveys no signing or execution authority.
+    read_expires: Time = None
     work: Annotated[list[AccountWork], Field(max_length=16)] = None
     # The first priority claim is one wallet's original reserve, never portfolio cash.
     priority: Outstanding | None
@@ -672,7 +674,10 @@ class Provider:
         scope = directory(self,db)
         blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
         work = host.account_work(db,scope) if hasattr(host,'account_work') else []
+        next_read = min((datetime.fromisoformat(row.expires) for row in scope.accounts
+                         if row.status == 'readable' and not row.paused), default=None)
         return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
+            **({"read_expires": next_read.isoformat()} if next_read else {}),
             lifetime=scope.lifetime,observed=scope.verified_at,restriction=state,supervised=running,work=work,
             connections=len(scope.accounts),blocked=blocked,priority=item))
 

@@ -1,3 +1,4 @@
+import { useActivityNotices, ReadReminder } from "./privacy"
 import { Privacy } from "@/components/private"
 import { useContext, useLayoutEffect } from "react"
 import { ActionCenter } from "./shell"
@@ -192,6 +193,7 @@ export function Overview({
     scans,
     session,
     connections,
+    readEnding,
   } = useOverview()
   const active = alerts?.events.filter((e) => e.active) ?? []
   const lastPoll =
@@ -199,6 +201,10 @@ export function Overview({
       ? Math.min(...scans.holders.map((h) => h.last_poll_ms!))
       : undefined
   const summary = record?.snapshot
+  useActivityNotices(
+    summary && [summary.connections, summary.blocked].join("/"),
+    alerts && [alerts.mode, ...active.map((e) => e.reference).sort()].join("/")
+  )
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
@@ -216,7 +222,8 @@ export function Overview({
     flag(attention)
     return () => flag(true)
   }, [attention, flag])
-  if (!visible) return null
+  const reminder = readEnding && !masked ? <ReadReminder /> : null
+  if (!visible) return reminder
   const blocked = state === "halted" || state === "entries_paused"
   const stateLabel = state
     ? state === "halted"
@@ -322,6 +329,7 @@ export function Overview({
           )}
         </section>
       )}
+      {reminder}
       {(expanded || urgent) && (
         <div id="account-overview" tabIndex={-1} className="@container grid gap-3 wrap-anywhere">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
