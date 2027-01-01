@@ -31,14 +31,27 @@ test("the complete title path and partition survive discovery, selection and exe
   reconcile(paths.toReversed(), expected, "shadow")
   assert.equal(identities(all, "research").length, 1)
   assert.throws(() => identities(all, "selected", [other[2]]), /Missing selected/)
-  const local = ["components.spec.ts", "editing.spec.ts"].map((file) => ["", "", file, "local"])
+  const local = ["boundary.spec.ts", "entry.spec.ts"].map((file) => ["", "", file, "local"])
   const mixed = [...all, ...local]
   const complete = [...mixed, ["", "", "execution.installed.spec.ts", "submit"]]
-  const hashes = Object.fromEntries(Object.keys(reviewed).map((mode) => [mode, digest(identities(complete, mode))]))
+  const hashes = Object.fromEntries(
+    Object.keys(reviewed).map((mode) => [mode, digest(identities(complete, mode))])
+  )
   verifyInventory(complete, hashes)
-  assert.throws(() => verifyInventory([...mixed, ["", "", "execution.installed.spec.ts", "changed"]], hashes), /changed execution inventory/)
+  assert.throws(
+    () => verifyInventory([...mixed, ["", "", "execution.installed.spec.ts", "changed"]], hashes),
+    /changed execution inventory/
+  )
   for (const files of [local, local.toReversed()]) {
-    reconcile(local, identities(mixed, "selected", files.map((row) => row[2])), "selected")
+    reconcile(
+      local,
+      identities(
+        mixed,
+        "selected",
+        files.map((row) => row[2])
+      ),
+      "selected"
+    )
   }
   for (const actual of [[], [paths[0]], [paths[0], other], [paths[0], paths[0]]])
     assert.throws(() => reconcile(actual, expected, "shadow"), /Empty|Incomplete|Duplicated/)
@@ -89,15 +102,21 @@ test("Replay rejects missing, stale or mismatched files before installed work", 
   const execution = { ...shadow, POLYSIA_TEST_FIXTURE: "b".repeat(64) }
   assert.throws(() => verifyReplay({}), /POLYSIA_REPLAY_FILE/)
   assert.throws(() => verifyReplay({ ...shadow, POLYSIA_REPLAY_FILE: "relative" }), /absolute/)
-  assert.throws(() => verifyReplay({ ...shadow, POLYSIA_REPLAY_FILE: join(dir.path, "absent", "x") }))
+  assert.throws(() =>
+    verifyReplay({ ...shadow, POLYSIA_REPLAY_FILE: join(dir.path, "absent", "x") })
+  )
   verifyReplay(shadow)
   assert.throws(() => verifyReplay(execution), /Shadow first/)
   writeFileSync(file, "{}")
   assert.throws(() => verifyReplay(shadow), /already exists/)
   assert.throws(() => verifyReplay(execution), /Replay must match/)
   const match = {
-    account: crypto.randomUUID(), draft: crypto.randomUUID(), intent: crypto.randomUUID(),
-    snapshot: "c".repeat(64), revision: 1, project: shadow.POLYSIA_TEST_PROJECT,
+    account: crypto.randomUUID(),
+    draft: crypto.randomUUID(),
+    intent: crypto.randomUUID(),
+    snapshot: "c".repeat(64),
+    revision: 1,
+    project: shadow.POLYSIA_TEST_PROJECT,
     release: shadow.POLYSIA_TEST_REVISION,
   }
   writeFileSync(file, JSON.stringify(match))
@@ -114,14 +133,20 @@ test("a missing partition cannot be replaced by another or by a different revisi
     POLYSIA_TEST_RUN: "100-1",
     POLYSIA_TEST_REVISION: "a".repeat(40),
   }
-  for (const [mode, hash] of Object.entries(reviewed)) {
-    assert.throws(() => verifyReceipts(env), /ENOENT/)
+  const hashes = Object.fromEntries(Object.keys(reviewed).map((mode) => [mode, digest([mode])]))
+  for (const [mode, hash] of Object.entries(hashes)) {
+    assert.throws(() => verifyReceipts(env, hashes), /ENOENT/)
     writeFileSync(receipt(mode, env), hash)
   }
-  verifyReceipts(env)
-  assert.throws(() => verifyReceipts({ ...env, POLYSIA_TEST_REVISION: "b".repeat(40) }), /ENOENT/)
-  writeFileSync(receipt("execution", env), reviewed.shadow)
-  assert.throws(() => verifyReceipts(env), /Invalid browser evidence/)
+  verifyReceipts(env, hashes)
+  assert.throws(() => verifyReceipts(env, { ...hashes, research: null }), /Missing reviewed/)
+  assert.throws(() => verifyReceipts(env, { controlled: hashes.controlled }), /Missing reviewed/)
+  assert.throws(
+    () => verifyReceipts({ ...env, POLYSIA_TEST_REVISION: "b".repeat(40) }, hashes),
+    /ENOENT/
+  )
+  writeFileSync(receipt("execution", env), hashes.shadow)
+  assert.throws(() => verifyReceipts(env, hashes), /Invalid browser evidence/)
 })
 
 test("native selection rejects a filtered execution or a missing reporter", () => {

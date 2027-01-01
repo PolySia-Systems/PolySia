@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url"
 
 // Review additions, removals and replacements against the previous inventory
 // before updating these digests. Each covers sorted, complete Playwright title paths.
+// An unreviewed journey has no qualifying digest. Neither a missing file nor
+// a receipt for a different submission can establish installed coverage.
 export const reviewed = {
-  controlled: "41202e0372c925a2f7178db7a064c619bf5aab8be84ee73479836ff05003b0f1",
-  research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
-  shadow: "75a5851ef1e5e6d80da4ec94cc19b204b92f564ebc6779eff550606587066b72",
-  execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
+  controlled: "3c9d66401149de754d2df2ff0f7fb9e0ea655dac80035f2d7a00ae1f683abb4a",
+  research: "a411d0aba623c3c6550fe94d51dbc3311853a92b5130196d82c87b731fb6d4a6",
+  shadow: "7a6b13594c71a18ee1616012dfc9f83e03d493bc766dfe40110a4d21acd02522",
+  execution: "8737c9758bc9212fb1ab71cfaec447e0b47d08892950bc642da92057c0301bd8",
 }
 const installed = new Map(Object.entries(partitions).map(([mode, file]) => [file, mode]))
 
@@ -86,13 +88,19 @@ export function receipt(mode, env) {
   return join(RUNNER_TEMP, `browser-${POLYSIA_TEST_RUN}-${POLYSIA_TEST_REVISION}-${mode}.txt`)
 }
 
-export function verifyReceipts(env) {
-  for (const [mode, expected] of Object.entries(reviewed))
+export function verifyReceipts(env, inventory = reviewed) {
+  for (const mode of ["controlled", ...Object.keys(partitions)]) {
+    const expected = inventory[mode]
+    assert.ok(
+      typeof expected === "string" && /^[a-f0-9]{64}$/.test(expected),
+      "Missing reviewed browser evidence for " + mode
+    )
     assert.equal(
       readFileSync(receipt(mode, env), "utf8"),
       expected,
       "Invalid browser evidence for " + mode
     )
+  }
 }
 
 export function reconcile(actual, expected, mode) {
@@ -128,6 +136,10 @@ function run(mode, ...files) {
   )
   if (mode === "inventory") {
     for (const name of Object.keys(reviewed)) {
+      if (!listed.some(([, , file]) => (installed.get(file) ?? "controlled") === name)) {
+        console.log(name, "0 • unqualified")
+        continue
+      }
       const expected = identities(listed, name)
       for (const id of expected) console.log(name, id)
       console.log(name, expected.length, digest(expected))
@@ -146,10 +158,8 @@ function run(mode, ...files) {
     )
   // Local additions should run immediately. No changed partition can pass
   // until its identity changes are accounted for, even on a selected run.
-  if (mode === "controlled") verifyInventory(listed)
+  if (mode === "controlled" && process.env.GITHUB_ACTIONS) verifyInventory(listed)
   else if (mode !== "selected") verify()
-  if (files.length === 1 && files[0] === "components.spec.ts")
-    process.env.POLYSIA_SAMPLE_CONTAINER = "1"
   const actual = playwright(
     join(temp.path, "executed.json"),
     ...files.map((file) => "[/\\\\]" + file.replaceAll(".", "\\.") + "$")

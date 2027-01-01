@@ -1,202 +1,212 @@
-import { useState, useRef, useId } from "react"
-import { Camera, Check, ShieldCheck, Undo2 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { InputField } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import {
-  fields,
-  portraits,
-  profileTitle,
-  thumbnail,
-  type Profile,
-  type useProfile,
-  usePublicText,
-} from "@/platform/preferences/profile"
-import alpine from "./summit.svg"
-import lagoon from "./lagoon.svg"
-import dusk from "./dusk.svg"
-import orchard from "./orchard.svg"
-
-const images = [alpine, lagoon, dusk, orchard]
-export function Portrait({ profile: p, large = false }: { profile: Profile; large?: boolean }) {
-  const src = p.photo || images[p.portrait]
+import { profilePortraits } from "@/components/portraits"
+import { useRef, useState } from "react"
+import { Panel, Button, Field, Feedback, Modal } from "@/components/controls"
+import { fields, thumbnail, usePublicText } from "@/platform/preferences/profile"
+import { delays, notices, type Options } from "@/platform/preferences/privacy"
+import { useSessionReview, type useOwnerAccess } from "@/platform/preferences/owner-access"
+type Owner = ReturnType<typeof useOwnerAccess>
+export function Profile({ owner }: { owner: Owner }) {
+  const { draft, setDraft, save, dirty } = owner.owner
+  const text = usePublicText()
+  const [notice, tell] = useState("")
+  const request = useRef(0)
+  const [loading, pending] = useState(false)
+  const [reset, confirm] = useState(false)
   return (
-    <span
-      aria-hidden
-      className={
-        "inline-grid place-items-center shrink-0 rounded-full overflow-hidden bg-picked text-primary font-semibold " +
-        (large ? "size-[72px] text-xl" : "portrait size-[28px] text-[12px]")
-      }
-    >
-      {src ? (
-        <img src={src} className="size-full object-cover" alt="" />
-      ) : (
-        profileTitle(p)
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((x) => Array.from(x)[0])
-          .join("")
-          .toUpperCase()
-      )}
-    </span>
-  )
-}
-
-export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> }) {
-  const prefix = useId()
-  const { draft, setDraft, dirty } = owner
-  const safe = usePublicText()
-  const input = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  const [saved, confirm] = useState(false)
-  const issue =
-    draft.handle && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(draft.handle)
-      ? "Use letters, numbers, underscores, dots or hyphens. Start with a letter, number or underscore."
-      : ""
-  function edit(change: Partial<Profile>) {
-    setError("")
-    confirm(false)
-    setDraft((current) => ({ ...current, ...change }))
-  }
-  function field(key: keyof typeof fields) {
-    const [label, maxLength, placeholder] = fields[key]
-    return (
-      <InputField
-        label={label}
-        id={prefix + "-profile-" + key}
-        autoComplete="off"
-        maxLength={maxLength}
-        value={draft[key]}
-        placeholder={placeholder}
-        issue={key === "handle" ? issue : undefined}
-        {...safe.field((value) => edit({ [key]: value }))}
-      />
-    )
-  }
-  return (
-    <form
-      className="profileEditor @container grid min-w-0 grid-cols-1 gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (!dirty || busy || issue) return
-        const message = owner.save(draft)
-        setError(message)
-        confirm(!message)
-      }}
-    >
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h3>Personal profile</h3>
-        <span role="status" className="text-caption text-muted-foreground">
-          {busy
-            ? "Reading photo…"
-            : dirty
-              ? "Unsaved edits"
-              : saved
-                ? "Saved in this tab"
-                : "This tab only"}
-        </span>
-      </div>
-      <div className="photoEditor flex flex-wrap items-center gap-3">
-        <Portrait profile={draft} large />
-        <div className="grid gap-1 min-w-0">
-          <strong className="wrap-anywhere">{profileTitle(draft)}</strong>
-          {draft.handle && (
-            <span className="wrap-anywhere text-muted-foreground">@{draft.handle}</span>
-          )}
-          <Input
-            className="hidden"
-            id={prefix + "-profile-photo"}
-            aria-label="Profile photo"
-            ref={input}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={async (event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ""
-              if (!file || busy) return
-              setBusy(true)
-              try {
-                const photo = await thumbnail(file)
-                if (input.current) edit({ photo })
-              } catch {
-                setError("Choose a readable PNG, JPG or WebP up to 2 MB.")
-              } finally {
-                setBusy(false)
-              }
-            }}
+    <>
+      <Panel title="Profile in this tab">
+        <div className="dataGrid">
+          {(Object.keys(fields) as Array<keyof typeof fields>).map((k) => (
+            <Field
+              key={k}
+              label={fields[k][0]}
+              value={draft[k]}
+              placeholder={fields[k][2]}
+              maxLength={fields[k][1]}
+              {...text.field((value) => setDraft({ ...draft, [k]: value }))}
+            />
+          ))}
+        </div>
+        <div className="wflex" role="group" aria-label="Profile picture">
+          <img
+            width="44"
+            height="44"
+            className="avatar"
+            alt="Profile preview"
+            src={draft.photo || profilePortraits[draft.emblem ?? 0]}
           />
+          {profilePortraits.map((image, index) => (
+            <Button
+              key={index}
+              aria-label={index === 0 ? "Default portrait" : "Portrait " + index}
+              aria-pressed={!draft.photo && (draft.emblem ?? 0) === index}
+              disabled={loading}
+              onClick={() => {
+                setDraft({ ...draft, emblem: index, photo: "" })
+                tell("")
+              }}
+            >
+              <img width="24" height="24" alt="" className="avatar" src={image} />
+            </Button>
+          ))}
+        </div>
+        <div className="wflex">
+          <label>
+            Photo · up to 2 MB{" "}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                if (!file) return
+                e.currentTarget.value = ""
+                const read = ++request.current
+                pending(true)
+                try {
+                  const photo = await thumbnail(file)
+                  if (request.current !== read) return
+                  setDraft((previous) => ({ ...previous, photo }))
+                  tell("")
+                } catch {
+                  if (request.current === read) tell("Choose a PNG, JPEG or WebP under 2 MB.")
+                } finally {
+                  if (request.current === read) pending(false)
+                }
+              }}
+            />
+          </label>
+          <Button disabled={loading} onClick={() => confirm(true)}>
+            Reset profile
+          </Button>
           <Button
-            type="button"
-            disabled={busy}
-            variant="outline"
-            onClick={() => input.current?.click()}
+            disabled={loading || !draft.photo}
+            onClick={() => setDraft({ ...draft, photo: "" })}
           >
-            <Camera aria-hidden />
-            Upload photo
+            Remove photo
+          </Button>
+          <Button
+            className="btn primary"
+            disabled={loading || !dirty || !!text.warning}
+            onClick={() => tell(save(draft) || "Profile saved in this tab.")}
+          >
+            Save profile
           </Button>
         </div>
-      </div>
-      <p className="text-caption text-muted-foreground">
-        PNG, JPG or WebP up to 2 MB. Stays in this tab.
-      </p>
-      <div className="flex gap-1 flex-wrap" role="group" aria-label="Avatar style">
-        {portraits.map((name, i) => (
-          <Button
-            type="button"
-            key={name}
-            title={name}
-            size="icon"
-            aria-label={name}
-            variant="ghost"
-            disabled={busy}
-            aria-pressed={!draft.photo && draft.portrait === i}
-            className="aria-pressed:ring-2 aria-pressed:ring-primary"
-            onClick={() => edit({ portrait: i, photo: "" })}
+        <Feedback busy={loading}>{text.warning || notice}</Feedback>
+        {reset && (
+          <Modal
+            title="Reset this profile?"
+            close={() => confirm(false)}
+            actions={
+              <Button
+                onClick={() => {
+                  owner.owner.resetDraft()
+                  text.clear()
+                  tell("Review the default profile and save to keep it.")
+                  confirm(false)
+                }}
+              >
+                Use default profile
+              </Button>
+            }
           >
-            <Portrait profile={{ ...draft, portrait: i, photo: "" }} />
-          </Button>
+            This replaces the unsaved name and photo in this tab. The saved profile stays unchanged
+            until you save.
+          </Modal>
+        )}
+      </Panel>
+      <Panel title="Screen and notifications">
+        <label>
+          Lock after inactivity{" "}
+          <select
+            className="wselect"
+            value={owner.options.idle}
+            onChange={(e) => owner.update({ idle: e.target.value as Options["idle"] })}
+          >
+            {Object.entries(delays).map(([v, t]) => (
+              <option key={v} value={v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="tick">
+          <input
+            type="checkbox"
+            checked={owner.options.onReturn}
+            onChange={(e) => owner.update({ onReturn: e.target.checked })}
+          />
+          Hide account details on return
+        </label>
+        {(Object.keys(notices) as Array<keyof typeof notices>).map((k) => (
+          <label key={k} className="tick">
+            <input
+              type="checkbox"
+              checked={owner.options[k]}
+              onChange={(e) => owner.update({ [k]: e.target.checked })}
+            />
+            {notices[k]}
+          </label>
         ))}
-      </div>
-      <div className="profilePair grid gap-3 @min-[20rem]:grid-cols-2">
-        {field("first")}
-        {field("last")}
-        {field("display")}
-        {field("handle")}
-      </div>
-      <p className="text-caption text-muted-foreground">
-        Your handle is local. It does not change sign-in or your Polymarket identity.
-      </p>
-      <h3 className="border-t pt-3">Workspace</h3>
-      <div className="profilePair grid gap-3 @min-[20rem]:grid-cols-2">
-        {field("space")}
-        {field("server")}
-      </div>
-      {safe.warning && <p role="alert">{safe.warning}</p>}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={!dirty || busy || !!issue}>
-          <Check aria-hidden />
-          Save changes
-        </Button>
         <Button
-          type="button"
-          variant="ghost"
-          disabled={!dirty || busy}
-          onClick={() => edit(owner.profile)}
+          disabled={!owner.options.events}
+          onClick={() =>
+            owner.post("events", "Notification preview in this tab. No message was sent.")
+          }
         >
-          <Undo2 aria-hidden />
-          Discard changes
+          Preview notification
         </Button>
+        {!owner.saved && <p role="alert">Browser preferences could not be stored.</p>}
+      </Panel>
+    </>
+  )
+}
+export function Sessions({ owner }: { owner: Owner }) {
+  const sessions = useSessionReview(owner.post)
+  return (
+    <Panel
+      title="Active sessions"
+      tools={<Button onClick={() => void sessions.refresh()}>Refresh sessions</Button>}
+    >
+      {sessions.items?.map((s) => (
+        <div className="wrow" key={s.reference}>
+          <b>
+            {s.current ? "This tab" : "Session"} · {s.reference.slice(-6)}
+          </b>
+          <Button onClick={() => sessions.review(s)}>End session</Button>
+        </div>
+      ))}
+      {!sessions.items && <p>Session list unavailable. Refresh before choosing a session.</p>}
+      <Feedback busy={sessions.busy}>{sessions.message}</Feedback>
+      <div className="wflex">
+        <Button onClick={owner.lock}>Lock this tab</Button>
+        <Button disabled={!sessions.items?.some((s) => !s.current)} onClick={sessions.reviewOthers}>
+          End other sessions
+        </Button>
+        <Button onClick={() => sessions.review("all")}>Sign out everywhere</Button>
       </div>
-      <aside className="flex gap-2 rounded-control border bg-surface p-3 text-caption">
-        <ShieldCheck className="shrink-0 size-5 text-primary" aria-hidden />
-        <p>Separate from trading accounts. Manage wallet names and permissions in Accounts.</p>
-      </aside>
-    </form>
+      {sessions.target && (
+        <Modal
+          title="End access?"
+          close={() => sessions.review()}
+          actions={
+            <Button disabled={sessions.busy} onClick={() => void sessions.end()}>
+              Confirm sign-out
+            </Button>
+          }
+        >
+          <p>
+            {sessions.target === "all"
+              ? "Every session"
+              : typeof sessions.target === "object" && "others" in sessions.target
+                ? "Other reviewed sessions"
+                : typeof sessions.target === "object"
+                  ? "Session " + sessions.target.reference.slice(-6)
+                  : "Session"}{" "}
+            will lose access. Account mandates and outstanding orders are unaffected.
+          </p>
+        </Modal>
+      )}
+    </Panel>
   )
 }

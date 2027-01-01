@@ -20,6 +20,11 @@ import {
 } from "../data/status"
 import { transfer } from "../data/transfer"
 
+type Restriction = SendCommand["state"]
+function lifting(from: Restriction, to: Restriction) {
+  return from === "halted" || to === "open"
+}
+
 export function useOperations(active: boolean, reduced: boolean, installed: boolean) {
   const interval = reduced ? 60000 : 30000
   const limits = useLimits(active)
@@ -57,15 +62,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   }, [active, client])
   const host = useHostObservation()
   const { status: history, history: recentHistory } = useAlertHistory(false)
-  const [attempted, setAttempted] = useState<SendCommand>()
-  const protect = useAction(async (change: SendCommand) => {
-    setAttempted(change)
-    try {
-      await changeControl(change)
-    } finally {
-      await Promise.all([control.refetch(), refreshAttention(client)])
-    }
-  })
+  const [attempted, setAttempted] = useState<SendCommand & { lostReply?: string }>()
   const notice = useQuery({
     ...shared,
     queryKey: ["releaseStatus"],
@@ -99,6 +96,82 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
       updated.data.release.source_revision === identity.revision
     )
   }
+  const currentControl = current && !control.error && !control.isPaused ? control.data : undefined
+  function canChange(from: Restriction, to: Restriction, reviewed: number) {
+    return (
+      active &&
+      installed &&
+      from !== to &&
+      currentControl?.revision === reviewed &&
+      currentControl.state === from &&
+      (!lifting(from, to) ||
+        (!!ready && !health.isFetching && !health.isPaused && !control.isFetching))
+    )
+  }
+  const protect = useAction(async ({ from, ...change }: SendCommand & { from: Restriction }) => {
+    setAttempted(undefined)
+    if (
+      !canChange(from, change.state, change.revision) ||
+      !currentControl ||
+      currentControl.validUntil <= performance.now()
+    )
+      throw new Error("Check current restrictions before making a change.")
+    // A prior halt makes even a partial release a fresh financial decision.
+    // The server still performs its own revision, outstanding-order and authority checks.
+    if (lifting(from, change.state)) {
+      const [verified, latest] = await Promise.all([
+        sameInstallation(),
+        control.refetch({ cancelRefetch: false }),
+      ])
+      // Either read may finish first. A later refresh can revoke the earlier
+      // result before the other read returns, even on the same installation.
+      const status = client.getQueryState<Awaited<ReturnType<typeof readiness>>>(["health"])
+      const restriction = client.getQueryState(["send-control"])
+      if (
+        !verified ||
+        !identity ||
+        status?.status !== "success" ||
+        status.fetchStatus !== "idle" ||
+        status.isInvalidated ||
+        !status.data?.ready ||
+        status.data.environment !== identity.workspace ||
+        status.data.release.source_revision !== identity.revision
+      )
+        throw new Error("Verify the current installation before resuming orders.")
+      if (
+        restriction?.status !== "success" ||
+        restriction.fetchStatus !== "idle" ||
+        restriction.isInvalidated ||
+        restriction.data !== latest.data ||
+        latest.error ||
+        latest.isPaused ||
+        !latest.data ||
+        latest.data.state !== from ||
+        latest.data.revision !== change.revision ||
+        latest.data.validUntil <= performance.now()
+      )
+        throw new Error(
+          "Send restrictions changed or could not be verified. Review again. Nothing sent."
+        )
+    }
+    setAttempted(change)
+    try {
+      await changeControl(change)
+    } catch (error) {
+      if (refused(error)) {
+        setAttempted(undefined)
+        throw error
+      }
+      // A transport failure can follow a commit. Keep the command for
+      // automatic and manual readback without issuing another write.
+      setAttempted({
+        ...change,
+        lostReply: error instanceof Error ? error.message : "The reply could not be verified.",
+      })
+    } finally {
+      await Promise.all([control.refetch(), refreshAttention(client)])
+    }
+  })
   const age = geo.data ? Math.max(0, geo.data.age + tick - geo.data.started) : Infinity
   const fresh =
     !!geo.data &&
@@ -161,9 +234,12 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   >()
   const [message, setMessage] = useState("")
   useEffect(() => () => cancel.current?.abort(), [])
+  // Private recovery bytes exist only for this verified Command Center visit.
+  if (copy && (!active || !ready || copy.workspace !== workspace || copy.revision !== revision))
+    setCopy(undefined)
   useEffect(() => {
-    if (moved || !active) cancel.current?.abort()
-  }, [active, moved])
+    if (!ready || !active) cancel.current?.abort()
+  }, [active, ready])
   const archive = useAction(async () => {
     const controller = new AbortController()
     cancel.current = controller
@@ -228,7 +304,9 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   })
   return {
     control,
-    currentControl: current && !control.error && !control.isPaused ? control.data : undefined,
+    currentControl,
+    canChange,
+    software: scoped ? server?.release : undefined,
     attempted,
     protect,
     host,
@@ -258,7 +336,15 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
           ? "Earlier request belongs to a different or unavailable offer. Check host status."
           : "",
     archive,
-    copy,
+    copy:
+      active &&
+      ready &&
+      !health.isFetching &&
+      !health.isPaused &&
+      copy?.workspace === workspace &&
+      copy?.revision === revision
+        ? copy
+        : undefined,
     message,
     discard: () => setCopy(undefined),
     cancel: () => cancel.current?.abort(),
@@ -316,7 +402,8 @@ export function useHostObservation() {
   })
   const current = useCurrent(query.data?.validUntil)
   return {
-    data: current ? query.data : undefined,
+    data: current && !query.error && !query.isFetching ? query.data : undefined,
+    unavailable: query.data?.observed === null,
     expired: !!query.data?.observed && !current,
     error: query.error,
     isFetching: query.isFetching,

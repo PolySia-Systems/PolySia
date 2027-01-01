@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import psycopg
 from psycopg.types.json import Jsonb
 
 from polysia.discovery_models import DiscoveryLayout, LinkedRun, SelectionReceipt, observation_identity, stored_layout
@@ -30,17 +29,6 @@ class SelectionRow(SelectionReceipt):
 
 class RetainedSelection(SelectionReceipt):
     evidence: dict
-
-
-def initial_appearance():
-    try:
-        with connect() as db:
-            # A locked preference must not block initial access to Operations.
-            db.execute("SET LOCAL statement_timeout = '250ms'")
-            row = db.execute("SELECT preferences->>'appearance' FROM discovery_settings WHERE singleton").fetchone()
-            return row[0] if row else None
-    except (psycopg.Error, OSError):
-        return None
 
 
 def saved_selections(db):

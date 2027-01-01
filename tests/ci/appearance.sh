@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 docker compose exec -T app python -c "from pathlib import Path; assert Path('/app/polysia/ui/index.html').is_file() and not Path('/app/polysia/static').exists()"
-# The installed settings exercise persisted Dark. Require the exact bootstrap
-# attribute as well as every other byte of the shipped entry.
-sed 's/data-workspace-appearance="system"/data-workspace-appearance="dark"/' \
-  frontend/dist/index.html > "$RUNNER_TEMP/expected-dark.html"
-grep -q 'data-workspace-appearance="dark"' "$RUNNER_TEMP/expected-dark.html"
-curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - "$RUNNER_TEMP/expected-dark.html"
+curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - frontend/dist/index.html
 while IFS= read -r path; do
   code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
   test "$code" = 404

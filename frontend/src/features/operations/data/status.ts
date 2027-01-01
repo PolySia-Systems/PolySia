@@ -45,13 +45,15 @@ export function diagnostic(error: unknown): Diagnostic | undefined {
 
 export async function hostDetails(signal: AbortSignal) {
   const start = performance.now()
+  const requested = Date.now()
   const { data } = await hostObservation(policy(signal))
   const age = data.observed == null ? NaN : Date.now() - data.observed * 1000
   // The protected read rejects old samples. A client clock conflict must never extend one.
+  const remaining = age >= 0 && age < 120000 ? Math.min(data.remaining_ms ?? 0, 120000 - age) : 0
   return {
     ...data,
-    validUntil:
-      age >= 0 && age < 120000 ? start + Math.min(data.remaining_ms ?? 0, 120000 - age) : undefined,
+    validUntil: remaining > 0 ? start + remaining : undefined,
+    expiresAt: requested + remaining,
   }
 }
 export type SendCommand = import("@/generated/api/types.gen").ChangeSendControl

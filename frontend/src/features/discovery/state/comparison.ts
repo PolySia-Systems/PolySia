@@ -132,3 +132,20 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
     },
   }
 }
+
+export function selectedAddresses(
+  publication: NonNullable<Board["discovery"]>["publication"],
+  picks: readonly { board: Board; row: Trader }[]
+) {
+  const sameSample =
+    publication &&
+    picks.every(({ board }) => {
+      const pick = board.discovery?.publication
+      return (
+        pick?.reference === publication.reference &&
+        pick.cycle === publication.cycle &&
+        pick.revision === publication.revision
+      )
+    })
+  return sameSample ? picks.map(({ row }) => row.address) : []
+}

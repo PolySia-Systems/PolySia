@@ -15,7 +15,6 @@ from polysia import (
     backup_web,
     diagnostics,
     discovery_data,
-    discovery_workspace,
     foundation,
     graphical,
     perps,
@@ -320,13 +319,9 @@ def backup():
     return backup_web.download()
 
 
-def appearance():
-    return discovery_workspace.initial_appearance
-
-
 @assets.get("/")
-def entry(request: Request, palette=Depends(appearance)):
-    return graphical.asset_response("/", request.app.state.assets, appearance=palette)
+def entry(request: Request):
+    return graphical.asset_response("/", request.app.state.assets)
 
 
 @assets.get("/notices.txt")
@@ -335,7 +330,6 @@ def asset(request: Request, filename: str = ""):
     return graphical.asset_response(
         request.scope["path"],
         request.app.state.assets,
-        appearance=None,
         if_none_match=request.headers.get("if-none-match"),
     )
 

@@ -102,46 +102,6 @@ export function useBuilder(
   const issues = ruleIssues(input.rules)
   const validRules = !Object.keys(issues).length && !ranges?.some((row) => row.lower || row.upper)
   const [selectedBuy, selectBuy] = useState<"9" | "11">("11")
-  const [rulesOpen, setRulesOpen] = useState(false)
-  const [riskOpen, setRiskOpen] = useState(false)
-  const [pricesOpen, setPricesOpen] = useState(false)
-  function correctLimit(
-    key:
-      | "condition_usd"
-      | "outcome_usd"
-      | "run_usd"
-      | "account_usd"
-      | "entry"
-      | "copy-ratio"
-      | "price_max"
-      | "price_min"
-      | "order_min_usd"
-      | "source_min_usd"
-  ) {
-    if (key === "entry" || key === "copy-ratio") {
-      document.getElementById(key)?.focus()
-      return
-    }
-    setRulesOpen(true)
-    if (
-      key === "price_min" ||
-      key === "price_max" ||
-      key === "source_min_usd" ||
-      key === "order_min_usd"
-    )
-      setPricesOpen(true)
-    else setRiskOpen(true)
-    requestAnimationFrame(() => document.getElementById("rule-" + key)?.focus())
-  }
-  const [returnToTiming, setReturn] = useState<() => void>()
-  function editRules(open: boolean) {
-    setRulesOpen(open)
-    if (!open) {
-      setReturn(undefined)
-      setPricesOpen(false)
-      setRiskOpen(false)
-    }
-  }
   const [requested, showExample] = useState(false)
   const exampleVisible =
     requested ||
@@ -251,7 +211,6 @@ export function useBuilder(
     effects.clear()
   }
   function replace(value: Draft) {
-    editRules(false)
     clearOutput()
     assessRequest.clear()
     setInput(value)
@@ -310,16 +269,7 @@ export function useBuilder(
     showExample,
     selectedBuy,
     selectBuy,
-    rulesOpen,
-    riskOpen,
-    setRiskOpen,
-    pricesOpen,
-    setPricesOpen,
-    correctLimit,
     discover,
-    returnToTiming,
-    inspectTiming: (restore: () => void) => setReturn(() => restore),
-    editRules,
     current,
     request,
     importSearch() {

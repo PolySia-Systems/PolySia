@@ -6,6 +6,7 @@ import { useAction } from "@/platform/workspace/action"
 export { usePublicText as useLocalName } from "@/platform/workspace/action"
 import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
+export { useCurrent }
 
 // Keep the panel ticket in the authenticated workspace when private views unmount.
 // Only non-secret request metadata lives here. Never restart a pending action on remount.
@@ -125,8 +126,22 @@ export function useConnections(
     pending.plan.replace?.revision === row?.revision &&
     (!row || (!row.paused && !row.delegation))
 
+  const signerIssue =
+    scope?.execution !== "live"
+      ? "Signing is unavailable. Check this installation in the launcher."
+      : row?.delegation
+        ? "Delegated access cannot request a signer. Select a directly owned wallet."
+        : row?.paused
+          ? "Read access is paused. Resume access before requesting a signer."
+          : row && !["readable", "expired"].includes(row.status)
+            ? "This connection is ineligible. Renew read access or select another wallet."
+            : ""
   async function requestSigner(limits: api.ConnectionPlan["scope"]) {
-    if (busy || pending || attemptRef.current || scope?.execution !== "live") return
+    if (busy || pending || attemptRef.current) return
+    if (signerIssue || scope?.execution !== "live" || (row && limits.wallet !== row.wallet)) {
+      explain(signerIssue || "Selection changed. Check the original wallet before continuing.")
+      return
+    }
     const operation = crypto.randomUUID()
     const lifetime = scope.lifetime
     const plan = {
@@ -322,6 +337,7 @@ export function useConnections(
     readCode,
     enroll,
     requestSigner,
+    signerIssue,
     resolveSigner,
     ticket: pending?.ticket,
     canFinish: !!matches && waiting,
@@ -381,6 +397,7 @@ export function useAccount(
       (r) => api.scopeLost(r.error)
     )
   const [attempt, retry] = useState(0)
+  const handled = useRef(0)
   const [returned, setReturned] = useState(false)
   const stalePage =
     (page && api.pageConflict(archive.error)) || (more && api.pageConflict(continuation.error))
@@ -396,7 +413,7 @@ export function useAccount(
       await client.cancelQueries(directory)
       if (!active) return
       await client.refetchQueries(directory, { throwOnError: true })
-      if (!active || !stalePage) return
+      if (!active || (!stalePage && attempt === handled.current)) return
       const state = client.getQueryState<Awaited<ReturnType<typeof api.offers>>>(directory.queryKey)
       const access = state?.data?.accounts.find((a) => a.wallet === row.wallet)
       if (
@@ -411,6 +428,13 @@ export function useAccount(
         access.deadline <= performance.now()
       )
         return
+      // After an explicit retry, discard every section for this grant. A
+      // directory refresh alone cannot make a rejected response trustworthy.
+      if (!stalePage) {
+        handled.current = attempt
+        await client.resetQueries({ queryKey: ["account-section", subject] })
+        return
+      }
       // The old token keeps private fields hidden until fresh, scoped evidence
       // has arrived. A delayed response cannot select a page on another account.
       const result = await first({ throwOnError: true })

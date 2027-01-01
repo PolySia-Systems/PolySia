@@ -1,315 +1,437 @@
-import type { VisitLink } from "@/workspace/navigation"
-import { PageHeading } from "@/workspace/page-tools"
-import { ArrowLeft, ChevronRight, Plus, Layers } from "lucide-react"
+import { useState } from "react"
+import { Title, Panel, Field, Button, Pair, Modal, Feedback } from "@/components/controls"
+import { Evidence } from "@/components/evidence"
+import { Journal, Dates, Export } from "@/financial/reports"
 import { memberSummary } from "@/domain/run"
-import { Field, FieldLabel } from "@/components/ui/field"
-import { memberLabel, pairName } from "./model/decision"
-import { WalletReference } from "@/financial/identity"
-import { walletSet } from "@/domain/wallet"
-import { utc } from "@/platform/format/time"
-import { Input } from "@/components/ui/input"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { useRef } from "react"
-import { ItemGroup, Item } from "@/components/ui/item"
-import { ReadFailure, EmptyPage, Pages } from "@/components/controls"
-import { ControlNotices } from "@/workspace/control-notices"
-import { WorkspaceNotice } from "@/workspace/shell"
-import { Alert } from "@/components/ui/alert"
-import { OfflineReport } from "@/financial/report"
+import type { Interval } from "@/domain/interval"
+import { allocationNote, pairName, decisionLabel } from "./model/decision"
 import {
-  usePage,
-  type Browse,
-  useReportOffline,
-  useStart,
   useAccount,
-  useList,
+  useStart,
   useStepHistory,
+  useList,
+  usePeriod,
+  usePage,
+  useCommands,
+  useReportOffline,
+  type Account,
   type Steps,
 } from "./state/use-accounts"
-import { Start } from "./ui/start"
-import { Detail } from "./ui/detail"
+import { startRequest } from "./state/start-request"
 
-function Account({
-  id,
-  steps,
-  verifiedStart,
-}: {
-  id: string
-  steps: Steps
-  verifiedStart: boolean
-}) {
-  const query = useAccount(id, verifiedStart)
-  const offline = useReportOffline() || query.isPaused
+type Form = Parameters<typeof startRequest>[1]
+const initial: Form = {
+  mode: "forward",
+  chosen: ["", ""],
+  cash: "",
+  weights: ["", ""],
+  cap: "",
+  source: "",
+  window: "",
+  tape: "",
+  start: "",
+}
+function Start({ active, open }: { active: boolean; open: (id: string) => void }) {
+  const s = useStart(active)
+  const [form, change] = useState(initial)
+  const [issue, tell] = useState("")
+  const waiting = s.commit.isPending || s.review.isPending || s.check.isPending
+  function edit(patch: Partial<Form>) {
+    if (waiting || s.pending) return
+    s.clear()
+    tell("")
+    change({ ...form, ...patch })
+  }
+  function preview() {
+    const input = startRequest(s, form)
+    if ("message" in input) {
+      tell(input.message)
+      return
+    }
+    tell("")
+    void s.review.run(input)
+  }
+  const intent = s.pending ?? s.proposal
+  const review = intent?.review
+  const stale = intent?.request.drafts.some(
+    ([id, revision]) => !s.drafts.data?.some((d) => d.id === id && d.revision === revision)
+  )
+  return (
+    <Panel title="Shared simulation">
+      <p className="notice">
+        Freeze two saved revisions. Shared Forward follows public activity. Replay uses a recording.
+        Neither mode can submit an external order.
+      </p>
+      <fieldset disabled={!!s.pending || waiting}>
+        <div className="wflex">
+          {(["forward", "recorded", "tape"] as const).map((mode, i) => (
+            <Button key={mode} aria-pressed={mode === form.mode} onClick={() => edit({ mode })}>
+              {["Forward", "Recorded replay", "Supplied replay"][i]}
+            </Button>
+          ))}
+        </div>
+        {([0, 1] as const).map((i) => (
+          <div key={i}>
+            <label className="wstack">
+              Member {i + 1}
+              <select
+                className="wselect"
+                value={form.chosen[i]}
+                onChange={(e) => {
+                  const chosen: [string, string] = [...form.chosen]
+                  chosen[i] = e.target.value
+                  edit({ chosen })
+                }}
+              >
+                <option value="">Choose a saved draft</option>
+                {s.drafts.data?.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} · Revision {d.revision} · {d.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {form.mode !== "recorded" && (
+              <Field
+                label={"Member " + (i + 1) + " weight (optional)"}
+                unit="%"
+                value={form.weights[i]}
+                onChange={(e) => {
+                  const weights: [string, string] = [...form.weights]
+                  weights[i] = e.target.value
+                  edit({ weights })
+                }}
+              />
+            )}
+          </div>
+        ))}
+        <Field
+          label="Shared cash"
+          unit="Simulated USD"
+          value={form.cash}
+          onChange={(e) => edit({ cash: e.target.value })}
+        />
+        {form.mode === "forward" ? (
+          <Field
+            label="Per-outcome cap"
+            unit="USD"
+            value={form.cap}
+            onChange={(e) => edit({ cap: e.target.value })}
+          />
+        ) : form.mode === "recorded" ? (
+          <>
+            <Field
+              label="Independent run ID"
+              value={form.source}
+              onChange={(e) => edit({ source: e.target.value, window: "", record: undefined })}
+            />
+            <Button
+              disabled={!/^[a-f0-9-]{36}$/.test(form.source)}
+              onClick={async () => {
+                const record = await s.check.run(form.source)
+                if (record) edit({ record, window: "" })
+              }}
+            >
+              Inspect recording
+            </Button>
+            <label>
+              Recorded window{" "}
+              <select
+                value={form.window}
+                className="wselect"
+                onChange={(e) => edit({ window: e.target.value })}
+              >
+                <option value="">Select recording</option>
+                {form.record?.windows.map((w) => (
+                  <option key={w.digest} value={w.digest}>
+                    {w.first_seq} – {w.last_seq} · {w.digest}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : (
+          <>
+            <Field
+              label="Start time"
+              unit="Unix ms"
+              value={form.start}
+              onChange={(e) => edit({ start: e.target.value })}
+            />
+            <label className="wstack">
+              Supplied recording JSON
+              <textarea
+                rows={5}
+                value={form.tape}
+                onChange={(e) => edit({ tape: e.target.value })}
+              />
+            </label>
+          </>
+        )}
+        <Button
+          className="btn primary"
+          disabled={!s.drafts.data || s.drafts.isFetching}
+          onClick={preview}
+        >
+          Review simulation
+        </Button>
+      </fieldset>
+      <Feedback
+        error={s.drafts.error || s.check.error || s.review.error || s.commit.error}
+        busy={waiting}
+      >
+        {issue || s.status}
+      </Feedback>
+      {s.found && <Button onClick={() => open(s.found!)}>Open simulation</Button>}
+      {intent && review && !s.found && (
+        <>
+          <Pair label="ID">{review.shared_account_id}</Pair>
+          <Pair label="Cash">{review.cash} simulated USD</Pair>
+          {Object.entries(review.members).map(([id, m]) => (
+            <div className="wrow" key={id}>
+              <div className="wstack">
+                <b>
+                  {m.name} · Revision {m.revision}
+                </b>
+                <code>{m.leader}</code>
+                <small>{id}</small>
+              </div>
+              <b>
+                {m.allocation_usd} USD · {m.weight ? m.weight + "%" : "Shared"}
+              </b>
+            </div>
+          ))}
+          <p>{allocationNote(review.members, review.cash)}</p>
+          <Evidence title="Frozen terms and exposure" value={review} />
+          {s.pending ? (
+            <>
+              <p role="alert">Verify the original account before another start.</p>
+              <Button
+                disabled={waiting}
+                onClick={() => void s.commit.run({ intent, dispatch: false })}
+              >
+                Check original account
+              </Button>
+              {s.retryable && (
+                <Button
+                  disabled={waiting}
+                  onClick={() => void s.commit.run({ intent, dispatch: true })}
+                >
+                  Retry same request
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {stale && <p role="alert">A member changed. Review the current drafts again.</p>}
+              <Button
+                disabled={waiting || stale || !!s.drafts.error || s.drafts.isFetching}
+                onClick={() => void s.commit.run({ intent, dispatch: true })}
+              >
+                Create simulation
+              </Button>
+            </>
+          )}
+        </>
+      )}
+    </Panel>
+  )
+}
+function Report({ run, steps, blocked }: { run: Account; steps: Steps; blocked: boolean }) {
+  const c = useCommands(run, steps, blocked)
+  const [dates, choose] = useState<Interval>()
+  const period = usePeriod(run, dates)
+  const { state, config } = run,
+    review = c.review
+  const busy = blocked || c.busy || !!c.pending
   return (
     <>
-      {offline ? (
-        <OfflineReport />
-      ) : (
-        query.isPending && <p role="status">Reading shared account…</p>
-      )}
-      {query.error && (
-        <ReadFailure
-          error={query.error}
-          retained={!!query.data}
-          pending={query.isFetching}
-          retry={() => query.refetch({ cancelRefetch: false })}
-        />
-      )}
-      {query.data && (
-        <Detail
-          run={query.data}
+      <Panel
+        title={pairName(config.members)}
+        tools={<Export name={"shared-" + run.shared_account_id} data={run} />}
+      >
+        <code>{run.shared_account_id}</code>
+        <Pair label="Snapshot">{config.snapshot_sha256}</Pair>
+        <Pair label="Simulated available">{run.shared_spendable_usd} USD</Pair>
+        <Pair label="Reserved">{run.reserved_usd} USD</Pair>
+        <Pair label="Fees">{state.fees_usd} USD</Pair>
+        {state.restore_hold && (
+          <div role="alert">
+            Recovery hold. Review existing commitments before release.{" "}
+            <Button disabled={busy} onClick={() => c.open("release")}>
+              Review release
+            </Button>
+          </div>
+        )}
+        {run.resume_blocker && <p role="alert">{run.resume_blocker}</p>}
+        {"supervised" in state ? (
+          <>
+            <Pair label="Monitoring">{state.supervised ? "On" : "Off"}</Pair>
+            <Pair label="Last observation">
+              {state.last_poll_ms ? new Date(state.last_poll_ms).toISOString() : "None yet"}
+            </Pair>
+            <Button
+              disabled={busy}
+              onClick={() => c.open(state.supervised ? "unsupervise" : "supervise")}
+            >
+              {state.supervised ? "Stop monitoring" : "Start monitoring"}
+            </Button>
+          </>
+        ) : (
+          <Pair label="Replay">{run.finished ? "Finished" : "In progress"}</Pair>
+        )}
+        {Object.entries(config.members).map(([id, m]) => (
+          <div key={id} className="wrow">
+            <div className="wstack">
+              <b>
+                {m.name} · Revision {m.revision}
+              </b>
+              <code>{m.leader}</code>
+              <small>{id}</small>
+            </div>
+            <span>{state.members[id].paused ? "Entries paused" : "Entries enabled"}</span>
+            <Button
+              disabled={busy || run.finished || (state.members[id].paused && !!run.resume_blocker)}
+              onClick={() => c.open(state.members[id].paused ? "resume" : "pause", id)}
+            >
+              {state.members[id].paused ? "Resume entries" : "Pause entries"}
+            </Button>
+          </div>
+        ))}
+        {c.pending ? (
+          <div role="alert">
+            Unconfirmed step · {c.pending.step_id}{" "}
+            <Button disabled={c.busy} onClick={() => void c.step.run("check")}>
+              Check step
+            </Button>
+            {c.pending.retryable && (
+              <Button disabled={blocked || c.busy} onClick={() => void c.step.run("retry")}>
+                Retry same step
+              </Button>
+            )}
+            {c.acknowledge && <Button onClick={c.acknowledge}>Keep unattributed</Button>}
+          </div>
+        ) : (
+          !run.finished &&
+          !("supervised" in state) && (
+            <Button
+              disabled={busy || state.restore_hold}
+              onClick={() => void c.step.run(undefined)}
+            >
+              Advance one decision
+            </Button>
+          )
+        )}
+        <Feedback error={c.commit.error || c.step.error} busy={c.busy}>
+          {c.message || c.current?.result}
+        </Feedback>
+        <Evidence title="Frozen strategy terms" value={config} />
+        <Evidence title="Remaining exposure" value={run.exposure} />
+        {review && (
+          <Modal
+            title={"Review " + review.action}
+            close={c.close}
+            actions={
+              <Button
+                disabled={busy || review.version !== run.version}
+                onClick={() => void c.commit.run(review)}
+              >
+                Confirm {review.action}
+              </Button>
+            }
+          >
+            <code>{run.shared_account_id}</code>
+            <p>
+              {review.member ?? "Shared account"} · {run.shared_spendable_usd} simulated USD
+              available.
+            </p>
+            <p>
+              Monitoring changes pause both entry permissions. Existing positions remain. Check
+              pending orders and held funds separately.
+            </p>
+            {review.version !== run.version && (
+              <p role="alert">State changed. Review the current account again.</p>
+            )}
+          </Modal>
+        )}
+      </Panel>
+      <Panel title="Decision history">
+        <Journal rows={state.journal} label={decisionLabel} />
+        <Dates choose={choose} />
+        <Feedback error={period.query.error} busy={period.query.isFetching} />
+        {period.data && (
+          <>
+            <Evidence title="Dated simulation report" value={period.data} />
+            <Export name="shared-period" data={period.data} />
+          </>
+        )}
+      </Panel>
+    </>
+  )
+}
+function Selected({ id, steps }: { id: string; steps: Steps }) {
+  const read = useAccount(id, false),
+    offline = useReportOffline()
+  return (
+    <>
+      <Button onClick={() => void read.refetch()}>Refresh simulation</Button>
+      <Feedback error={read.error} busy={read.isFetching}>
+        {offline && "Offline. Earlier snapshot only."}
+      </Feedback>
+      {read.data && (
+        <Report
+          run={read.data}
           steps={steps}
-          blocked={offline || !!query.error || query.isFetching}
-          refresh={() => query.refetch()}
+          blocked={offline || !!read.error || read.isFetching}
         />
       )}
     </>
   )
 }
-export default function Shared({
-  builder,
-  id,
-  open,
-  back,
-  origin,
+export function Shared({
   active,
-  visit,
-  directory,
-  remember,
-  resume,
-}: Browse & {
-  builder?: VisitLink
-  id?: string
-  open: (id: string) => void
-  back: () => void
-  origin?: string
+  selected,
+  open,
+}: {
   active: boolean
-  visit: string
-  resume: () => void
+  selected?: string
+  open: (id: string) => void
 }) {
-  const filterInput = useRef<HTMLInputElement>(null)
-  const paging = usePage({ directory, remember }, active && !id ? visit : undefined)
-  const { text: reference, lookup, exactId: exact } = paging
-  const offline = useReportOffline()
-  const list = useList(paging.cursor, active && !id)
-  const wallets = walletSet(
-    list.data?.accounts.flatMap((r) => Object.values(r.members).map((m) => m.leader)) ?? []
-  )
-  const matches = list.data?.accounts.filter((row) =>
-    [
-      row.id,
-      row.mode === "joint_shadow_forward" ? "forward" : "replay",
-      ...Object.values(row.members).flatMap((member) => [member.name, member.leader]),
-    ].some((value) => value.toLowerCase().includes(lookup))
-  )
-  const state = useStart(active && !id)
-  const steps = useStepHistory()
+  const p = usePage(),
+    list = useList(p.cursor, active),
+    steps = useStepHistory()
   return (
-    <div hidden={!active} className="wrap-anywhere">
-      <ControlNotices activity={steps.activity} mode="Shared" visible={id} open={open} />
-      {state.pending && (!active || id) && !state.commit.isPending && (
-        <WorkspaceNotice>
-          <Alert>
-            Shared start unconfirmed · {state.pending.request.shared_account_id}
-            <Button onClick={resume}>Review shared start</Button>
-          </Alert>
-        </WorkspaceNotice>
-      )}
-      {Object.values(steps.unconfirmed).map(
-        (command) =>
-          (!active || command.shared_account_id !== id) && (
-            <WorkspaceNotice key={command.step_id}>
-              <Alert>
-                Replay step unconfirmed · {command.step_id} · Account {command.shared_account_id}
-                <Button onClick={() => open(command.shared_account_id)}>Review Replay step</Button>
-              </Alert>
-            </WorkspaceNotice>
-          )
-      )}
-      {active && id && (
-        <>
-          <Button variant="ghost" className="mb-3" onClick={back}>
-            <ArrowLeft aria-hidden className="rtl:-scale-x-100" />
-            Back to {origin ?? "shared accounts"}
-          </Button>
-          <Account key={id} id={id} steps={steps} verifiedStart={state.found === id} />
-        </>
-      )}
-      <div hidden={!!id}>
-        <div className="wtop">
-          <PageHeading title="Forward & Replay" count={matches?.length} />
-          <p className="mt-1 text-caption text-muted-foreground">
-            Shadow simulations · Two strategies share one cash balance. Independent runs stay
-            separate.
-          </p>
+    <>
+      <Title>Forward &amp; Replay</Title>
+      <div className="dataGrid">
+        <div>
+          <Start active={active} open={open} />
         </div>
-        <div className="wsplit formgrid">
-          <section className="wpanel @container grid gap-2 content-start text-sm">
-            <h2 className="flex items-center gap-2 min-h-12 text-base border-b">
-              <Layers aria-hidden className="size-4 text-primary" />
-              Shared accounts
-            </h2>
-            {active && !id && offline && (
-              <Alert>
-                Offline. Account states may be out of date. Reconnect to verify accounts and saved
-                drafts.
-              </Alert>
+        <div>
+          <Panel title="Shared accounts">
+            <Feedback error={list.error} busy={list.isFetching} retry={() => void list.refetch()} />
+            {list.data?.accounts.map((a) => (
+              <div className="wrow" key={a.id}>
+                <div className="wstack">
+                  <b>{pairName(a.members)}</b>
+                  <code>{a.id}</code>
+                  {Object.keys(a.members).map((id) => (
+                    <small key={id}>
+                      {a.members[id].name} · {memberSummary(a, id)}
+                    </small>
+                  ))}
+                </div>
+                <Button onClick={() => open(a.id)}>Open account</Button>
+              </div>
+            ))}
+            {p.cursor && <Button onClick={p.back}>Previous</Button>}
+            {list.data?.next_cursor && (
+              <Button onClick={() => p.more(list.data!.next_cursor!)}>Next</Button>
             )}
-            {!offline && list.data && (list.isFetching || list.isPaused || list.error) && (
-              <p role="status">
-                Last verified account states. Open a report to check current permissions.
-              </p>
-            )}
-            <form
-              className="flex items-end gap-2 flex-wrap"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (exact) open(lookup)
-              }}
-            >
-              <Field className="min-w-[min(100%,13rem)] flex-1">
-                <FieldLabel stacked>
-                  Shared account ID, name or wallet
-                  <Input
-                    ref={filterInput}
-                    name="account-reference"
-                    required
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="Try Forward or Replay…"
-                    value={reference}
-                    onChange={(e) => paging.filter(e.target.value)}
-                  />
-                </FieldLabel>
-              </Field>
-              <Button type="submit" variant="outline" disabled={!exact}>
-                Open account
-              </Button>
-              {(!!list.data?.accounts.length || !!list.data?.next_cursor) && (
-                <Button
-                  type="button"
-                  className="text-primary px-2"
-                  variant="ghost"
-                  onClick={() => document.getElementById("shared-start")?.focus()}
-                >
-                  <Plus aria-hidden /> New simulation
-                </Button>
-              )}
-            </form>
-            {list.error && (
-              <ReadFailure
-                error={list.error}
-                resultsId="shared-results"
-                retained={!!list.data}
-                pending={list.isFetching}
-                retry={() => list.refetch({ cancelRefetch: false })}
-              />
-            )}
-            <p
-              id="shared-results"
-              role="status"
-              tabIndex={-1}
-              className="bg-muted px-3 py-2 text-caption text-muted-foreground font-medium tabular-nums empty:hidden"
-            >
-              {list.isPending
-                ? "Reading accounts…"
-                : list.data
-                  ? `Page ${paging.page} · ${matches?.length} matching ${matches?.length === 1 ? "account" : "accounts"}`
-                  : "Accounts unavailable"}
-            </p>
-            {list.data && !list.error && !list.isFetching && !matches?.length && (
-              <EmptyPage
-                records={list.data.accounts.length}
-                page={paging.page}
-                next={list.data.next_cursor}
-                clear={() => {
-                  paging.filter("")
-                  filterInput.current?.focus()
-                }}
-                title="No shared accounts yet"
-              >
-                New Forward and Replay accounts will appear here.
-              </EmptyPage>
-            )}
-            {!!matches?.length && (
-              <ItemGroup className="gap-0 divide-y border-y">
-                {matches.map((row) => (
-                  <Item key={row.id}>
-                    <Button
-                      variant="plain"
-                      className="w-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 px-3 py-3 hover:bg-surface text-start font-normal focus-visible:-outline-offset-2"
-                      id={active && !id ? "row-" + row.id : undefined}
-                      onClick={() => open(row.id)}
-                    >
-                      <strong className="text-sm font-semibold">
-                        <span className="text-primary">
-                          {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"}
-                        </span>{" "}
-                        · {pairName(row.members)}
-                      </strong>
-                      <ChevronRight className="text-primary rtl:-scale-x-100" aria-hidden />
-                      <span className="col-span-full text-caption text-muted-foreground tabular-nums">
-                        {row.mode === "joint_shadow_forward" ? "Public trades" : "Recorded trades"}{" "}
-                        · Started {utc(row.start_ms)} ·{" "}
-                        {row.restore_hold
-                          ? "Restore hold"
-                          : row.supervised === null
-                            ? "Manual steps"
-                            : row.supervised
-                              ? "Monitoring requested"
-                              : "Monitoring off"}
-                      </span>
-                      {Object.entries(row.members).map(([key, member]) => (
-                        <span
-                          key={key}
-                          className="col-span-full grid gap-x-2 gap-y-1 @min-[26rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] text-caption text-body"
-                        >
-                          <span>
-                            {memberLabel(key, row.members)} ·{" "}
-                            <WalletReference wallets={wallets} address={member.leader} abbreviate />
-                          </span>
-                          <span
-                            className={
-                              "@min-[26rem]:text-end " +
-                              (row.interrupted?.[key] !== undefined || row.restore_hold
-                                ? "text-warning"
-                                : "")
-                            }
-                          >
-                            {memberSummary(row, key)}
-                          </span>
-                        </span>
-                      ))}
-                      <span className="col-span-full font-mono text-xs text-muted-foreground">
-                        {row.id}
-                      </span>
-                    </Button>
-                  </Item>
-                ))}
-              </ItemGroup>
-            )}
-            <Pages
-              resultsId="shared-results"
-              paging={paging}
-              next={list.data?.next_cursor}
-              labels={["Previous page", "Next page"]}
-            />
-          </section>
-          <div className="wpanel">
-            <Start
-              s={state}
-              open={open}
-              builder={
-                builder && (
-                  <a {...builder} className={buttonVariants()}>
-                    Open Builder
-                  </a>
-                )
-              }
-            />
-          </div>
+          </Panel>
+          {active && selected && <Selected key={selected} id={selected} steps={steps} />}
         </div>
       </div>
-    </div>
+    </>
   )
 }

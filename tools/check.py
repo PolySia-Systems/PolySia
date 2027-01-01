@@ -23,7 +23,7 @@ ROUTING = {p for p in GUIDANCE if p.startswith(".codex/")} | {"POLYSIA_EXECUTION
 ENTRY = {"docs/acceptance.md", "docs/project-state.md", "docs/architecture.md",
          "docs/recovery.md", "docs/technical-baseline.md",
          "docs/product-interaction-requirements.md", "POLYSIA_MASTER_PLAN.md", "README.md"}
-NOTICE = "frontend/LICENSE.shadcn.md"
+NOTICE = "frontend/scripts/notices.mjs"
 INCOMPLETE = "unknown, shared or removed input"
 NEEDS_TARGET = "installed browser evidence required"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
@@ -129,8 +129,8 @@ def browser_graph():
 
 
 ARCHITECTURE = ("root", *PYTHON, "tests", "test_architecture.py")
-UI_RULES = {"frontend/index.html", "frontend/.dependency-cruiser.mjs", "frontend/tsconfig.json",
-            "frontend/tsconfig.app.json", "frontend/tsconfig.substitution.json", "frontend/vite.config.ts",
+UI_RULES = {"frontend/index.html", "frontend/.dependency-cruiser.mjs", "frontend/.oxlintrc.json", "frontend/tsconfig.json",
+            "frontend/tsconfig.app.json", "frontend/vite.config.ts",
             "frontend/package.json", "frontend/package-lock.json", "frontend/tests/architecture.mjs"}
 
 
@@ -188,9 +188,9 @@ def plan(edits, python_graph, browser_graph):
     py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
     ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
     docs = {p for p in edits if p.lower().endswith(".md") and p != NOTICE}
-    other = edits - py - ui - docs - GUIDANCE - {NOTICE}
-    theme = "frontend/src/components/theme.css" in edits
-    other.discard("frontend/src/components/theme.css")
+    styles = {p for p in edits if p.startswith("frontend/src/") and p.endswith(".css")}
+    other = edits - py - ui - docs - GUIDANCE - styles - {NOTICE}
+    theme = bool(styles)
     if docs or NOTICE in edits:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
@@ -257,20 +257,11 @@ def plan(edits, python_graph, browser_graph):
             suites.append("lint")
         if any(p.startswith("frontend/src/") for p in ui):
             pending.add("application wiring and installed journeys")
-        component = "components.spec.ts"
-        browser = sorted(local - {component})
+        browser = sorted(local)
         required = ("frontend", NPM, "run", "required", "--")
         if uncovered:
             pending.add("unmapped browser consumer, controlled partition required")
             commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
-        elif component in local:
-            # One generation for both hosts. Fail on the minimal host before bundling.
-            commands.append(("frontend", NPM, "run", "contracts"))
-            commands.append((*required, "selected", component))
-            if browser or NOTICE in edits:
-                commands.append(("frontend", NPM, "run", "compile"))
-            else:
-                commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
         elif browser or NOTICE in edits:
             commands.append(("frontend", NPM, "run", "build"))
         else:
@@ -279,7 +270,6 @@ def plan(edits, python_graph, browser_graph):
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
     elif NOTICE in edits:
-        # scripts/notices.mjs includes this Markdown in the shipped bundle.
         commands.append(("frontend", NPM, "run", "build"))
         prepared = True
     # Resolve the package's native checks and prepare their shared inputs once.

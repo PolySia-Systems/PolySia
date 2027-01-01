@@ -1,455 +1,473 @@
-import { PageHeading } from "@/workspace/page-tools"
-import { TraderTiming } from "@/workspace/copy-progress"
-import { DraftReference } from "./ui/terms"
-import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
-import { RuleSummary } from "./ui/rules"
-import { formatDecimal } from "@/financial/decimal"
-import { utc } from "@/platform/format/time"
-import { useLayoutEffect, useRef, useState } from "react"
-import {
-  ArrowLeft,
-  Plus,
-  FlaskConical,
-  LockKeyhole,
-  FilePenLine,
-  Files,
-  Wallet,
-} from "lucide-react"
+import { useState } from "react"
+import { Button, Title, Panel, Field, Modal, Feedback, Pair } from "@/components/controls"
+import { Evidence } from "@/components/evidence"
+import { policies, sizes, type Sizing } from "@/domain/strategy"
 import type { Target } from "@/domain/target"
-import { Alert } from "@/components/ui/alert"
-import { focusHeading, useReviewFocus } from "@/components/controls"
-import { Button } from "@/components/ui/button"
-import { Identity, WalletAddress } from "@/financial/identity"
-import { WorkspaceNotice } from "@/workspace/shell"
-import { Workbench } from "@/features/builder/ui/workbench"
-import { Card } from "@/components/ui/card"
-import { SaveHistory } from "./ui/history"
-import { ActivationReview } from "./ui/activation"
-import { FundingReview } from "./ui/allocation"
-import { useActivation } from "./state/use-activation"
-import { exitLabel, sizeLabel } from "@/domain/strategy"
 import { useBuilder } from "./state/use-builder"
-
-export default function Builder({
-  active,
-  unavailable,
-  resume,
-  picks,
-  zone,
-  returnLabel,
-  onReturn,
-  discover,
-  reviewAccount,
-  openRun,
-}: {
-  active: boolean
-  unavailable: boolean
-  resume: () => void
-  picks?: Target
-  zone: string
-  returnLabel: string
-  onReturn: () => void
-  discover: (wallet?: string) => void
-  reviewAccount: (wallet: string, anchor: string) => void
-  openRun: (id: string) => void
-}) {
-  const action = useActivation()
-  const state = useBuilder(zone, picks, !!action.stage, discover, active)
-  const [expanded, expand] = useState("")
-  const review = useRef<HTMLDivElement>(null)
-  const title = useRef<HTMLHeadingElement>(null)
-  const inReview = useRef(false)
-  const fresh = useRef<HTMLAnchorElement>(null)
-  const focus = useReviewFocus(
-    action.review,
-    action.close,
-    state.readError ? "fresh-builder" : "saved-drafts",
-    !!state.readError
+import { useSaveHistory, type Saved } from "./state/use-save-history"
+import { useActivation } from "./state/use-activation"
+import { RulesEditor } from "./ui/rules"
+import { Allocation } from "./ui/allocation"
+export { Allocation }
+function History({ draft }: { draft: Saved }) {
+  const h = useSaveHistory(draft)
+  return (
+    <details>
+      <summary>Check a revision receipt</summary>
+      <Field
+        label="Saved revision"
+        value={h.revision}
+        onChange={(e) => {
+          h.choose(e.target.value)
+          h.show(undefined)
+        }}
+      />
+      <Button
+        disabled={
+          !/^[1-9]\d*$/.test(h.revision) || Number(h.revision) > draft.revision || h.check.isPending
+        }
+        onClick={() => void h.check.run(Number(h.revision))}
+      >
+        Check saved revision
+      </Button>
+      <Feedback error={h.check.error} busy={h.check.isPending} />
+      {h.proof && <Evidence title="Saved revision receipt" value={h.proof} />}
+    </details>
   )
-  useLayoutEffect(() => {
-    if (active && state.readError && inReview.current) focusHeading(fresh.current)
-  }, [active, state.readError])
-  useLayoutEffect(() => {
-    if (active)
-      title.current?.focus({
-        preventScroll: true,
-      })
-  }, [active])
-  useLayoutEffect(() => {
-    if (active && (action.stage || action.error)) review.current?.focus()
-  }, [active, action.stage, action.error])
-  if (!active) {
-    function inspect(id: string) {
-      resume()
-      requestAnimationFrame(() => document.getElementById(id)?.focus())
-    }
-    return (
-      <>
-        {action.stage?.kind === "unknown" && (
-          <WorkspaceNotice>
-            <Alert>
-              Shadow activation unconfirmed · {action.stage.intent.saved.id} · revision{" "}
-              {action.stage.intent.saved.revision}
-              <Button onClick={() => inspect("activation-answer")}>Review activation</Button>
-            </Alert>
-          </WorkspaceNotice>
-        )}
-        {state.effects.open.map(({ intent }) => (
-          <WorkspaceNotice key={intent.input.id}>
-            <Alert role="group" className="gap-1 px-3 py-2 mb-2">
-              <div className="flex-1 min-w-[min(100%,13rem)]">
-                <strong>Save unconfirmed · {intent.input.name}</strong>
-                <p className="text-caption">
-                  Draft {intent.input.id} · revision {intent.input.revision + 1}
-                </p>
-              </div>
-              <Button variant="outline" onClick={() => inspect("check-" + intent.input.id)}>
-                Review draft save
-              </Button>
-            </Alert>
-          </WorkspaceNotice>
-        ))}
-        {state.decisions.pending.map(({ value }) => (
-          <WorkspaceNotice key={value.address}>
-            <Alert>
-              Builder has a pending save · Budget evidence for {value.address}
-              <Button onClick={() => inspect("decision-" + value.address)}>
-                Review budget save
-              </Button>
-            </Alert>
-          </WorkspaceNotice>
-        ))}
-      </>
+}
+type Props = {
+  masked: boolean
+  active: boolean
+  zone: string
+  target?: Target
+  discover: () => void
+  independent: (id: string) => void
+  shared: () => void
+}
+export function Builder({ masked, active, zone, target, discover, independent, shared }: Props) {
+  const a = useActivation()
+  const s = a.stage
+  const b = useBuilder(zone, target, !!s, discover, active)
+  const { input, proposal } = b
+  const [fund, set] = useState(false)
+  const saved = b.current
+  const validSaved = saved && !b.different && !b.dirty && !b.uncertain && !b.readError && !b.busy
+  const stale =
+    s &&
+    !b.drafts.some(
+      (d) =>
+        d.id === s.intent.saved.id &&
+        d.revision === s.intent.saved.revision &&
+        d.terms_id === s.intent.saved.terms_id
     )
-  }
-  const invalidAmount = state.amounts.budget ? "budget" : state.amounts.entry ? "entry" : undefined
-  const draft = state.input
-  const comparing = state.request && !state.single && !state.exampleVisible && state.fixed
-  const checkPreview = !!(state.proposal || state.previewError || state.previewing)
-  const destination =
-    state.different || state.readError
-      ? "saved-drafts"
-      : (invalidAmount ?? (checkPreview ? "preview-answer" : "draft-name"))
   return (
     <>
-      <div className="wtop wrap-anywhere">
-        <div>
-          <PageHeading headingRef={title} title="Strategy Builder" />
-          {comparing ? (
-            <p className="mt-1 text-caption text-muted-foreground">
-              {state.addresses.length} {state.addresses.length === 1 ? "wallet" : "wallets"} ·
-              Simulated USD · Inactive drafts
-            </p>
-          ) : (
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-caption">
-              <strong>
-                <bdi>{draft.name.trim() || "Untitled draft"}</bdi>
-                {draft.revision ? " · r" + draft.revision : ""}
-              </strong>
-              <span className="text-muted-foreground">Inactive · Simulated USD</span>
-              {state.readError || state.different ? (
-                <strong className="text-warning">Saved version unverified</strong>
-              ) : (
-                state.dirty && <span className="text-warning">Unsaved edits</span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:[&>button]:flex-[1_1_6.5rem] @max-[36rem]:[&>button]:gap-1 @max-[36rem]:[&>button]:px-1">
-          {!comparing && (
-            <Button
-              variant="outline"
-              onClick={() => document.getElementById(destination)?.focus()}
-              disabled={state.locked && !checkPreview}
-            >
-              <FilePenLine aria-hidden />
-              {state.different || state.readError
-                ? "Check saved version"
-                : invalidAmount
-                  ? "Fix budget"
-                  : checkPreview
-                    ? "Review preview"
-                    : "Draft terms"}
+      <Title
+        tools={
+          <>
+            <Button icon="plus" disabled={b.locked} onClick={() => b.open()}>
+              New draft
             </Button>
-          )}
-          <Button
-            variant="ghost"
-            className="text-primary tabular-nums"
-            onClick={() => document.getElementById("saved-drafts")?.focus()}
-          >
-            <Files aria-hidden />
-            Saved drafts ({state.drafts.length})
-          </Button>
-          <Button variant="outline" onClick={onReturn}>
-            <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> {returnLabel}
-          </Button>
-        </div>
-      </div>
-      {unavailable && !state.single && (
-        <Alert>
-          The earlier selection is unavailable. Choose wallets in Discovery or select a saved
-          wallet.
-        </Alert>
-      )}
-      <Workbench
-        state={state}
-        liveReview={
-          state.receipt && (
-            <Button
-              className="my-2"
-              disabled={
-                state.busy ||
-                action.busy ||
-                !!action.stage ||
-                !!state.readError ||
-                state.different ||
-                state.dirty
-              }
-              onClick={(event) => focus.review(event.currentTarget, state.receipt!, true)}
-            >
-              Review Live copy
-            </Button>
-          )
-        }
-        timing={
-          active &&
-          state.input.address && (
-            <TraderTiming
-              leader={state.input.address}
-              draft={state.validRules ? state.input : null}
-            />
-          )
+            <Button onClick={shared}>Forward &amp; Replay</Button>
+          </>
         }
       >
-        {state.readError && (
-          <Alert>
-            Workspace refresh failed. Showing the last verified records. Current drafts and links
-            are unverified. Closing this tab loses unsaved edits. Keep it open while you{" "}
-            <a
-              id="fresh-builder"
-              ref={fresh}
-              href="?tool=builder"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              open Builder in a fresh tab
-            </a>{" "}
-            and review the saved version again.
-          </Alert>
-        )}
-        <div
-          role="group"
-          aria-label="Strategy review"
-          id="activation-answer"
-          ref={review}
-          tabIndex={-1}
-          className="empty:hidden col-span-full"
-          onFocusCapture={() => {
-            inReview.current = true
-          }}
-          onBlurCapture={(event) => {
-            if (event.relatedTarget) inReview.current = false
-          }}
+        Builder
+      </Title>
+      {target && (
+        <Panel
+          title={target.origin}
+          tools={
+            target.search ? (
+              <Button disabled={b.locked || b.dirty || b.uncertain} onClick={b.importSearch}>
+                Use budget search
+              </Button>
+            ) : undefined
+          }
         >
-          <ActivationReview
-            onKeyDown={focus.onKeyDown}
-            editor={state}
-            action={{ ...action, close: focus.cancel }}
-            reviewAccount={reviewAccount}
-            openRun={openRun}
-          />
-        </div>
-        <Card
-          as="section"
-          id="saved-drafts"
-          tabIndex={-1}
-          className="@container min-w-0 text-sm wrap-anywhere border-x-0 rounded-none shadow-none"
-        >
-          <div className="pt-2 pb-3">
-            <div className="flex flex-wrap items-center gap-2 justify-between">
-              <h2 className="flex items-center gap-2 text-base tabular-nums">
-                <Files className="size-4 text-primary" aria-hidden />
-                Saved drafts · {state.drafts.length}
-              </h2>
-              <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
-                <Plus data-icon="inline-start" /> New draft
+          {target.picks.map((p) => (
+            <div key={p.address} className="wrow">
+              <div className="wstack">
+                <code>{p.address}</code>
+                <small>
+                  {p.source} · {p.observed_at}
+                </small>
+              </div>
+              <Button
+                disabled={b.locked || !b.byAddress.has(p.address)}
+                onClick={() => b.change({ address: p.address })}
+              >
+                {b.byAddress.has(p.address) ? "Use this trader" : "Save standing first"}
               </Button>
             </div>
-            <p className="text-caption text-muted-foreground">
-              Choose a revision to edit or review. Shadow and Live require separate decisions.
-            </p>
-            <FundingReview drafts={[]} reviewAccount={reviewAccount} />
-          </div>
-          {!state.readError && !state.drafts.length && (
-            <p className="border-t p-4 text-muted-foreground">
-              Preview a draft and save it here to review Shadow or Live separately.
-            </p>
-          )}
-          <ItemGroup role="group" aria-label="Saved strategies" className="gap-0">
-            {state.drafts.map((d) => (
-              <Item
-                key={d.id}
-                role="group"
-                aria-label={[
-                  d.name,
-                  "revision " + d.revision,
-                  state.byAddress.get(d.address)?.name,
-                  d.address,
-                  d.id,
-                ].join(" · ")}
-                className="grid border-t px-3 pt-4 pb-2 hover:bg-surface focus-within:bg-surface"
+          ))}
+        </Panel>
+      )}
+      <div className="dataGrid">
+        <Panel
+          title={input.revision ? "Edit revision " + input.revision : "New strategy"}
+          tools={<span className="wtag">{b.dirty ? "Unsaved changes" : "Inactive draft"}</span>}
+        >
+          <code>{input.id}</code>
+          <fieldset className="draftFields" disabled={b.locked} aria-label="Strategy terms">
+            <Field
+              label="Strategy name"
+              value={input.name}
+              maxLength={80}
+              {...b.text.field((name) => b.change({ name }))}
+            />
+            <label className="wstack">
+              Saved Predictions trader
+              <select
+                className="wselect"
+                value={input.address}
+                onChange={(e) => b.change({ address: e.target.value })}
               >
-                <ItemContent className="gap-2">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
-                    <div className="min-w-0 grid gap-1">
-                      <h3>
-                        {d.name}{" "}
-                        <span className="text-caption font-normal text-muted-foreground">
-                          · revision {d.revision}
-                        </span>
-                      </h3>
-                      <Identity
-                        compact
-                        nameOnly={state.needsReference(d)}
-                        row={
-                          state.byAddress.get(d.address) ?? { name: d.address, address: d.address }
-                        }
-                      />
-                    </div>
-                    <div className="text-end @max-[19rem]:text-start">
-                      <strong className="text-lg tracking-tight tabular-nums">
-                        {formatDecimal(d.budget_usd)} USD
-                      </strong>
-                      <p className="text-caption text-muted-foreground">Draft budget</p>
-                    </div>
-                  </div>
-                  {state.needsReference(d) && (
-                    <div className="text-caption text-muted-foreground">
-                      <WalletAddress address={d.address} wallets={state.identities} />
-                      <DraftReference id={d.id} />
-                    </div>
-                  )}
-                  <p>
-                    {sizeLabel(d.sizing)} · Max {formatDecimal(d.entry_usd)} USD per buy
-                  </p>
-                  <p className="text-caption text-muted-foreground">{exitLabel(d)}</p>
-                  <RuleSummary value={d.rules} />
-                </ItemContent>
-                <ItemActions className="grid grid-cols-2 @max-[19rem]:grid-cols-1">
-                  <Button
-                    variant="outline"
-                    className="px-2"
-                    disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                    onClick={(event) => focus.review(event.currentTarget, d)}
-                  >
-                    <FlaskConical className="text-primary" aria-hidden /> Review Shadow
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="px-2"
-                    disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                    onClick={(event) => focus.review(event.currentTarget, d, true)}
-                  >
-                    <LockKeyhole className="text-warning" aria-hidden /> Review for Live
-                  </Button>
-                </ItemActions>
-                <ItemActions className="flex-wrap items-start">
-                  <Button
-                    variant="ghost"
-                    className="px-1 text-primary"
-                    disabled={state.busy}
-                    onClick={() => state.open(d)}
-                  >
-                    <FilePenLine aria-hidden /> Reopen
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="px-1 text-muted-foreground"
-                    disabled={state.busy}
-                    onClick={() => state.open(d, true)}
-                  >
-                    Duplicate
-                  </Button>
-                  <SaveHistory draft={d} identified={state.needsReference(d)} />
-                </ItemActions>
-                <div className="min-w-0 empty:hidden">
-                  {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
-                    <div key={r.run_id} className="grid gap-1 my-1">
-                      <Button
-                        id={"linked-" + r.run_id}
-                        variant="ghost"
-                        className="justify-self-start whitespace-normal text-start"
-                        onClick={() => openRun(r.run_id)}
-                      >
-                        View Shadow · revision {r.draft_revision} · {r.source}
-                      </Button>
-                      {expanded === d.id && (
-                        <p className="text-caption text-muted-foreground">
-                          {r.name} · {utc(r.start_ms)} · <bdi>{r.address}</bdi> · Run {r.run_id}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                  {state.links[d.id]?.length > 1 && (
-                    <Button
-                      variant="outline"
-                      aria-expanded={expanded === d.id}
-                      onClick={() => expand(expanded === d.id ? "" : d.id)}
-                    >
-                      {expanded === d.id
-                        ? "Show latest only"
-                        : "All linked runs (" + state.links[d.id].length + ")"}
-                    </Button>
-                  )}
-                </div>
-              </Item>
-            ))}
-          </ItemGroup>
-        </Card>
-        <Card as="section" className="min-w-0 text-sm border-x-0 rounded-none shadow-none">
-          <div className="pt-2 pb-3">
-            <h2
-              className="text-base flex items-center gap-2 min-h-target"
-              id="saved-wallets"
-              tabIndex={-1}
-            >
-              <Wallet className="size-4 text-primary shrink-0" aria-hidden /> Saved Predictions
-              wallets
-            </h2>
-            <p className="text-caption text-muted-foreground">
-              Select one wallet as the source for this draft.
-            </p>
-          </div>
-          {state.wallets
-            .filter((w) => w.visible)
-            .map((w) => (
-              <div
-                key={w.address}
-                role="group"
-                aria-label={"Saved wallet · " + state.identities.name(w)}
-                className="flex flex-wrap gap-2 items-center justify-between px-4 py-2 border-t hover:bg-surface focus-within:bg-surface"
-              >
-                <Identity compact row={w} wallets={state.identities} />
-                <Button
-                  aria-description={state.identities.name(w)}
-                  variant="outline"
-                  disabled={state.locked}
-                  onClick={() => {
-                    state.change({ address: w.address })
-                    document.getElementById("draft-name")?.focus()
+                <option value="">Choose a saved trader</option>
+                {b.wallets.map((w) => (
+                  <option value={w.address} key={w.address}>
+                    {w.name} · {w.address}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {b.selected ? (
+              <code>{input.address}</code>
+            ) : (
+              <Button onClick={discover}>Find and save a trader</Button>
+            )}
+            <div className="wflex">
+              <Field
+                label="Debit limit"
+                unit="USD"
+                inputMode="decimal"
+                value={input.budget_usd}
+                onChange={(e) => b.change({ budget_usd: e.target.value })}
+              />
+              <Field
+                label="Per entry"
+                unit="USD"
+                inputMode="decimal"
+                value={input.entry_usd}
+                onChange={(e) => b.change({ entry_usd: e.target.value })}
+              />
+            </div>
+            <div className="wflex">
+              <label>
+                Size{" "}
+                <select
+                  className="wselect"
+                  value={input.sizing?.mode ?? "fixed"}
+                  onChange={(e) => {
+                    const mode = e.target.value as Sizing["mode"]
+                    b.change({
+                      sizing:
+                        mode === "fixed"
+                          ? undefined
+                          : mode === "percentage"
+                            ? { mode, percent: b.percentage }
+                            : { mode },
+                    })
                   }}
                 >
-                  Use wallet
+                  {Object.entries(sizes).map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Exit{" "}
+                <select
+                  className="wselect"
+                  value={input.policy}
+                  onChange={(e) => b.change({ policy: e.target.value as typeof input.policy })}
+                >
+                  {Object.entries(policies).map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {input.sizing?.mode === "percentage" && (
+              <Field
+                label="Trader shares"
+                unit="%"
+                value={b.percentage}
+                onChange={(e) =>
+                  b.change({ sizing: { mode: "percentage", percent: e.target.value } })
+                }
+              />
+            )}
+          </fieldset>
+          <Feedback error={b.readError || b.previewError || b.effects.error} busy={b.busy}>
+            {b.text.warning ||
+              b.amounts.budget ||
+              b.amounts.entry ||
+              (!b.validSize
+                ? "Check the share percentage."
+                : b.different
+                  ? "Saved terms changed. Reopen this revision."
+                  : b.message)}
+          </Feedback>
+          <div className="wflex">
+            <Button
+              className="btn primary"
+              disabled={
+                !b.selected ||
+                !input.name.trim() ||
+                !b.plan ||
+                b.locked ||
+                !b.validSize ||
+                !b.validRules ||
+                b.different ||
+                !!proposal ||
+                b.uncertain
+              }
+              onClick={() => void b.preview()}
+            >
+              Preview
+            </Button>
+            <Button
+              onClick={() => void b.assess()}
+              disabled={!b.fixed || !b.addresses.length || !b.plan || b.locked || b.different}
+            >
+              Check budget
+            </Button>
+            <Button onClick={() => b.showExample(!b.exampleVisible)}>Entry illustration</Button>
+          </div>
+          <fieldset className="draftFields" disabled={b.locked} aria-label="Strategy rules">
+            <RulesEditor builder={b} />
+          </fieldset>
+          {b.exampleVisible && (
+            <>
+              <Feedback
+                busy={b.example.isFetching}
+                error={b.example.error}
+                retry={() => void b.example.refetch()}
+              />
+              {b.example.data && (
+                <Evidence title="Illustrative entry · No order" value={b.example.data} />
+              )}
+            </>
+          )}
+        </Panel>
+        <div>
+          <Panel title="Review and save">
+            <p>Preview grants zero debit. Saving does not start monitoring.</p>
+            {proposal && (
+              <>
+                <Pair label="Trader">{proposal.input.address}</Pair>
+                <Pair label="Budget">{proposal.input.budget_usd} USD</Pair>
+                <Pair label="Per entry">{proposal.input.entry_usd} USD</Pair>
+                <Pair label="Exit policy">{policies[proposal.input.policy]}</Pair>
+                {"preview" in proposal && <p>{proposal.preview}</p>}
+                <Evidence title="Exact draft terms" value={proposal.input} />
+                {"timing" in proposal && <Evidence title="Timing" value={proposal.timing} />}
+                {proposal.review !== undefined && (
+                  <Button disabled={!b.canSave} onClick={() => void b.submit()}>
+                    Save inactive draft
+                  </Button>
+                )}
+              </>
+            )}
+            {b.effects.resolution && <p role="status">{b.effects.resolution.message}</p>}
+            {b.effects.open.map((record) => (
+              <div key={record.intent.input.id} role="alert">
+                Save unconfirmed · {record.intent.input.id}
+                <Button disabled={b.busy} onClick={() => void b.effects.recheck(record)}>
+                  Check saved draft
                 </Button>
               </div>
             ))}
-          {!state.wallets.some((w) => w.visible) && (
-            <p className="border-t p-4 text-muted-foreground">
-              Save a wallet’s ranking in Discovery.
+            {b.receipt && (
+              <Pair label="Verified revision">
+                {b.receipt.revision} · {b.receipt.id}
+              </Pair>
+            )}
+            <Feedback error={b.assessError || b.decisions.error || a.error} busy={a.busy} />
+            {b.assessment && (
+              <Pair label="Checked budget">
+                {b.assessment.budget_usd} USD · {b.assessment.entry_usd} USD per entry
+              </Pair>
+            )}
+            {b.assessment?.results.map((row) => (
+              <div key={row.address} className="wrow">
+                <div className="wstack">
+                  <code>{row.address}</code>
+                  <b>{row.reason}</b>
+                  {b.decisions.status?.value.address === row.address &&
+                    b.decisions.status.value.assessment === b.assessment && (
+                      <p role="status">{b.decisions.status.message}</p>
+                    )}
+                  <Evidence value={row} />
+                </div>
+                {b.byAddress.has(row.address) && (
+                  <Button
+                    disabled={
+                      !!b.retained(row.address) ||
+                      b.locked ||
+                      !!b.assessError ||
+                      !row.observation_id ||
+                      b.decisions.blocked(row.address)
+                    }
+                    onClick={() => void b.retain(row.address)}
+                  >
+                    Save decision
+                  </Button>
+                )}
+              </div>
+            ))}
+            {b.decisions.pending.map((p) => (
+              <div key={p.value.address} role="alert">
+                Unconfirmed decision for {p.value.address} · {p.value.assessment.budget_usd} USD
+                <Button disabled={b.decisions.busy} onClick={() => void b.decisions.check(p)}>
+                  Check original decision
+                </Button>
+                {p.retry && !p.conflict && (
+                  <Button disabled={b.decisions.busy} onClick={() => void b.decisions.retry(p)}>
+                    Retry same decision
+                  </Button>
+                )}
+              </div>
+            ))}
+            {validSaved && (
+              <>
+                <div className="wflex">
+                  <Button onClick={() => void a.review(saved)}>Review Shadow</Button>
+                  <Button disabled={masked} onClick={() => void a.review(saved, true)}>
+                    Review Live eligibility
+                  </Button>
+                  <Button disabled={masked} onClick={() => set(!fund)}>
+                    Copy budget
+                  </Button>
+                </div>
+                {b.links[saved.id]?.map((l) => (
+                  <Button key={l.run_id} onClick={() => independent(l.run_id)}>
+                    Open {l.run_id}
+                  </Button>
+                ))}
+              </>
+            )}
+          </Panel>
+          <Panel title="Saved strategies">
+            {!b.drafts.length && <p>No saved strategies.</p>}
+            {b.drafts.map((d) => (
+              <div className="wrow" key={d.id}>
+                <div className="wstack">
+                  <b>
+                    {d.name} · Revision {d.revision}
+                  </b>
+                  <code>{d.id}</code>
+                  <code>{d.address}</code>
+                  <small>
+                    {d.budget_usd} USD · {d.entry_usd} USD per entry
+                  </small>
+                  <History draft={d} />
+                </div>
+                <div className="wflex">
+                  <Button disabled={b.locked} onClick={() => b.open(d)}>
+                    Edit
+                  </Button>
+                  <Button disabled={b.locked} onClick={() => b.open(d, true)}>
+                    Duplicate
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </Panel>
+        </div>
+      </div>
+      {active && !masked && fund && validSaved && (
+        <Allocation
+          key={saved.id + ":" + saved.revision}
+          saved={saved}
+          drafts={b.drafts}
+          suggested={a.funding}
+        />
+      )}
+      {active && b.discard && (
+        <Modal
+          title="Discard unsaved draft?"
+          close={b.keep}
+          actions={
+            <>
+              <Button onClick={b.keep}>Keep editing</Button>
+              <Button onClick={b.discardChanges}>Discard changes</Button>
+            </>
+          }
+        >
+          You are editing {input.name || input.id}.
+        </Modal>
+      )}
+      {active && s && (!masked || s.kind !== "live") && (
+        <Modal
+          title={s.kind === "live" ? "Live eligibility" : "Independent Shadow"}
+          close={() => {
+            if (!a.busy) a.close()
+          }}
+          wide
+        >
+          <Pair label="Draft">
+            {s.intent.saved.id} · Revision {s.intent.saved.revision}
+          </Pair>
+          <Pair label="Leader">{s.intent.saved.address}</Pair>
+          <Pair label="Simulated budget">{s.intent.saved.budget_usd} USD</Pair>
+          <Pair label="Per entry">{s.intent.saved.entry_usd} USD</Pair>
+          <p>Creating or finding a run does not start monitoring. No real funds are used.</p>
+          <Feedback error={a.error} busy={a.busy}>
+            {stale ? "This revision changed. Reopen the current draft." : ""}
+          </Feedback>
+          {s.kind === "live" && (
+            <>
+              <Evidence title="Account and current holds" value={s.intent.preview} />
+              <Button
+                disabled={stale}
+                onClick={() => {
+                  a.selectFunding(s.intent.existingWallet)
+                  set(true)
+                  a.close()
+                }}
+              >
+                Review account budget
+              </Button>
+              <Button onClick={a.tryShadow}>Review Shadow instead</Button>
+            </>
+          )}
+          {s.kind === "review" && (
+            <Button disabled={stale || a.busy} onClick={() => void a.proceed()}>
+              Create or find Shadow run
+            </Button>
+          )}
+          {s.kind === "unknown" && (
+            <p role="alert">
+              Creation unconfirmed.{" "}
+              <Button onClick={() => void a.proceed()}>Check original run</Button>
             </p>
           )}
-        </Card>
-      </Workbench>
+          {s.kind === "found" && (
+            <>
+              <p>
+                {s.interrupted
+                  ? "Matching run found. Request attribution unknown."
+                  : "Verified Shadow run."}
+              </p>
+              <code>{s.report.run}</code>
+              <Button
+                onClick={() => {
+                  a.close()
+                  independent(s.report.run)
+                }}
+              >
+                Open Independent
+              </Button>
+            </>
+          )}
+        </Modal>
+      )}
     </>
   )
 }

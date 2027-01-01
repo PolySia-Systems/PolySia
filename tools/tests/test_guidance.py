@@ -29,17 +29,17 @@ class Guidance(unittest.TestCase):
     def test_ui_guidance_resolves_from_the_checkout_and_nested_tasks(self):
         entries = {"PRODUCT.md", "DESIGN.md"}
         policy = "docs/capabilities.md"
-        example = "frontend/src/features/builder/ui/copy-size.tsx"
+        example = "frontend/src/domain/amounts.ts"
         self.assertLessEqual(entries | {policy}, self.tracked)
         required = {
             "AGENTS.md": entries | {policy + "#ui-skill-policy"},
             "PRODUCT.md": {"docs/architecture.md#decision-rights", "docs/project-state.md",
                            "docs/product-interaction-requirements.md#visual-language",
                            "docs/product-interaction-requirements.md#required-check"},
-            "DESIGN.md": {policy + "#ui-skill-policy", example, "frontend/src/components/theme.css",
+            "DESIGN.md": {policy + "#ui-skill-policy", example, "frontend/index.html",
                           "docs/architecture.md#composable-ui-architecture",
                           "docs/product-interaction-requirements.md#shadow-decision",
-                          "frontend/tests/shadow.installed.spec.ts"},
+                          "frontend/tests/check-browser.mjs"},
             policy: {"../PRODUCT.md", "../DESIGN.md", "../" + example,
                      "architecture.md#composable-ui-architecture",
                      "product-interaction-requirements.md#required-check",

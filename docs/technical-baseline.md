@@ -11,7 +11,7 @@ Lockfiles, images and source own exact versions; this file records selected comp
 | Polymarket reads | Pinned official unified SDK development build for public discovery, wallet identity and public observation | [Python lock](../uv.lock) |
 | Workspace storage | PostgreSQL 19 for fresh installations, peer authentication over a local Unix socket | [Database image](../compose.yaml), [dump client](../Dockerfile), [schema](../polysia/storage_schema.py), [archive contract](../polysia/backup_contract.py) |
 | Native host qualification | Node and npm for native checks; PowerShell 7 (`pwsh`) on the test host for the disconnected Windows launcher test | [Host toolchain](../tests/host/package.json), [Launcher test](../tools/tests/test_candidate_install.py), [Repository check](../.github/workflows/ci.yml) |
-| Graphical build and tests | Locked React / Vite / Base UI application, Playwright Chromium, axe, Oxlint, dependency-cruiser with SWC and PostCSS | [Manifest](../frontend/package.json), [lock](../frontend/package-lock.json), [build](../Dockerfile), [provenance](acceptance.md#discovery-foundation) |
+| Graphical build and tests | Vite entry, React state hooks, Playwright Chromium, Oxlint and dependency-cruiser with SWC | [Manifest](../frontend/package.json), [lock](../frontend/package-lock.json), [build](../Dockerfile), [provenance](acceptance.md#discovery-foundation) |
 
 ## Compatibility constraints
 

@@ -118,9 +118,6 @@ def sample():
             return result
         return load
 
-    def appearance(request: Request):
-        return lambda: palette(request)
-    app.dependency_overrides[web.appearance] = appearance
     app.dependency_overrides[research.snapshot] = snapshot
     app.dependency_overrides[research.rankings] = rankings
     return app

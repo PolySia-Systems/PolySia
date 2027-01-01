@@ -91,19 +91,18 @@ export function useRankings(
     buyerInspected:
       !!result && openedBuyer?.board === result && openedBuyer.address === active?.address,
     page: buyerSource ? { ...defaultScope("all"), cursor: undefined } : page,
-    inspect(row: Board["rows"][number], trigger: HTMLButtonElement, metric?: FieldId) {
+    inspect(row: Board["rows"][number], metric?: FieldId) {
       if (result) {
         setSubject(row.address)
         setOpenedBuyer({ board: result, address: row.address, metric })
       }
-      route.inspect(row, trigger, !!result)
+      route.inspect(row, !!result)
     },
     step(row: Board["rows"][number]) {
       if (result) {
         setSubject(row.address)
         setOpenedBuyer({ board: result, address: row.address, metric: openedBuyer?.metric })
-      }
-      route.step(row, !!result)
+      } else route.highlight(row)
     },
     highlight: result ? (row: Board["rows"][number]) => setSubject(row.address) : highlight,
     discovery,

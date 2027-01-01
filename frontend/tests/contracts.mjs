@@ -249,6 +249,64 @@ test("wire identities, status variants and independently owned representations s
   }
 })
 
+test("manual order eligibility follows the current mandate, settled lots and unresolved effects", async () => {
+  const server = await controlledServer()
+  try {
+    const { orderEligibility } = await server.ssrLoadModule(
+      "/src/features/wallets/state/order-eligibility.ts"
+    )
+    const purchase = {
+      status: "closed",
+      intent: "buy",
+      origin: "manual",
+      mandate: "current",
+      asset: "outcome",
+      unit: "pUSD",
+      fills: [
+        { kind: "settled", quantity: "1.000001" },
+        { kind: "void", quantity: "23" },
+      ],
+    }
+    const sale = {
+      status: "closed",
+      opening: "buy",
+      intent: "sell",
+      fills: [{ kind: "settled", quantity: "1" }],
+    }
+    const book = {
+      ready: true,
+      manual_sales: true,
+      mandate: "current",
+      assets: ["outcome"],
+      records: [purchase, sale],
+    }
+    const read = (changes = {}, unknown = "") =>
+      orderEligibility({ ...book, ...changes }, unknown, "", "buy")
+    assert.equal(read().canIncrease, true)
+    assert.equal(read().canSell, true)
+    assert.equal(read({ restriction: "entries_paused" }).canIncrease, false)
+    assert.equal(read({ restriction: "entries_paused" }).canSell, true)
+    for (const decision of [
+      read({}, null),
+      read({}, "missing"),
+      read({ ready: false }),
+      read({ stopped: true }),
+      read({ restriction: "halted" }),
+      read({ receipt_only: true }),
+      read({ records: [purchase, { ...sale, status: "reserved" }] }),
+    ]) {
+      assert.equal(decision.canSell, false)
+      assert.equal(decision.canIncrease, false)
+    }
+    assert.equal(read({ mandate: "other" }).canSell, false)
+    assert.equal(read({ manual_sales: false }).canSell, false)
+    const exhausted = { ...sale, fills: [{ kind: "settled", quantity: "1.000001" }] }
+    assert.equal(read({ records: [purchase, exhausted] }).canSell, false)
+  } finally {
+    await server.close()
+  }
+})
+
 test("manual sale requires the original opening and a fee bound distinct from buy spend", () => {
   const common = {
     id: "509e002b-9801-4834-88fc-1b58b3b560be",
@@ -1301,6 +1359,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       daily: Array(14).fill("250000"),
     }
     phase = "window boundaries"
+    const { comparisonPlot, differenceText, simulationDetail } = await server.ssrLoadModule(
+      "/src/features/discovery/state/series.ts"
+    )
     const showWindows = (patch = {}, duration = false, period = 14, common = {}) => {
       const copies = [
         { ...closed, ...common },
@@ -1318,6 +1379,14 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       const report = {
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
+      }
+      if (duration === "plot" || duration === "omit") {
+        return comparisonPlot(
+          group.map((row, i) => ({ row: { ...row, name: ["North", "South"][i] }, board: report })),
+          { results: new Map() },
+          { plot: "copy", omit: duration === "omit" },
+          false
+        )
       }
       if (duration === "basis") {
         assert.equal(simulationBasis(report, [], false).label, "Unavailable")
@@ -1399,6 +1468,119 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(showWindows({ interrupted: true }, true), undefined)
     assert.equal(showWindows()?.[0].total, "3.50")
     assert.equal(showWindows()?.[1].without, "3.25")
+    const pair = { daily: closed.daily.with(7, "500000") }
+    const display = simulationDetail({
+      net: 10n ** 18n,
+      days: [{ gap: "Observation gap" }, { net: -1n, postings: [{ fee: "0.001" }] }],
+      markets: { recent: { entries: [{ net: 0n }] } },
+    })
+    assert.equal(display.net, "1.00 simulated USD")
+    assert.equal(display.days[0].gap, "Observation gap")
+    assert.equal(display.days[1].net, "-0.000000000000000001 simulated USD")
+    assert.equal(display.days[1].postings[0].fee, "0.001 simulated USD")
+    assert.equal(display.markets.recent.entries[0].net, "0.00 simulated USD")
+    const original = showWindows(pair, "plot")
+    const omitted = showWindows(pair, "omit")
+    assert.equal(original.dates.length, 15)
+    const linkedPicks = board.rows.map((row, i) => ({
+      row: { ...row, name: ["North", "South"][i] },
+      board: simulated,
+    }))
+    const { comparisonGroup } = await server.ssrLoadModule(
+      "/src/features/discovery/state/collection.ts"
+    )
+    const pageScope = { family: "predictions", category: "overall", sort: "pnl", period: "week" }
+    const groupDetail = (buyers, period, plot = "copy") =>
+      comparisonGroup(
+        linkedPicks.map((p) => ({
+          ...p,
+          board: {
+            ...p.board,
+            ...pageScope,
+            source: "Public observations",
+            discovery: buyers ? simulated.discovery : undefined,
+          },
+        })),
+        pageScope,
+        period,
+        { plot, omit: true }
+      )
+    for (const period of [14, 30, 90, "full"]) {
+      const buyerView = groupDetail(true, period)
+      assert.ok(
+        buyerView.detail.includes("Table · " + (period === "full" ? "Full replay" : period + "D"))
+      )
+      assert.match(
+        buyerView.detail,
+        /Requested chart · 14 completed UTC days · Exclude each best day/
+      )
+      assert.match(buyerView.detail, /Picks only/)
+      assert.doesNotMatch(buyerView.detail, /Copy results/)
+      const rankingView = groupDetail(false, period)
+      assert.equal(rankingView.period, undefined)
+      assert.doesNotMatch(rankingView.detail, /Table ·|Full replay|30D|90D/)
+    }
+    assert.doesNotMatch(groupDetail(true, 30, "leader").detail, /best day|14 completed/)
+    const dates = { from: original.dates[1], through: original.dates[14] }
+    const { LinkedDays } = await server.ssrLoadModule("/src/features/discovery/ui/compare.tsx")
+    const { createElement } = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const partial = renderToStaticMarkup(
+      createElement(LinkedDays, {
+        pair: {
+          dates,
+          left: { gap: "Interrupted", days: [{ date: dates.from, net: -1n }] },
+          right: { days: [{ date: dates.through, net: 10n ** 18n }] },
+        },
+        picks: linkedPicks,
+        blocked: false,
+      })
+    )
+    for (const part of [
+      dates.from,
+      dates.through,
+      "Interrupted",
+      "No verified total",
+      "-0.000000000000000001 simulated USD",
+      "1.00 simulated USD",
+    ])
+      assert.ok(partial.includes(part))
+    assert.ok(!partial.includes("1000000000000000000"))
+    const linkedPair = {
+      dates,
+      compatible: true,
+      results: new Map(
+        original.lines.map((l, i) => [board.rows[i].address, { daily_copy: { series: l.daily } }])
+      ),
+    }
+    const plot = (picks, source = linkedPair) =>
+      comparisonPlot(picks, source, { plot: "copy", omit: false }, false)
+    assert.equal(plot(linkedPicks).dates[1], dates.from)
+    for (const family of ["perps", "combos"])
+      assert.equal(
+        plot(linkedPicks.map((p) => ({ ...p, board: { ...p.board, family } }))),
+        undefined
+      )
+    assert.equal(plot(linkedPicks, { ...linkedPair, compatible: false }), undefined)
+    assert.equal(
+      plot(linkedPicks, { ...linkedPair, dates: { ...dates, through: dates.from } }),
+      undefined
+    )
+    assert.deepEqual(
+      original.lines.map((line) => differenceText(line.values.at(-1))),
+      ["3.50", "3.75"]
+    )
+    assert.deepEqual(
+      omitted.lines.map((line) => line.omitted),
+      [0, 7]
+    )
+    assert.deepEqual(
+      omitted.lines.map((line) => differenceText(line.values.at(-1))),
+      ["3.25", "3.25"]
+    )
+    assert.equal(showWindows({ capital: "1" }, "plot"), undefined)
+    assert.equal(showWindows({ run: closed.run }, "omit"), undefined)
+    assert.equal(showWindows({ daily: closed.daily.with(7, null) }, "omit"), undefined)
     for (const patch of [
       { capital: "1" },
       { run: closed.run },

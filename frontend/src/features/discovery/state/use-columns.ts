@@ -33,7 +33,7 @@ export function useColumns(
   recorded: boolean,
   board?: Board
 ) {
-  const pair = useFollowerPair(addresses)
+  const pair = useFollowerPair(addresses, board?.family)
   const retained = [
     useRetainedHistory(active),
     useRetainedHistory(addresses[0]),
@@ -115,8 +115,7 @@ export function useColumns(
   const blocked = !now || disputedPreferences(client)
   const change = (input: TableLayout) => editor.change({ ...editor.input, key: layoutKey(input) })
   function close() {
-    if (editor.busy || editor.pending) return
-    editor.reset()
+    if (!editor.busy && !editor.pending) editor.reset()
     setOpen(false)
   }
   return {
@@ -149,6 +148,7 @@ export function useColumns(
     change,
     close,
     refresh: () => records.refetch(),
+    reopen: () => setOpen(true),
     customize(visibleLayout: TableLayout) {
       if (!editor.dirty) change(visibleLayout)
       setOpen(true)

@@ -32,5 +32,8 @@ export function useReport(id: string, dates?: Interval, enabled = true) {
         ? 30000
         : false,
   })
-  return { query, lastVerified: useVerifiedReport(id, query.data) }
+  return {
+    query,
+    lastVerified: useVerifiedReport(JSON.stringify([id, dates?.from, dates?.through]), query.data),
+  }
 }

@@ -10,6 +10,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { refused, useAction } from "@/platform/workspace/action"
 import { ApprovalReference, refreshAttention } from "@/platform/workspace/use-directory"
+import { orderEligibility } from "./order-eligibility"
 import * as api from "../data/orders"
 export type { Subject, OrderTerms } from "../data/orders"
 const id = () => crypto.randomUUID()
@@ -82,7 +83,8 @@ export function useOrders(subject: api.Subject) {
     book?.manual,
     book?.manual_sales,
     book?.assets,
-    book?.records.length,
+    book?.records.map((r) => [r.intent, r.status, r.opening, r.fills]),
+    book?.lots,
     unknown,
     !!read.error,
   ])
@@ -104,8 +106,37 @@ export function useOrders(subject: api.Subject) {
         input.asset === (asset || book.assets[0]))
       ? approved
       : undefined
+  const eligibility =
+    book && !read.error ? orderEligibility(book, unknown, asset, opening) : undefined
+  function permitted(instruction: api.OrderRequest["instruction"]) {
+    if (!book || !eligibility) return false
+    if ("draft" in instruction)
+      return (
+        eligibility.canIncrease &&
+        !book.automatic &&
+        book.members.some(
+          (m) => m.draft === instruction.draft && m.terms === instruction.terms && !m.held
+        )
+      )
+    if (
+      !book.manual ||
+      instruction.wallet !== subject.wallet ||
+      instruction.asset !== eligibility.selected ||
+      !size ||
+      !price ||
+      !maximum ||
+      instruction.nominal !== size ||
+      instruction.limit !== price
+    )
+      return false
+    return "opening" in instruction
+      ? eligibility.canSell &&
+          instruction.opening === opening &&
+          instruction.maximum_fee === maximum
+      : eligibility.canIncrease && !opening && instruction.maximum === maximum
+  }
   const review = useAction(async (instruction: api.OrderRequest["instruction"]) => {
-    if (!book || !key || reference.current(key) !== "")
+    if (!book || !key || reference.current(key) !== "" || !permitted(instruction))
       throw new Error("Check the original approval before reviewing another order.")
     setRetired("")
     discard()
@@ -120,7 +151,45 @@ export function useOrders(subject: api.Subject) {
     if (pending === generation.current) show({ context, result })
   })
   const commit = useAction(async (command: Parameters<typeof api.commit>[0]) => {
-    if ("body" in command && command !== proposal) throw new Error("Review changed.")
+    if (!book || read.error) throw new Error("Order evidence unavailable.")
+    if ("body" in command) {
+      if (
+        command !== proposal ||
+        review.isPending ||
+        command.body.mandate !== book.mandate ||
+        !permitted(command.body.instruction) ||
+        book.members.some((member) => member.draft === command.result.member && member.held)
+      )
+        throw new Error("Review changed.")
+    } else {
+      const current = command.subject
+      if (
+        current.wallet !== subject.wallet ||
+        current.session !== subject.session ||
+        current.revision !== subject.revision ||
+        current.lifetime !== subject.lifetime ||
+        command.mandate !== book.mandate
+      )
+        throw new Error("Account changed.")
+      if (command.action === "retire") {
+        if (!unknown || command.intent !== unknown || resolved) throw new Error("Intent changed.")
+      } else if (command.action === "cancel" || command.action === "reconcile") {
+        const row = book.records.find((r) => r.intent === command.intent)
+        if (
+          !row ||
+          (command.action === "cancel"
+            ? book.receipt_only ||
+              command.control !== book.revision ||
+              row.status !== "reserved" ||
+              row.unit !== "pUSD"
+            : ["reserved", "withheld"].includes(row.status) ||
+              command.resolves !== row.disputed_report?.reference)
+        )
+          throw new Error("Check the original order.")
+      } else if (book.stopped || book.receipt_only || command.revision !== book.revision) {
+        throw new Error("Check the current mandate.")
+      }
+    }
     discard()
     const intent = "body" in command ? command.body.intent : ""
     if (intent && (!key || !reference.begin(key, intent)))
@@ -165,6 +234,7 @@ export function useOrders(subject: api.Subject) {
     discard,
     unknown,
     retired,
+    eligibility: commit.isPending || review.isPending ? undefined : eligibility,
     denied: !unknown && refused(commit.error),
     hold: api.orderHold(review.error),
     book,

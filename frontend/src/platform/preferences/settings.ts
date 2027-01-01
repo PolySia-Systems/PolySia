@@ -1,4 +1,3 @@
-import { applyAppearance } from "./appearance"
 import { useCallback, useLayoutEffect, useState, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -12,51 +11,52 @@ import {
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
 export function usePreferences(compact = false) {
   const full = useQuery({ ...workspaceQuery, enabled: !compact })
-  const narrow = useQuery({ ...preferencesQuery, enabled: compact })
+  const narrow = useQuery({ ...preferencesQuery, enabled: compact || full.isError })
   const current =
     narrow.data && (!full.data || narrow.data.revision > full.data.revision)
       ? narrow.data
       : full.data
   const result = compact ? narrow : full
-  return { ...result, data: current && displayPreferences(current) }
+  return {
+    ...result,
+    data: current && displayPreferences(current),
+    recovery: !full.isSuccess && (full.isError || narrow.isFetched || narrow.isFetching),
+    independentSettings: narrow.isSuccess,
+    retrySettings: narrow.refetch,
+  }
 }
 
-function tabAppearance(): Appearance | undefined {
-  return (document.documentElement.dataset.appearance as Appearance) || undefined
-}
-
+// Keep the tab override independent of the renderer.
 export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]) {
-  const [shown, show] = useState(
-    document.documentElement.classList.contains("dark") ? ("dark" as const) : ("light" as const)
-  )
-  const [override, setOverride] = useState(tabAppearance)
-  const workspace =
-    data?.appearance ??
-    (document.documentElement.dataset.workspaceAppearance as Appearance | undefined) ??
-    "system"
-  const value = override ?? workspace
+  const key = "polysia.appearance"
+  const [override, setOverride] = useState<Appearance | undefined>(() => {
+    try {
+      const choice = sessionStorage.getItem(key)
+      if (choice === "light" || choice === "dark" || choice === "system") return choice
+    } catch {
+      /* Storage may be disabled. */
+    }
+  })
+  const value = override ?? data?.appearance ?? "system"
+  const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
-    const update = () => {
-      applyAppearance(value)
-      show(document.documentElement.classList.contains("dark") ? "dark" : "light")
-    }
+    const update = () => setDark(media.matches)
     update()
-    if (value === "system") {
-      media.addEventListener("change", update)
-      return () => media.removeEventListener("change", update)
-    }
-  }, [value])
+    media.addEventListener("change", update)
+    return () => media.removeEventListener("change", update)
+  }, [])
   return {
     override,
-    shown,
-    change: (mode: Appearance | "workspace") => {
-      applyAppearance(mode, true)
-      if (mode === "workspace")
-        applyAppearance(
-          data?.appearance ?? document.documentElement.dataset.workspaceAppearance ?? "system"
-        )
-      setOverride(mode === "workspace" ? undefined : mode)
+    shown: value === "system" ? (dark ? ("dark" as const) : ("light" as const)) : value,
+    change: (choice: Appearance | "workspace") => {
+      setOverride(choice === "workspace" ? undefined : choice)
+      try {
+        if (choice === "workspace") sessionStorage.removeItem(key)
+        else sessionStorage.setItem(key, choice)
+      } catch {
+        /* The in-memory choice still applies. */
+      }
     },
   }
 }

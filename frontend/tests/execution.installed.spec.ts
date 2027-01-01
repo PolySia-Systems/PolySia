@@ -1,51 +1,57 @@
-import { test, expect, type Page } from "@playwright/test"
+import { test, expect } from "./owner.ts"
+import type { Page } from "@playwright/test"
+import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 
-test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
+async function enter(page: Page, fixture: string) {
+  await page.goto("/")
+  const field = page.getByLabel("Two-minute owner code")
+  await field.waitFor()
+  const [installation, token] = execFileSync(
+    "docker",
+    ["exec", fixture, "python", "-m", "polysia.api.owner", "issue"],
+    { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] }
+  )
+    .trim()
+    .split(" ")
+  if (
+    !/^[a-f0-9]{16}$/.test(token) ||
+    !installation ||
+    (await page.locator("#curtain p b").textContent()) !== installation.slice(-8)
+  )
+    throw Error("QA console and dialog do not match")
+  await field.fill(token)
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
+  return installation
+}
+
+test("isolated approvals preserve one dispatch, corrected sales, stopped recovery and closed-browser copy across three mandates", async ({
   page,
 }) => {
-  test.setTimeout(480000)
-  const button = (name: string) => page.getByRole("button", { name, exact: true })
-  const desk = page.getByRole("region", { name: "Account orders" })
-  const requests: string[] = []
-  await page.setViewportSize({ width: 1280, height: 720 })
-  async function enter(first = false) {
-    await page.context().clearCookies()
-    await page.goto("/")
-    const code = page.getByLabel("One-time owner code")
-    await code.waitFor()
-    const [, token] = execFileSync(
-      "docker",
-      ["exec", process.env.POLYSIA_TEST_FIXTURE!, "python", "-m", "polysia.api.owner", "issue"],
-      { encoding: "utf8", timeout: 20000 }
-    )
-      .trim()
-      .split(" ")
-    await code.fill(token)
-    await button("Sign in").click()
-    await page.getByRole("button", { name: /^Action center/ }).click()
-    await page
-      .getByRole("dialog", { name: "Action center" })
-      .getByRole("button", { name: "Account overview", exact: true })
-      .click()
-    const overview = page.getByRole("region", { name: "Owner overview" })
-    await expect(overview).toContainText("No installation hold")
-    if (first)
-      await expect(overview).toContainText("Account access and outstanding orders unverified")
-    await page.getByRole("link", { name: "Accounts", exact: true }).click()
-    await button("Check account access").click()
-    if (!first) await button("Harbor 1").click()
-    await expect(desk).toBeVisible()
-  }
+  test.setTimeout(720000)
   const fixture = process.env.POLYSIA_TEST_FIXTURE!
   const project = process.env.POLYSIA_TEST_PROJECT!
-  const image = execFileSync("docker", ["inspect", "-f", "{{.Image}}", fixture], {
-    encoding: "utf8",
-  }).trim()
-  expect(image).toMatch(/^sha256:[0-9a-f]{64}$/)
-  const statement = page.getByRole("region", { name: "Account statement" })
-  const capture = process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
-  const mark = (name: string) => execFileSync("docker", ["exec", fixture, "touch", "/tmp/" + name])
+  const revision = process.env.POLYSIA_TEST_REVISION!
+  expect(fixture).toMatch(/^[a-f0-9]{64}$/)
+  expect(project).toBe("polysia-recovery-qa-" + revision.slice(0, 12))
+  const inspect = (name: string) =>
+    execFileSync(
+      "docker",
+      ["inspect", "-f", '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}}', name],
+      { encoding: "utf8" }
+    ).trim()
+  const [image, owner] = inspect(fixture).split(" ")
+  expect(owner).toBe(project)
+  expect(image).toMatch(/^sha256:[a-f0-9]{64}$/)
+  expect(inspect(project + "-app-1")).toBe(image + " " + owner)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const confirm = async (action: string) => {
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("Mandate")
+    await button("Confirm " + action).click()
+    await expect(dialog).toHaveCount(0)
+  }
   function deliver(variant: string, identity?: string) {
     // Reuse only the installed image, read-only socket and fixtures. The
     // process creating the synthetic signature has no network interface.
@@ -118,356 +124,263 @@ assert ready.read_text() == intent`,
     )
     return result as { intent: string; wallet: string }
   }
-  await enter(true)
+
+  const requests: string[] = []
+  await page.setViewportSize({ width: 1280, height: 720 })
+  // The synthetic receiver uses the fixed market interval in tests.test_strategy_policy.
+  // Keep browser time ticking inside that interval. Server approval checks stay intact.
+  await page.clock.install({ time: new Date(1797336000000 + 240000) })
+  await enter(page, fixture)
+  await expect(page.getByText("Orders and commitments", { exact: true })).toBeVisible()
+  const desk = page
+    .locator("section.wpanel")
+    .filter({ has: page.getByRole("heading", { name: "Orders and commitments", exact: true }) })
+  await expect(desk).toContainText("isolated")
   await expect(desk.getByRole("article")).toHaveCount(0)
-  const approve = button("Approve order")
-  const review = button("Review manual buy")
   await page.getByLabel("Nominal shares").fill("4")
-  await page.getByLabel("Limit per share").fill("0.50")
-  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
-  await cap.fill("2.02")
+  await page.getByLabel("Limit price").fill("0.50")
+  const limit = page.getByLabel("Maximum debit")
+  await limit.fill("2.00")
+  const review = button("Review purchase")
+  const approve = button("Approve purchase · isolated")
+  const rejected = page.waitForResponse((r) => r.url().endsWith("/api/order-review"))
   await review.click()
+  expect((await rejected).status()).toBeGreaterThanOrEqual(400)
+  await expect(desk.getByRole("alert").first()).toBeVisible()
+  await expect(approve).toHaveCount(0)
+  await limit.fill("2.02")
+  await review.click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText(/Nominal size4(?:\.0+)? shares/)
+  await expect(dialog).toContainText(/Signed spend2(?:\.0+)? pUSD/)
+  await expect(dialog).toContainText(/Limit0\.50* pUSD\/share/)
   await expect(approve).toBeEnabled()
-  await cap.fill("2.00")
+  await button("Discard review").click()
   await expect(approve).toHaveCount(0)
   await review.click()
-  await expect(page.getByText(/Review refused/)).toBeVisible()
-  await cap.fill("2.02")
-  await review.click()
-  await expect(desk).toContainText("Signed spend 2.")
-  const lost = Promise.withResolvers<void>()
+  const lost = Promise.withResolvers<string>()
   await page.route("**/api/order-approve", async (route) => {
     const intent = route.request().postDataJSON().intent
     requests.push(intent)
-    const result = await route.fetch({ maxRetries: 0 })
-    expect(result.status()).toBe(200)
-    expect((await result.json()).records[0].intent).toBe(intent)
+    if (requests.length > 1) return route.abort()
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    expect((await response.json()).records[0].intent).toBe(intent)
     await route.abort("connectionreset")
-    lost.resolve()
+    lost.resolve(intent)
   })
   await approve.click()
-  await lost.promise
-  const bought = deliver("manual", requests[0])
-  expect(bought.intent).toBe(requests[0])
-  await expect(desk.getByRole("article")).toContainText(requests[0], { timeout: 15000 })
-  await expect(desk).toContainText("Order status unknown", { timeout: 15000 })
-  await expect(desk.getByRole("article")).toContainText(bought.wallet)
-  await expect(desk).toContainText(/Reserved 2\.020* pUSD/)
-  await button("Pause account increases").click()
-  await expect(desk).toContainText("Account increases paused")
-  await button("Check order status").click()
-  await expect(desk).toContainText("settled · 2 shares")
-  await expect(desk).toContainText("Cost 1.005000 pUSD")
-  await expect(desk).not.toContainText("Do not resend")
-  if (capture) {
-    const article = desk.getByRole("article")
-    await article.screenshot({
-      path: test.info().outputPath("manual.png"),
-      mask: [article.locator("code"), article.locator("p").filter({ hasText: /Wallet 0x/ })],
-      maskColor: "#d5dde5",
-    })
-  }
-  await expect(desk).toContainText(/closed · Reserved 0/)
-  await desk.getByText("Decision timing and price", { exact: true }).click()
-  await expect(desk).toContainText("The exact outbound time is unknown")
-  await expect(desk).toContainText(/Posted 2(?:\.0+)? shares · Weighted price 0\.5/)
-  await expect(desk).toContainText(/Fees 0\.005/)
+  const id = await lost.promise
+  const bought = deliver("manual", id)
+  expect(bought.intent).toBe(id)
+  const article = desk.getByRole("article").filter({ hasText: id })
+  await expect(article).toContainText(bought.wallet, { timeout: 15000 })
+  await expect(article).toContainText("Do not resend", { timeout: 15000 })
+  await expect(article).toContainText(/Reserved2\.020* pUSD/)
   await expect(review).toBeDisabled()
-  await button("Stop account").click()
-  await expect(desk).toContainText("Account stopped")
+  await button("Pause entries").click()
+  await confirm("pause")
+  await expect(desk).toContainText("Paused")
+  await button("Reconcile receipt").click()
+  await confirm("reconcile")
+  await expect(article).toContainText(/Settled · 2(?:\.0+)? shares/)
+  await expect(article).toContainText(/Cost1\.0050* pUSD/)
+  await expect(article).toContainText(/Fee0\.0050* pUSD/)
+  await expect(article).toContainText(/Reserved0(?:\.0+)? pUSD/)
+  await expect(article).toContainText("closed")
+  await expect(article).not.toContainText("Do not resend")
+  await button("Stop mandate").click()
+  await confirm("stop")
+  await expect(desk).toContainText("Stopped")
   await expect(desk.getByRole("article")).toHaveCount(1)
-  expect(requests).toHaveLength(1)
-
-  await button("Activity").click()
-  await page.getByRole("combobox", { name: "Statement section" }).click()
-  await page.getByRole("option", { name: "Signer trades" }).click()
-  await statement.getByText(/Manual · See receipt/).click()
-  await expect(statement).toContainText("Settled fee 0.00500 pUSD")
-  await expect(statement).toContainText(bought.intent)
-  await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
-    "Origin unknown"
-  )
-
-  let partialSale = ""
-  for (const variant of ["S3", "S5"]) {
-    const sale = deliver(variant)
-    if (variant === "S5") partialSale = sale.intent
-    await expect(page.getByText("Choose an account to see its private readings.")).toBeVisible({
-      timeout: 15000,
-    })
-    await button("Harbor 1").click()
-    const article = desk.getByRole("article").filter({ hasText: sale.intent })
-    await expect(article).toContainText("Order status unknown")
-    await expect(article).toContainText(/Keep 10(?:\.0+)? shares set aside/)
-    await expect(article).toContainText("Estimated taker fee 0.084000 pUSD")
-    await expect(article).toContainText("0.020000 simulated USD")
-    await expect(article).not.toContainText("Reserved 0 pUSD")
-    await expect(page.getByText(/10(?:\.0+)? shares in sale/)).toBeVisible()
-    const check = article.getByRole("button", { name: "Check order status" })
-    if (variant === "S5") {
-      await button("Activity").click()
-      await expect(statement).toContainText("4 matching records")
-      await expect(statement).toContainText("Totals unavailable")
-      await button("Orders").click()
-    }
-    await page
-      .getByRole("listitem")
-      .filter({ hasText: sale.intent })
-      .getByRole("button", {
-        name: "View order receipt",
-      })
-      .press("Enter")
-    await expect(article).toBeFocused()
-    await expect(article.getByRole("heading")).toBeInViewport()
-    await expect(article).toContainText("No real funds · Wallet")
-    await expect(check).toBeInViewport()
-    if (variant === "S5") {
-      if (capture)
-        await article.screenshot({
-          path: test.info().outputPath("interrupted.png"),
-          mask: [article.locator("code")],
-          maskColor: "#d5dde5",
-        })
-    }
-    await page.keyboard.press("Tab")
-    await expect(article.getByRole("button", { name: "Decision timing and price" })).toBeFocused()
-    await page.keyboard.press("Tab")
-    await expect(check).toBeFocused()
-    await page.keyboard.press("Enter")
-    await expect(article).toContainText(
-      variant === "S5" ? "Net proceeds 3.124850" : "Net proceeds 3.930740"
+  expect(requests).toEqual([id])
+  const invoke = (...args: string[]) =>
+    execFileSync("docker", ["exec", fixture, "python", "-c", ...args], {
+      encoding: "utf8",
+      timeout: 30000,
+    }).trim()
+  const mark = (name: string) =>
+    invoke(
+      'import sys;from pathlib import Path;Path("/tmp/"+sys.argv[1]).touch(exist_ok=False)',
+      name
     )
-    await expect(article).not.toContainText("Do not resend")
-    await expect(check).toBeFocused()
-    await check.click()
-    await expect(article.getByText(/settled ·/)).toHaveCount(1)
-    if (variant === "S3") {
-      mark("correct-sale")
-      await check.click()
-      await expect(article).toContainText("Unresolved report", { timeout: 10000 })
-      await expect(article).toContainText("Net proceeds 3.930740")
-      await article
-        .getByRole("button", { name: "Recheck dispute and apply verified correction" })
-        .click()
-      await expect(article).toContainText("Net proceeds 3.930670")
-      await expect(article).not.toContainText("Unresolved report")
-      await check.click()
-      await expect(article.getByText(/settled ·/)).toHaveCount(1)
-      continue
-    }
-    await expect(article).toContainText(/Matched 8 of 10(?:\.0+)? shares · Cancelled 2 · Sold 8/)
-    await expect(article).toContainText("2 shares remained in inventory at closure.")
-    await expect(check).toBeEnabled()
-    if (capture)
-      await article.screenshot({
-        path: test.info().outputPath("recovered.png"),
-        mask: [article.locator("code")],
-        maskColor: "#d5dde5",
-      })
-    for (const width of [1024, 600, 320, 600, 1280]) {
-      await page.setViewportSize({ width, height: 720 })
-      await expect(article).toBeVisible()
-      if (width === 320) {
-        await expect(check).toBeInViewport()
-        for (const size of ["200%", ""]) {
-          await page.evaluate((value) => (document.documentElement.style.fontSize = value), size)
-          await expect(check).toBeFocused()
-          await expect(check).toBeInViewport()
-          await expect(article).toContainText("Net proceeds 3.124850")
-        }
-      }
-      expect(await article.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-    }
-    mark("complete-history")
-    await button("Activity").click()
-    await expect(statement).toContainText("Reached the end of the wallet feed.", {
-      timeout: 100000,
-    })
-    await expect(statement).toContainText("5 matching records")
-    await expect(statement).not.toContainText("Totals unavailable")
-    await page.getByRole("combobox", { name: "Statement section" }).click()
-    await page.getByRole("option", { name: "Signer trades" }).click()
-    await statement.getByText(/Manual · See receipt/).click()
-    await expect(statement).toContainText("Settled fee 0.13515 pUSD")
-    await expect(statement).toContainText(sale.intent)
+  const statement = page
+    .locator("section.wpanel")
+    .filter({ has: page.getByRole("heading", { name: "Wallet statement", exact: true }) })
+  const chooseAccount = async () => {
+    await button("Check account access").click()
+    await expect(button("Select account")).toHaveCount(1)
+    await button("Select account").click()
+    await expect(statement).toBeVisible()
+  }
+  async function inspectTrade(intent: string, fee: RegExp, origin: string) {
+    await page.getByLabel("Statement section").selectOption("trades")
+    const row = statement.getByRole("listitem").filter({ hasText: intent })
+    await expect(row).toContainText(origin + " · settled fee")
+    await expect(row).toContainText(fee)
     await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
       "Origin unknown"
     )
+    await row.getByRole("button", { name: "View order receipt" }).press("Enter")
+    await expect(desk.getByRole("article").filter({ hasText: intent })).toBeFocused()
+  }
+  if (!(await statement.isVisible())) await chooseAccount()
+  await inspectTrade(bought.intent, /0\.0050* pUSD/, "Manual")
+  let partial = ""
+  for (const variant of ["S3", "S5"]) {
+    const sale = deliver(variant)
+    if (variant === "S5") partial = sale.intent
+    await chooseAccount()
+    const receipt = desk.getByRole("article").filter({ hasText: sale.intent })
+    await expect(receipt).toContainText("Do not resend")
+    await expect(receipt).toContainText(/Keep up to 10(?:\.0+)? shares/)
+    await expect(receipt).not.toContainText("Reserved0")
+    await expect(receipt).toContainText("Estimated taker fee0.084000 pUSD")
+    await expect(receipt).toContainText("0.020000 simulated USD")
+    if (variant === "S5") {
+      await expect(statement).toContainText("4 matching records")
+      await expect(statement).toContainText("Totals unavailable")
+    }
+    const reconcile = async (action = "Reconcile receipt", conflict = false) => {
+      const control = receipt.getByRole("button", { name: action, exact: true })
+      await expect(control).toBeEnabled()
+      const response = page.waitForResponse((r) => r.url().endsWith("/api/order-control"))
+      await control.press("Enter")
+      await confirm("reconcile")
+      const status = (await response).status()
+      if (conflict) expect([409, 503]).toContain(status)
+      else expect(status).toBe(200)
+    }
+    await reconcile()
+    const net = variant === "S5" ? "3.124850" : "3.930740"
+    await expect(receipt).toContainText("Net proceeds" + net + " pUSD")
+    await expect(receipt).not.toContainText("Do not resend")
+    await reconcile()
+    await expect(receipt.getByText(/^Settled ·/)).toHaveCount(1)
+    if (variant === "S3") {
+      mark("correct-sale")
+      await reconcile("Reconcile receipt", true)
+      await expect(receipt).toContainText("Unresolved report")
+      await expect(receipt).toContainText("Net proceeds3.930740")
+      await reconcile("Recheck and apply verified correction")
+      await expect(receipt).toContainText("Net proceeds3.930670")
+      await expect(receipt).not.toContainText("Unresolved report")
+      await reconcile()
+      await expect(receipt.getByText(/^Settled ·/)).toHaveCount(1)
+    } else {
+      await expect(receipt).toContainText(/8 of 10(?:\.0+)? shares settled · 2 shares unsold/)
+      mark("complete-history")
+      await button("Refresh activity").click()
+      await expect(statement).toContainText("5 matching records", { timeout: 30000 })
+      await expect(statement).toContainText("End of feed.", { timeout: 100000 })
+      await expect(statement).not.toContainText("Totals unavailable")
+      await inspectTrade(sale.intent, /0\.135150* pUSD/, "Manual")
+    }
   }
   mark("offer-copy")
   const readMember = () =>
-    execFileSync(
-      "docker",
-      [
-        "exec",
-        fixture,
-        "python",
-        "-c",
-        'from pathlib import Path; p=Path("/tmp/member"); print(p.read_text() if p.exists() else "")',
-      ],
-      { encoding: "utf8" }
-    ).trim()
-  await expect.poll(readMember, { timeout: 15000 }).toMatch(/^[a-f0-9-]{36}$/)
+    invoke(
+      'from pathlib import Path; p=Path("/tmp/member"); print(p.read_text() if p.exists() else "")'
+    )
+  await expect.poll(readMember).toMatch(/^[a-f0-9-]{36}$/)
   const member = readMember()
   await page.getByRole("link", { name: "Builder", exact: true }).click()
-  // The Builder shares the funding review entry point. Only an isolated offer exists.
   await page
-    .getByRole("group", { name: new RegExp(member) })
-    .getByText("Review for Live")
+    .locator("div.wrow")
+    .filter({ hasText: member })
+    .getByRole("button", { name: "Edit", exact: true })
     .click()
-  await button("Check funding accounts").click()
-  await page.getByRole("combobox", { name: "Funding account" }).click()
-  await page.getByRole("option", { name: /Harbor 1/ }).click()
-  await page.getByLabel("Total fee limit · pUSD").fill("0.50")
-  await page.getByRole("checkbox", { name: /Copy new signals automatically.*Isolated/ }).check()
-  await button("Review combined allocation").click()
-  const mandate = page.getByRole("region", { name: "Order mandate" })
-  await expect(mandate).toContainText("Isolated execution · No real funds")
-  await expect(mandate).toContainText("Allow copy buys of asset 8090")
-  await button("Confirm automatic copy").press("Enter")
-  await expect(page.getByRole("region", { name: "Accepted mandate" })).toContainText(
-    "Automatic copy · Copy only"
+  await button("Copy budget").click()
+  const wallet = page.getByLabel("Trading wallet", { exact: false }).filter({ visible: true })
+  await expect(wallet.locator("option")).toHaveCount(2)
+  await wallet.selectOption({ index: 1 })
+  await page.getByLabel("Fee limit").fill("0.50")
+  await page.getByLabel("Automatic copy within reviewed limits").check()
+  await button("Review exact terms").click()
+  const approved = button("Confirm disconnected mandate")
+  await expect(approved).toBeDisabled()
+  await expect(page.getByText("Isolated · No real funds", { exact: true })).toBeVisible()
+  await expect(page.locator(".wpair").filter({ hasText: "Asset8090" })).toBeVisible()
+  await page.getByLabel(/I reviewed this wallet/).check()
+  await approved.press("Enter")
+  await expect(page.locator(".wpair").filter({ hasText: "Recorded scope" })).toContainText(
+    /Automatic copy · 12(?:\.0+)? pUSD/
   )
   const copied = deliver("copy", member)
-  const firstCopyBook = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/orders") &&
-      response.request().postDataJSON().wallet === copied.wallet,
-    { timeout: 18000 }
-  )
   await page.getByRole("link", { name: "Accounts", exact: true }).click()
-  await expect(button("Hide account details")).toHaveAttribute("aria-expanded", "true")
-  await button("Harbor 1").click()
-  const response = await firstCopyBook
-  expect(response.status()).toBe(200)
-  const snapshot = await response.json()
-  expect(snapshot.subject.wallet).toBe(copied.wallet)
-  expect(
-    snapshot.records.filter((row: { intent: string }) => row.intent === copied.intent)
-  ).toHaveLength(1)
+  await chooseAccount()
   const copy = desk.getByRole("article").filter({ hasText: copied.intent })
-  await expect(copy).toContainText("Copy · Buy outcome 1 · Asset 8090")
   await expect(copy).toContainText(copied.wallet)
-  await expect(copy).toContainText("Signed spend 5.00 pUSD")
-  await expect(copy).toContainText("Order status unknown")
-  await expect(copy).toContainText(/Reserved 5\.050* pUSD/)
-  const checkCopy = copy.getByRole("button", { name: "Check order status" })
-  const updated = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/account-section") &&
-      response.request().postDataJSON().wallet === copied.wallet &&
-      response.request().postDataJSON().section === "history" &&
-      response.ok(),
-    { timeout: 10000 }
-  )
-  await checkCopy.press("Enter")
-  await updated
-  await expect(checkCopy).toBeFocused()
-  await expect(copy).toContainText("Cost 5.025000 pUSD")
-  await expect(copy).toContainText(/closed · Reserved 0/)
+  await expect(copy).toContainText("copy · " + member)
+  await expect(copy).toContainText(/Signed spend5(?:\.0+)? pUSD/)
+  await expect(copy).toContainText(/Reserved5\.050* pUSD/)
+  await expect(copy).toContainText("Do not resend")
+  await copy.getByRole("button", { name: "Reconcile receipt" }).click()
+  await confirm("reconcile")
+  await expect(copy).toContainText("Cost5.025000 pUSD")
+  await expect(copy).toContainText(/Reserved0(?:\.0+)? pUSD/)
   await expect(copy).not.toContainText("Do not resend")
-  if (capture) {
-    await copy.screenshot({
-      path: test.info().outputPath("copy.png"),
-      mask: [copy.locator("code"), copy.locator("p").filter({ hasText: /Leader 0x|Wallet 0x/ })],
-      maskColor: "#d5dde5",
-    })
-  }
-  await button("Activity").click()
-  await page.getByRole("combobox", { name: "Statement section" }).click()
-  await page.getByRole("option", { name: "Signer trades" }).click()
-  await statement.getByText(/Copy · See receipt/).click()
-  await expect(statement).toContainText("Settled fee 0.02500 pUSD")
-  await expect(statement).toContainText(copied.intent)
-  await expect(statement).toContainText("Strategy " + member + " · revision 1")
-  await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
-    "Origin unknown"
-  )
+  await inspectTrade(copied.intent, /0\.0250* pUSD/, "Copy")
   for (const [variant, intent, posted] of [
-    ["copy", copied.intent, "Cost 5.025000 pUSD"],
-    ["manual", bought.intent, "Cost 1.005000 pUSD"],
-    ["S5", partialSale, "Net proceeds 3.124850"],
+    ["copy", copied.intent, "Cost5.025000 pUSD"],
+    ["manual", bought.intent, "Cost1.005000 pUSD"],
+    ["S5", partial, "Net proceeds3.124850 pUSD"],
   ]) {
-    execFileSync("docker", [
-      "exec",
-      fixture,
-      "python",
-      "-c",
-      'import sys; from pathlib import Path; Path("/tmp/reopen").write_text(sys.argv[1])',
-      variant,
-    ])
+    invoke(
+      "import sys;from pathlib import Path;Path('/tmp/reopen').write_text(sys.argv[1])",
+      variant
+    )
     execFileSync("docker", ["restart", fixture], { timeout: 30000 })
     await expect
-      .poll(
-        async () => {
-          const health = await page.request.get("/health").catch(() => undefined)
-          return health?.ok()
-        },
-        { timeout: 25000 }
-      )
+      .poll(async () => (await page.request.get("/health").catch(() => undefined))?.ok(), {
+        timeout: 25000,
+      })
       .toBe(true)
-    await enter()
-    const article = desk.getByRole("article").filter({ hasText: intent })
-    await expect(article).toContainText(posted)
-    await expect(article).not.toContainText("Order status unknown")
-    await expect(article.getByText(/settled ·/)).toHaveCount(1)
+    await enter(page, fixture)
+    await chooseAccount()
+    const original = desk.getByRole("article").filter({ hasText: intent })
+    await expect(original).toContainText(posted)
+    await expect(original).not.toContainText("Do not resend")
+    await expect(original.getByText(/^Settled ·/)).toHaveCount(1)
   }
-  const restored = execFileSync(
-    "docker",
-    [
-      "exec",
-      fixture,
-      "python",
-      "-c",
-      "from tests.installed_orders import verify_receipts; verify_receipts()",
-    ],
-    { encoding: "utf8", timeout: 30000 }
-  )
+  const restored = invoke("from tests.installed_orders import verify_receipts; verify_receipts()")
   expect(restored).toContain("manual one restored posting 2 .005 1.005000 " + bought.intent)
   expect(restored).toContain("S3 one restored posting 10 .16933 3.930670")
-  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850 " + partialSale)
+  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850 " + partial)
   expect(restored).toContain("copy one restored posting 10 .025 5.025000 " + copied.intent)
   await expect(statement).toHaveCount(0, { timeout: 15000 })
   await expect(desk).toHaveCount(0)
-  await expect(page.getByText(/Settled fee 0.13515/)).toHaveCount(0)
-  expect(requests).toHaveLength(1)
+
+  expect(requests).toEqual([id])
+  await page.clock.setSystemTime(new Date())
   await ownerLifecycle(page, fixture, image, project)
 })
-
 async function ownerLifecycle(initial: Page, fixture: string, image: string, project: string) {
   const docker = (...args: string[]) =>
-    execFileSync("docker", args, { encoding: "utf8", timeout: 30000 }).trim()
+    execFileSync("docker", args, { encoding: "utf8", timeout: 35000 }).trim()
+  const run = (source: string, ...args: string[]) =>
+    docker("exec", fixture, "python", "-c", source, ...args)
   const root = "/run/polysia-orders/writer"
-  const mounts = JSON.parse(docker("inspect", "-f", "{{json .Mounts}}", fixture)) as {
-    Destination: string
-    Name: string
-    RW: boolean
-  }[]
-  const runtime = mounts.find((m) => m.Destination === root)
-  expect(runtime?.Name).toBe(project + "_order-runtime")
-  expect(runtime?.RW).toBe(false)
-  const control = (name: string, mode: string) =>
-    docker(
-      "exec",
-      fixture,
-      "python",
-      "-c",
-      "import sys; from pathlib import Path; Path('/tmp/'+sys.argv[1]).write_text(sys.argv[2])",
+  const runtime = JSON.parse(docker("inspect", "-f", "{{json .Mounts}}", fixture)).find(
+    (m: { Destination: string }) => m.Destination === root
+  )
+  expect(runtime.Name).toBe(project + "_order-runtime")
+  expect(runtime.RW).toBe(false)
+  const control = (name: string, value: string) =>
+    run(
+      "import sys;from pathlib import Path;Path('/tmp/'+sys.argv[1]).write_text(sys.argv[2])",
       name,
-      mode
+      value
     )
-  function read(name: string, suffix = ".json") {
-    const raw = docker(
-      "exec",
-      fixture,
-      "python",
-      "-c",
-      "import sys; from pathlib import Path; r=Path(sys.argv[1]); p=r/sys.argv[2]; assert not (r/'failure.json').exists(); print(p.read_text() if p.exists() else 'null')",
-      root,
-      name + suffix
+  // Return only the observations required by each assertion. Keep SDK payloads in the fixture.
+  const read = (name: string) =>
+    JSON.parse(
+      run(
+        "import sys;from pathlib import Path;r=Path(sys.argv[1]);assert not (r/'failure.json').exists();p=r/(sys.argv[2]+'.json');print(p.read_text() if p.exists() else 'null')",
+        root,
+        name
+      )
     )
-    return JSON.parse(raw)
-  }
   const context = initial.context()
   await initial.close()
   control("reopen", "lifecycle")
@@ -488,7 +401,7 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     "--volumes-from",
     fixture + ":ro",
     "--volume",
-    runtime!.Name + ":/venue:rw",
+    runtime.Name + ":/venue:rw",
     "-e",
     "PGHOST=/var/run/postgresql",
     "-e",
@@ -518,321 +431,268 @@ async function ownerLifecycle(initial: Page, fixture: string, image: string, pro
     )
     await expect.poll(() => read("members"), { timeout: 30000 }).toHaveLength(3)
     const members: string[] = read("members")
-    let page = initial
-    let installation = ""
-    const button = (name: string) => page.getByRole("button", { name, exact: true })
-    const desk = () => page.getByRole("region", { name: "Account orders" })
-    const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
     const account = read("custody").wallet as string
+    let page = initial
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    const link = (name: string) => page.getByRole("link", { name, exact: true }).click()
+    const panel = (name: string) =>
+      page
+        .locator("section.wpanel")
+        .filter({ has: page.getByRole("heading", { name, exact: true }) })
+    const desk = () => panel("Orders and commitments")
+    const cash = () =>
+      panel("Wallet statement")
+        .locator(".wpair")
+        .filter({ hasText: /^Balance/ })
     async function open() {
       await context.clearCookies()
       page = await context.newPage()
-      await page.goto("/")
-      const code = page.getByLabel("One-time owner code")
-      await code.waitFor()
-      const [target, token] = docker(
-        "exec",
-        fixture,
-        "python",
-        "-m",
-        "polysia.api.owner",
-        "issue"
-      ).split(" ")
-      installation = target
-      await code.fill(token)
-      await button("Sign in").click()
-      await link("Accounts")
+      return enter(page, fixture)
+    }
+    const select = async () => {
       await button("Check account access").click()
-    }
-    async function review(version: number) {
-      await expect.poll(() => read("generation")).toBe(version)
-      await link("Builder")
-      if (version === 1) await button("Review manual orders without a leader").click()
-      else {
-        await page
-          .getByRole("group", { name: new RegExp(members[version - 2]) })
-          .getByText("Review for Live")
-          .click()
-        await button("Check funding accounts").click()
-      }
-      await page.getByRole("combobox", { name: "Funding account" }).click()
-      await page.getByRole("option", { name: new RegExp(account) }).click()
-      await page.getByLabel("Joint cap including fees · pUSD").fill("80.00")
-      await page.getByLabel("Total fee limit · pUSD").fill("2.00")
-      if (version === 3) {
-        await page.getByRole("combobox", { name: "Add saved leader" }).click()
-        await page.getByRole("option", { name: /Bay monitor/ }).click()
-        await page.getByLabel("Leader 1 weight · %").fill("60")
-        await page.getByLabel("Leader 2 weight · %").fill("40")
-      }
       await page
-        .getByRole("checkbox", {
-          name:
-            version === 1
-              ? /Allow separately reviewed sales/
-              : /Copy new signals automatically.*Isolated/,
-        })
-        .check()
-      await button(version === 1 ? "Review manual limit" : "Review combined allocation").click()
-      const proposal = page.getByRole("region", { name: "Order mandate" })
-      await expect(proposal).toContainText("Isolated execution · No real funds")
-      await expect(proposal).toContainText(account)
-      await expect(proposal).toContainText("12 entries")
-      if (version === 3) {
-        await expect(page.getByText(/Ridge monitor · r1 · 60% · 48/)).toBeVisible()
-        await expect(page.getByText(/Bay monitor · r1 · 40% · 32/)).toBeVisible()
-      }
-      await button(version === 1 ? "Confirm order mandate" : "Confirm automatic copy").click()
-      await expect(page.getByRole("region", { name: "Accepted mandate" })).toContainText(
-        "Version " + version + " ·"
-      )
+        .locator("div.wrow")
+        .filter({ hasText: account })
+        .getByRole("button", { name: "Select account" })
+        .click()
+      await expect(cash()).toContainText("pUSD", { timeout: 15000 })
     }
-    const settled = async (version: number, count: number) => {
+    const settled = async (version: number, receipts: number) => {
       await expect
         .poll(() => read("observed"), { timeout: 100000, intervals: [300, 750, 1500] })
-        .toEqual({ version, receipts: count })
-      expect(new Set(read("attempts")).size).toBe(count)
+        .toEqual({ version, receipts })
+      expect(new Set(read("attempts")).size).toBe(receipts)
     }
-    await open()
-    await expect(page.getByText(/Isolated profile/)).toBeVisible()
-    await button("Add Polymarket account").click()
-    await expect(page.getByLabel("Read access in hours")).toHaveValue("1")
-    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    async function mandate(version: number) {
+      await expect.poll(() => read("generation"), { timeout: 14000 }).toBe(version)
+      if (version === 1) await button("Review manual orders without a leader").click()
+      else {
+        await link("Builder")
+        await page
+          .locator("div.wrow")
+          .filter({ hasText: members[version - 2] })
+          .getByRole("button", { name: "Edit", exact: true })
+          .click()
+        await button("Copy budget").click()
+      }
+      const approval = panel(version === 1 ? "Account mandate" : "Copy budget")
+      await approval.getByLabel("Trading wallet").selectOption(account)
+      await approval.getByLabel("Joint debit limit").fill("80.00")
+      await approval.getByLabel("Fee limit").fill("2.00")
+      if (version === 3) {
+        await approval.getByLabel(/Bay monitor/).check()
+        await approval
+          .locator(".wrow")
+          .filter({ hasText: members[1] })
+          .getByLabel("Weight")
+          .fill("60")
+        await approval
+          .locator(".wrow")
+          .filter({ hasText: members[2] })
+          .getByLabel("Weight")
+          .fill("40")
+      }
+      await approval
+        .getByLabel(version === 1 ? "Allow manual sales" : "Automatic copy within reviewed limits")
+        .check()
+      await button("Review exact terms").click()
+      await expect(approval).toContainText("Isolated · No real funds")
+      await expect(approval).toContainText(account)
+      await expect(approval).toContainText("Order count12")
+      await expect(approval).toContainText("SalesAllowed within reviewed limits")
+      if (version === 3) {
+        await expect(approval).toContainText(/60% · 48(?:\.0+)? pUSD/)
+        await expect(approval).toContainText(/40% · 32(?:\.0+)? pUSD/)
+      }
+      await approval.getByLabel(/I reviewed this wallet/).check()
+      await button("Confirm disconnected mandate").click()
+      await expect(approval).toContainText("Recorded generation" + version, { timeout: 15000 })
+    }
+
+    const installation = await open()
+    await button("Connect read access").click()
+    await expect(page.getByLabel("Access for")).toHaveValue("1")
+    await expect(page.locator("input[type=password]")).toHaveCount(0)
     const request = page.waitForRequest((r) => r.url().endsWith("/api/connect-account"))
     const connected = page.waitForResponse((r) => r.url().endsWith("/api/connect-account"), {
-      timeout: 30000,
+      timeout: 35000,
     })
-    await button("Connect account").click()
+    await button("Request read access").click()
     const plan = (await request).postDataJSON()
     expect(Object.keys(plan).sort()).toEqual(["delegated", "lifetime", "operation"])
-    const code = page.locator("[data-read-request]")
-    await expect(code).toHaveText(plan.operation.slice(0, 8))
-    await button("Hide account details").click()
-    await expect(code).toHaveCount(0)
-    await button("Check account access").click()
-    await expect(code).toHaveText(plan.operation.slice(0, 8))
-    const reply = execFileSync(
+    const code = plan.operation.slice(0, 8)
+    await expect(page.getByText(code, { exact: true })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByText(code, { exact: true })).toBeVisible()
+    const output = execFileSync(
       "docker",
       [
         "exec",
         "-i",
-        process.env.POLYSIA_TEST_FIXTURE!,
+        fixture,
         "python",
         "-m",
         "polysia.api.owner",
         "read-access",
         installation,
-        plan.operation.slice(0, 8),
+        code,
       ],
-      { encoding: "utf8", input: "2".repeat(64) + "\n", timeout: 20000 }
+      {
+        encoding: "utf8",
+        timeout: 20000,
+        input: "2".repeat(64) + "\n",
+        stdio: ["pipe", "pipe", "pipe"],
+      }
     )
-    expect(reply.trim()).toBe("ready\nreview")
-    const receipt = await (await connected).json()
-    expect(receipt.account.wallet).toBe(account)
-    expect(Number(receipt.cash)).toBe(24)
-    const balance = page.getByRole("group", { name: "Available cash in pUSD" })
-    await expect(balance).toHaveText(/24(\.0+)? pUSD/)
-    for (const [mode, amount] of [
-      ["zero", "0"],
-      ["unavailable", null],
-      ["current", "26.25"],
-    ] as const) {
+    expect(output.trim()).toBe("ready\nreview")
+    const grant = await (await connected).json()
+    expect(grant.account.wallet).toBe(account)
+    await expect(cash()).toContainText(/24(?:\.0+)? pUSD/)
+    for (const mode of ["zero", "unavailable", "current"]) {
       control("owner-reading", mode)
-      const result = page.waitForResponse(
+      const readback = page.waitForResponse(
         (r) =>
           r.url().endsWith("/api/account-section") && r.request().postDataJSON().section === "funds"
       )
-      await button("Check funds").click()
-      const evidence = await (await result).json()
-      expect(evidence.wallet).toBe(account)
-      if (amount === null) expect(evidence.available).toBeNull()
-      else {
-        expect(evidence.available).not.toBeNull()
-        expect(Number(evidence.available)).toBe(Number(amount))
-      }
-      if (amount === null) {
-        await expect(balance).toHaveCount(0)
-        await expect(button("Check funds")).toHaveAccessibleDescription(/Available cash unknown/)
+      await button("Refresh funds").click()
+      await readback
+      if (mode === "unavailable") {
+        await expect(panel("Wallet statement")).toContainText("Cash after commitmentsUnverified")
+        await expect(panel("Wallet statement")).toContainText(/Next buy ceiling(Unknown|Withheld)/)
       } else
-        await expect(balance).toHaveText(mode === "zero" ? /^0(\.0+)? pUSD$/ : /^26\.250000 pUSD$/)
+        await expect(cash()).toContainText(
+          mode === "zero" ? /^Balance0(?:\.0+)? pUSD/ : /26\.250* pUSD/
+        )
     }
-    expect(read("custody").cash).toBe("26.25")
-    await test.step("Privacy removes private views and downloads without withdrawing the grant", async () => {
-      await button("Profile and settings").click()
-      await button("Hide private details").click()
-      await page.keyboard.press("Escape")
-      await expect(page.getByText(/Linked accounts and downloads hidden/)).toBeVisible()
-      await expect(balance).toHaveCount(0)
-      await expect(button("Check funds")).toHaveCount(0)
-      await expect(button("Download orders")).toHaveCount(0)
-      await expect(page.getByText(account, { exact: true })).toHaveCount(0)
-      await button("Profile and settings").click()
-      await button("Show private details").click()
-      await page.keyboard.press("Escape")
-      await expect(button("Check funds")).toBeVisible()
-      expect(read("custody").cash).toBe("26.25")
+    const profile = page.getByRole("button", { name: /^Profile and settings ·/ })
+    await profile.click()
+    await button("Hide private details").click()
+    await page.keyboard.press("Escape")
+    await expect(page.getByText(/Linked accounts and downloads hidden/)).toBeVisible()
+    await expect(page.getByText(account, { exact: true })).toHaveCount(0)
+    await expect(cash()).toHaveCount(0)
+    await profile.click()
+    await button("Show private details").click()
+    await page.keyboard.press("Escape")
+    await expect(cash()).toContainText(/26\.250* pUSD/)
+    await mandate(1)
+    await settled(1, 0)
+    const approvals: string[] = []
+    page.on("request", (r) => {
+      if (r.url().endsWith("/api/order-approve")) approvals.push(r.postDataJSON().intent)
     })
-    await review(1)
-    await expect.poll(() => read("observed")).toEqual({ version: 1, receipts: 0 })
-    await button("Inspect orders").click()
-    await expect(desk()).toContainText(account)
     await page.getByLabel("Nominal shares").fill("10")
-    await page.getByLabel("Limit per share").fill("0.50")
-    const decisions: { nominal: string; limit: string; maximum: string; status: number }[] = []
-    let reviews = 0
-    let approvals = 0
-    page.on("request", (request) => {
-      if (request.url().endsWith("/api/order-approve")) approvals++
-      if (request.url().endsWith("/api/order-review")) reviews++
-    })
-    async function reviewBuy(maximum: string) {
-      await page.getByLabel("Maximum debit in pUSD").fill(maximum)
-      // One click, one decision. Measure rendering from the actual private response.
-      const started = Date.now()
-      const [response] = await Promise.all([
-        page.waitForResponse((r) => r.url().endsWith("/api/order-review"), { timeout: 18000 }),
-        button("Review manual buy").click(),
-      ])
-      const input = response.request().postDataJSON().instruction
-      decisions.push({
-        nominal: input.nominal,
-        limit: input.limit,
-        maximum: input.maximum,
-        status: response.status(),
+    await page.getByLabel("Limit price").fill("0.50")
+    for (const maximum of ["5.00", "5.05"]) {
+      await page.getByLabel("Maximum debit").fill(maximum)
+      const response = page.waitForResponse((r) => r.url().endsWith("/api/order-review"), {
+        timeout: 18000,
       })
-      expect(reviews).toBe(decisions.length)
-      return Date.now() - started
+      await button("Review purchase").click()
+      const reply = await response
+      expect(reply.request().postDataJSON().instruction).toMatchObject({
+        nominal: "10",
+        limit: "0.50",
+        maximum,
+      })
+      expect(reply.status()).toBe(maximum === "5.00" ? 409 : 200)
+      if (maximum === "5.00") await expect(button("Approve purchase · isolated")).toHaveCount(0)
     }
-    let responseMs: number | undefined
-    try {
-      responseMs = await reviewBuy("5.00")
-      await expect(desk()).toContainText("Review refused")
-      await expect(desk().getByText(/Review refused/)).toBeVisible()
-    } finally {
-      const visible = await desk()
-        .getByText(/Review refused/)
-        .isVisible()
-      const attempts = read("attempts")
-      console.log(
-        "Manual debit boundary",
-        JSON.stringify({
-          decisions,
-          reviews,
-          responseMs,
-          approvals,
-          attempts: attempts?.length ?? 0,
-          visible,
-        })
-      )
-      expect(attempts).toBeNull()
-    }
-    expect(decisions).toEqual([{ nominal: "10", limit: "0.50", maximum: "5.00", status: 409 }])
-    expect(approvals).toBe(0)
-    const acceptedMs = await reviewBuy("5.05")
-    await expect(button("Approve order")).toBeEnabled()
-    expect(decisions[1]).toEqual({ nominal: "10", limit: "0.50", maximum: "5.05", status: 200 })
+    expect(approvals).toHaveLength(0)
     expect(read("attempts")).toBeNull()
-    await button("Approve order").click()
+    await button("Approve purchase · isolated").click()
     await settled(1, 1)
-    expect(approvals).toBe(1)
-    expect(read("attempts")).toHaveLength(1)
-    expect(decisions).toHaveLength(2)
-    expect(reviews).toBe(2)
-    await expect(desk()).toContainText("Cost 5.025000 pUSD", { timeout: 12000 })
-    const custody = read("custody")
-    expect(custody.cash).toBe("21.225000")
-    expect(custody.holdings).toEqual([{ asset: "8090", shares: "10" }])
-    console.log(
-      "Manual approved debit",
-      JSON.stringify({
-        decision: decisions[1],
-        responseMs: acceptedMs,
-        approvals,
-        attempts: read("attempts").length,
-        remainingCash: custody.cash,
-      })
-    )
-    await page.getByRole("combobox", { name: "Manual instruction" }).click()
-    await page.getByRole("option", { name: /Sell from purchase/ }).click()
+    expect(approvals).toEqual(read("attempts"))
+    await expect(desk()).toContainText("Cost5.025000 pUSD", { timeout: 15000 })
+    expect(read("custody")).toMatchObject({
+      cash: "21.225000",
+      holdings: [{ asset: "8090", shares: "10" }],
+    })
+    await desk().getByRole("combobox", { name: "Action" }).selectOption(approvals[0])
     await page.getByLabel("Nominal shares").fill("10")
-    await page.getByLabel("Limit per share").fill("0.40")
-    await page.getByLabel("Maximum sale fee in pUSD").fill("0.18")
-    await button("Review manual sale").click()
-    await button("Approve order").click()
+    await page.getByLabel("Limit price").fill("0.40")
+    await page.getByLabel("Maximum fee").fill("0.18")
+    await button("Review sale").click()
+    const reviewSale = page.getByRole("dialog")
+    await expect(reviewSale).toContainText(/Signed sale10(?:\.0+)? shares/)
+    await expect(reviewSale).toContainText("Opening intent" + approvals[0])
+    await expect(reviewSale).toContainText("Remaining settled shares10 shares")
+    await expect(reviewSale).toContainText("Your fee ceiling0.18 pUSD")
+    await expect(reviewSale).toContainText("Maximum fee0.175000 pUSD")
+    await expect(reviewSale).toContainText("Estimated taker fee0.084000 pUSD")
+    await button("Approve sale · isolated").click()
     await settled(1, 2)
-    await expect(desk()).toContainText("Net proceeds 3.930740", { timeout: 12000 })
+    expect(approvals).toEqual(read("attempts"))
+    await expect(desk()).toContainText("Net proceeds3.930740", { timeout: 15000 })
+    await expect(desk()).toContainText("Remaining settled shares0 shares")
+    await expect(desk()).toContainText("Fee0.169260 pUSD")
     expect(read("custody").holdings).toEqual([])
     for (const version of [2, 3]) {
-      await button("Pause account increases").click()
-      await expect(desk()).toContainText("Account increases paused")
-      await review(version)
+      await button("Pause entries").click()
+      await button("Confirm pause").click()
+      await expect(desk()).toContainText("ControlPaused")
+      await mandate(version)
       await page.close()
       expect(context.pages()).toHaveLength(0)
       const total = version === 2 ? 4 : 8
       await settled(version, total)
       await open()
-      await page
-        .getByRole("button", { name: new RegExp("Deposit Wallet.*" + account.slice(-6)) })
-        .click()
-      await expect(desk()).toContainText(account)
+      await select()
       await expect(desk().getByRole("article")).toHaveCount(total)
       await expect(desk()).toContainText("stop loss")
-      await expect(desk()).not.toContainText("Order status unknown")
+      await expect(desk()).not.toContainText("Do not resend")
       expect(read("custody").holdings).toEqual([])
     }
-    await button("Activity").click()
-    await page.getByRole("combobox", { name: "Statement section" }).click()
-    await page.getByRole("option", { name: "Signer trades" }).click()
-    const statement = page.getByRole("region", { name: "Account statement" })
-    await expect(statement.getByText(/Copy · See receipt/)).toHaveCount(6, { timeout: 15000 })
-    await expect(statement.getByText(/Manual · See receipt/)).toHaveCount(2)
-    // History and cash arrive independently. A change to either cancels an in-flight export.
-    await expect(page.getByRole("group", { name: "Cash after commitments in pUSD" })).toHaveText(
-      "21.872960 pUSD"
-    )
-    const download = page.waitForEvent("download", { timeout: 15000 })
-    await button("Download statement page").click()
-    const file = Buffer.concat(
-      await (await (await download).createReadStream()).toArray()
-    ).toString()
-    const report = JSON.parse(file)
-    expect(report).toMatchObject({ wallet: account, view: "trades", reachedEnd: true })
-    expect(report.funds.balance).toBe("21.872960")
-    expect(report.funds.cashAfterCommitments).toBe("21.872960")
-    expect(report.funds.reserved).toBe("0.000000")
+    const statement = panel("Wallet statement")
+    await page.getByLabel("Statement section").selectOption("trades")
+    await expect(statement.getByText("Copy · settled fee")).toHaveCount(6, { timeout: 15000 })
+    await expect(statement.getByText("Manual · settled fee")).toHaveCount(2)
+    const download = page.waitForEvent("download", { timeout: 18000 })
+    await button("Download page JSON").click()
+    const file = await download
+    const text = readFileSync(await file.path(), "utf8")
+    const report = JSON.parse(text)
+    expect(report.wallet).toBe(account)
     expect(report.rows).toHaveLength(8)
+    expect(report.funds.balance).toBe("21.872960")
+    expect(report.funds.reserved).toBe("0.000000")
+    expect(text).not.toMatch(/"(session|lifetime|bearer|token|secret|signature)":/)
     for (const key of read("attempts")) {
-      const receipt = read(key, ".receipt")
+      const receipt = JSON.parse(
+        run(
+          "import sys,json;from pathlib import Path;r=json.loads((Path(sys.argv[1])/(sys.argv[2]+'.receipt')).read_text());print(json.dumps(dict(trade=r['trade'],order=r['venue'],side=r['attempt']['side'])))",
+          root,
+          key
+        )
+      )
       const row = report.rows.find(
         (entry: { receipt?: { intent: string } }) => entry.receipt?.intent === key
       )
-      expect(row).toMatchObject({
-        trade: receipt.trade,
-        order: receipt.venue,
-        side: receipt.attempt.side,
-        state: "CONFIRMED",
-      })
-      expect(Number(row.shares)).toBe(10)
-      expect(Number(row.receipt.fee)).toBe(row.side === "BUY" ? 0.025 : 0.16926)
+      expect(row).toMatchObject({ ...receipt, state: "CONFIRMED" })
+      expect(row.shares).toMatch(/^10(?:\.0+)?$/)
+      expect(row.receipt.fee).toMatch(row.side === "BUY" ? /^0\.0250*$/ : /^0\.169260*$/)
     }
-    await button("Stop account").click()
-    await expect(desk()).toContainText("Account stopped")
+    await button("Stop mandate").click()
+    await button("Confirm stop").click()
+    await expect(desk()).toContainText("ControlStopped")
     await button("Disconnect").click()
+    await button("Confirm disconnect").click()
     await expect(desk()).toHaveCount(0)
-    expect(
-      docker("exec", fixture, "python", "-c", "from tests.owner_lifecycle import verify; verify()")
-    ).toContain(
+    await expect(statement).toHaveCount(0)
+    const proof = run("from tests.owner_lifecycle import verify;verify()")
+    expect(proof).toContain(
       "Eight unique native orders, four closed lots, 0.777040 fees, 21.872960 pUSD, zero reserve"
     )
-    await link("Operations")
-    await button("Halt Live").click()
-    await expect(page.getByRole("region", { name: "Installation controls" })).toContainText(
-      "Live halted"
-    )
-    await button("Profile and settings").click()
-    await button("Lock now").click()
-    await expect(page.getByLabel("One-time owner code")).toBeVisible()
-    await expect(page.getByRole("region", { name: "Installation controls" })).toHaveCount(0)
+    console.log(proof)
+    await link("Command Center")
+    await button("Halt sends").click()
+    await button("Confirm halted").click()
+    await expect(panel("Installation")).toContainText("Send controlhalted")
+    await page.getByRole("button", { name: /^Profile and settings ·/ }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Lock this tab" }).click()
+    await expect(page.getByLabel("Two-minute owner code")).toBeVisible()
+    await expect(panel("Installation")).toHaveCount(0)
   } finally {
     docker("stop", worker)
   }

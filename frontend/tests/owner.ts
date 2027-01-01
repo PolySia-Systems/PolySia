@@ -1,14 +1,10 @@
 import { execFileSync } from "node:child_process"
-import { request, test as base, type Page, type APIRequestContext } from "@playwright/test"
-import { sample } from "./observations.ts"
+import { test as base } from "@playwright/test"
 import { mkdirSync, rmdirSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
-export { expect, type Locator, type Page, type TestInfo, type Request } from "@playwright/test"
-
-export const captureDiagnostics =
-  process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
+export { expect } from "@playwright/test"
 
 // The existing suites exercise the installed API through the real owner boundary.
 // No fixture can turn off authentication on a running installation.
@@ -88,19 +84,3 @@ export const test = base.extend({
     await provide(context)
   },
 })
-
-// The public preview runs on a separate port. Never forward the installation headers.
-const samples = new WeakMap<Page, Promise<APIRequestContext>>()
-export async function sampleRead(page: Page, url: string, options?: { headers: Headers }) {
-  if (new URL(url).origin !== sample) throw Error("Unexpected preview URL")
-  let pending = samples.get(page)
-  if (!pending) {
-    const opened = request.newContext({ extraHTTPHeaders: {}, maxRedirects: 0 })
-    pending = opened
-    samples.set(page, opened)
-    page.once("close", () => {
-      void opened.then((session) => session.dispose())
-    })
-  }
-  return (await pending).get(url, options)
-}

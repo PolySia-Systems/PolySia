@@ -17,11 +17,12 @@ export type Group = ReplayOptions & {
 export function comparisonGroup(
   picks: Selection["picks"],
   page: Page,
-  period: PeriodDays | "full" | undefined,
+  tablePeriod: PeriodDays | "full" | undefined,
   options: ReplayOptions
 ): Group {
   const first = picks[0].board
   const buyers = !!first.discovery
+  const period = buyers ? tablePeriod : undefined
   const url = buyers ? "?source=buyers" : "?" + search(page)
   const source = evidenceSource(first, picks[0].row.address)
   const scope = buyers ? source.source : rankingLabel(first)
@@ -45,9 +46,12 @@ export function comparisonGroup(
     title: picks.map(({ row }) => names.name(row)).join(" · "),
     detail: [
       scope,
-      plot === "copy" && period && (period === "full" ? "Full replay" : period + "D"),
-      buyers && (plot === "leader" ? "Leader history" : "Copy results"),
-      plot === "copy" && omit && "Without best day",
+      period && (period === "full" ? "Table · Full replay" : "Table · " + period + "D"),
+      first.family === "predictions" &&
+        (plot === "leader"
+          ? "Requested chart · Trader history"
+          : "Requested chart · 14 completed UTC days" + (omit ? " · Exclude each best day" : "")),
+      "Picks only · Check evidence on open",
       source.observed_at,
     ]
       .filter(Boolean)
