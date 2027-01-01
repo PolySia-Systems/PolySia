@@ -3,10 +3,8 @@ import {
   TableProperties,
   LayoutGrid,
   Layers,
-  ChartNoAxesCombined,
   ShieldCheck,
   Columns3,
-  FlaskConical,
   ArrowUp,
   ArrowDown,
   Pin,
@@ -67,17 +65,18 @@ function QuestionMenu({
     risk: questions.risk,
     all: questions.all,
   }
-  // The wide toolbar exposes additional presets in Advanced. Keep the compact
-  // menu complete so layout changes never take an open choice away.
+  // Keep Premier’s four primary views visible and expose additional research
+  // presets through the same select used by the compact layout.
   const options = {
     ...mainViews,
     trader: questions.trader,
     personal: questions.personal,
     ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
-  const extended = "study" in options
   const responsive = !!toolbar
   const value = toolbar && !toolbar.advanced ? "overview" : columns.question
+  const primary =
+    value === "personal" || value === "study" || value === "trader" ? undefined : value
   // Keep the focus owner mounted until a measured breakpoint changes.
   // A portalled menu belongs to its trigger, so resizing an open menu
   // also returns focus to the selected view.
@@ -104,7 +103,7 @@ function QuestionMenu({
     const observer = new ResizeObserver(measure)
     observer.observe(marker)
     return () => observer.disconnect()
-  }, [extended, responsive])
+  }, [responsive])
   useLayoutEffect(() => {
     if (!transfer.current) return
     transfer.current = false
@@ -128,33 +127,39 @@ function QuestionMenu({
         <span
           ref={probe}
           aria-hidden
-          className={
-            "absolute pointer-events-none size-0 " +
-            (extended ? "@min-[83rem]:w-px" : "@min-[71rem]:w-px")
-          }
+          className="absolute pointer-events-none size-0 @min-[71rem]:w-px"
         />
       )}
       {toolbar && wide ? (
-        <Segments<View>
-          label="Research view"
-          className={
-            "bg-transparent p-0 me-auto flex-nowrap max-w-none shrink-0 " +
-            (toolbar.advanced ? "gap-x-4 @min-[80rem]:gap-x-5" : "gap-x-[1.375rem]")
-          }
-          icons={{
-            overview: <LayoutGrid aria-hidden />,
-            all: <TableProperties aria-hidden />,
-            trader: <ChartNoAxesCombined aria-hidden />,
-            copy: <Layers aria-hidden />,
-            risk: <ShieldCheck aria-hidden />,
-            personal: <Columns3 aria-hidden />,
-            study: <FlaskConical aria-hidden />,
-          }}
-          itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
-          options={toolbar.advanced ? options : mainViews}
-          value={value}
-          onChange={choose}
-        />
+        <>
+          <Segments<keyof typeof mainViews>
+            label="Research view"
+            className="bg-transparent p-0 gap-x-3 @min-[80rem]:gap-x-5 flex-nowrap max-w-none shrink-0"
+            icons={{
+              overview: <LayoutGrid aria-hidden />,
+              all: <TableProperties aria-hidden />,
+              copy: <Layers aria-hidden />,
+              risk: <ShieldCheck aria-hidden />,
+            }}
+            itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
+            options={mainViews}
+            value={primary}
+            onChange={choose}
+          />
+          {toolbar.advanced && (
+            <ChoiceMenu<View | "">
+              label="More views"
+              value={primary ? "" : value}
+              placeholder="More"
+              className="shrink-0 text-xs border-0 shadow-none bg-transparent px-1"
+              options={{ ...options, "": "More" } as Record<View | "", string>}
+              hideOption={(view) => !view || Object.hasOwn(mainViews, view)}
+              onChange={(view) => {
+                if (view) choose(view)
+              }}
+            />
+          )}
+        </>
       ) : (
         <ChoiceMenu<View>
           className={

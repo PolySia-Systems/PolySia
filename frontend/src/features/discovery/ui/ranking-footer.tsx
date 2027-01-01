@@ -83,11 +83,7 @@ export function RankingFooter({
             "flex flex-wrap items-center justify-between gap-2 px-4 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs"
       }
     >
-      {sample ? (
-        count
-      ) : (
-        <span className={compare ? "@max-[36rem]:hidden" : undefined}>{count}</span>
-      )}
+      {count}
       {notes}
       {compare}
       {!sample && (

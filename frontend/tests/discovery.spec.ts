@@ -163,6 +163,16 @@ const option = async (p: Page, label: string, name: string) => {
   if (label === "Data source") await p.locator("#rankings-heading").waitFor({ state: "attached" })
   const choices = p.getByRole("group", { name: label, exact: true })
   if ((label === "Research view" || label === "Data source") && (await choices.isVisible())) {
+    if (
+      label === "Research view" &&
+      ["Trader evidence", "My layout", "Test simulation"].includes(name)
+    ) {
+      const more = p.getByRole("combobox", { name: "More views" })
+      await more.click()
+      await p.getByRole("option", { name, exact: true }).click()
+      await expect(more).toContainText(name)
+      return
+    }
     const target = choices.getByRole("button", { name, exact: true })
     await target.click()
     await expect(target).toHaveAttribute("aria-pressed", "true")
@@ -2224,6 +2234,10 @@ test("ranking controls traverse pages after visiting other destinations", async 
   await first.check()
   await button(page, "Next page").click()
   await second.check()
+  const footer = page.locator("#foot")
+  await footer.scrollIntoViewIfNeeded()
+  await expect(footer.getByText(/distinct wallets in loaded pages/)).toBeInViewport()
+  await expect(footer).toContainText(/on (?:this )?page.*total/i)
   const next = page.url()
   for (const name of ["Builder", "Research library", "Discovery"]) {
     await page.getByRole("button", { name: /Workspace menu/ }).click()
@@ -3765,6 +3779,14 @@ async function checkFrozenPair(
   await expect(grid.locator("thead")).toHaveCSS("position", "sticky")
   await page.keyboard.press("Escape")
   await expect(button(page, "Focus table")).toBeFocused()
+  await button(page, "Focus table").click()
+  const budgetEntry = button(page, "Start with a budget")
+  await budgetEntry.click()
+  await expect(budgetEntry).toHaveAttribute("aria-expanded", "true")
+  await expect(button(page, "Use the Predictions leaderboard")).toBeVisible()
+  await expect(button(page, "Focus table")).toBeVisible()
+  await budgetEntry.click()
+  await expect(button(page, "Use the Predictions leaderboard")).toHaveCount(0)
   await page.setViewportSize(originalSize)
   const lifetime = grid.getByRole("columnheader", { name: "Lifetime realized PnL" })
   const sort = lifetime.getByRole("button")

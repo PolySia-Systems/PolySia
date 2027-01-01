@@ -749,8 +749,11 @@ export function Discovery({
                   " text-muted-foreground hover:text-foreground aria-expanded:text-primary"
                 }
                 data-act="ws-budget"
-                aria-expanded={budgetOpen}
-                onClick={() => setBudgetOpen(!budgetOpen)}
+                aria-expanded={!focused && budgetOpen}
+                onClick={() => {
+                  if (focused) setReading(false)
+                  setBudgetOpen(focused || !budgetOpen)
+                }}
               >
                 <Wallet aria-hidden className="@max-[53rem]:hidden" />{" "}
                 <span className="@max-[53rem]:sr-only">Start with a budget</span>
