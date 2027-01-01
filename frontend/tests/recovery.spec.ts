@@ -509,6 +509,11 @@ test("operator fingerprint, expiry and holds guard the preview and reconcile a d
       applied = true
       return route.abort()
     }
+    if (applied && requests.length === 5) {
+      // The apply advanced the revision. A new hold blocks the receipt lookup.
+      held = true
+      return route.fulfill({ status: 409, ...diagnostic("previewLimits") })
+    }
     return respond({
       before,
       after: body.change,
@@ -567,14 +572,23 @@ test("operator fingerprint, expiry and holds guard the preview and reconcile a d
   await link(page, "Command Center").click()
   await expect(concurrency).toBeDisabled()
   await action(page, "Check original change").click()
+  await expect(panel).toContainText("A hold or changed revision")
+  await expect(panel).toContainText("Held · draining")
+  await expect(panel).toContainText(requests[2].reference)
+  await expect(action(page, "Check original change")).toBeDisabled()
+  await expect(action(page, "Retry identical limit change")).toHaveCount(0)
+  await expect(panel.getByRole("button", { name: "Discard" })).toHaveCount(0)
+  held = false
+  await refresh()
+  await action(page, "Check original change").click()
   await expect(panel).toContainText("Confirmed original change at revision 2")
   await expect(panel).toContainText("Worker revision1")
   await expect(panel).toContainText("Current limits2 concurrent")
-  expect(requests).toHaveLength(5)
+  expect(requests).toHaveLength(6)
   expect(requests[0].change.concurrency).toBe(3)
   expect(requests[2].change.concurrency).toBe(2)
   expect(new Set(requests.slice(0, 3).map((r) => r.reference)).size).toBe(3)
-  expect(requests.slice(3)).toEqual([requests[2], requests[2]])
+  expect(requests.slice(3)).toEqual([requests[2], requests[2], requests[2]])
 })
 
 test("account and system notices follow preferences while risk warnings remain visible", async ({
@@ -808,7 +822,19 @@ for (const competing of [false, true]) {
             reason: "automatic",
             routes: [],
             deliveries: [],
-            recent: [],
+            recent:
+              revision === 2 && competing
+                ? [
+                    {
+                      request: { lifetime, reference: uuid(98), revision: 1, change: requested },
+                      before,
+                      after: requested,
+                      resulting_revision: 2,
+                      committed: true,
+                      authority: "host",
+                    },
+                  ]
+                : [],
           })
         }
         messages.push(req.postData()!)

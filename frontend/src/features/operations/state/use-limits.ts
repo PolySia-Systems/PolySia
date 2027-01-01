@@ -88,13 +88,37 @@ export function useLimits(active: boolean) {
         allowRepeat(true)
       }
     } catch (error) {
-      // A newer revision plus a verified conflict on the original read fences out
-      // any late apply. A network failure, expired grant or hold proves nothing.
-      if (!retry && state && state.revision > unknown.request.revision && readbackConflict(error)) {
-        hold(undefined)
-        say(
-          "Original request conflicted with a newer revision. Review the current limits before editing."
-        )
+      // A hold can return the same conflict before the server looks up a saved
+      // receipt. Only a different writer consuming this exact transition rules
+      // out our commit. A no-op can commit without consuming a revision.
+      if (!retry && state && readbackConflict(error)) {
+        const { request, before, after } = unknown
+        const superseded =
+          !api.same(before, after) &&
+          state.revision > request.revision &&
+          !state.recent.some((r) => r.request.reference === request.reference) &&
+          state.recent.some(
+            (r) =>
+              r.committed &&
+              r.authority &&
+              r.request.lifetime === request.lifetime &&
+              r.request.revision === request.revision &&
+              r.resulting_revision === request.revision + 1 &&
+              api.same(r.before, before) &&
+              !api.same(r.before, r.after) &&
+              api.same(r.after, { ...before, ...r.request.change })
+          )
+        if (superseded) {
+          hold(undefined)
+          say(
+            "Original request conflicted with a newer revision. Review the current limits before editing."
+          )
+        } else {
+          say(
+            "Outcome unknown. A hold or changed revision can prevent verification. Refresh limits and check the original change again."
+          )
+          await status.refetch()
+        }
         return
       }
       throw error
