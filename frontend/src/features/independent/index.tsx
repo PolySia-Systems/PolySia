@@ -71,7 +71,7 @@ function Directory({
 
   return (
     <div className="grid gap-2 @container wrap-anywhere">
-      <div className="flex flex-wrap gap-3 justify-between items-center">
+      <div className="wtop">
         <div className="grid gap-1">
           <PageHeading title="Independent Shadow" count={matches?.length} />
           <p className="text-caption text-muted-foreground">
@@ -181,7 +181,7 @@ function Directory({
         </Button>
       )}
       {!!matches?.length && (
-        <Card className="overflow-clip border-x-0 border-t-0 rounded-none! shadow-none gap-0 [--columns:minmax(0,1.9fr)_minmax(0,0.95fr)_minmax(0,1.42fr)_8.5rem_1.25rem]">
+        <Card className="wpanel overflow-clip shadow-none gap-0 [--columns:minmax(0,1.9fr)_minmax(0,0.95fr)_minmax(0,1.42fr)_8.5rem_1.25rem]">
           <div
             aria-hidden
             className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"

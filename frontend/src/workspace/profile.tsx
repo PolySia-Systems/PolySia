@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState, useRef, useId } from "react"
 import { Camera, Check, ShieldCheck, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
@@ -43,6 +43,7 @@ export function Portrait({ profile: p, large = false }: { profile: Profile; larg
 }
 
 export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> }) {
+  const prefix = useId()
   const { draft, setDraft, dirty } = owner
   const safe = usePublicText()
   const input = useRef<HTMLInputElement>(null)
@@ -63,7 +64,7 @@ export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> 
     return (
       <InputField
         label={label}
-        id={"profile-" + key}
+        id={prefix + "-profile-" + key}
         autoComplete="off"
         maxLength={maxLength}
         value={draft[key]}
@@ -105,7 +106,7 @@ export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> 
           )}
           <Input
             className="hidden"
-            id="profile-photo"
+            id={prefix + "-profile-photo"}
             aria-label="Profile photo"
             ref={input}
             type="file"

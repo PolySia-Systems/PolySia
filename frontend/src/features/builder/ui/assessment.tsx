@@ -338,12 +338,18 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <div className="grid gap-y-4 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start">
+        <div
+          className={
+            budget
+              ? "grid gap-y-4 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start"
+              : "wsplit formgrid @min-[49rem]:grid-rows-[auto_1fr]"
+          }
+        >
           <Card
             className={
               budget
                 ? "order-2 overflow-visible rounded-none! border-0 shadow-none @min-[49rem]:col-start-1"
-                : "overflow-visible shadow-none rounded-none! border-0 bg-transparent @min-[49rem]:border-s @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:ps-6 " +
+                : "wpanel previewPane overflow-visible shadow-none @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 " +
                   (draftBesideSettings ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
@@ -353,7 +359,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             className={
               budget
                 ? "min-w-0 order-1 col-span-full @container"
-                : "grid min-w-0 gap-4 @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
+                : "wpanel grid gap-4 content-start @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
                   (draftBesideSettings ? "@min-[49rem]:row-span-2" : "")
             }
           >

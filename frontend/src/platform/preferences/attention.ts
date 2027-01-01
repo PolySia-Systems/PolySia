@@ -22,8 +22,7 @@ export function useOrderAttention(observe = false) {
     queryKey: ["order-attention"],
     queryFn: ({ client, signal }) => readAttention(client, signal),
     refetchInterval: (q) =>
-      observe &&
-      (!q.state.error || q.state.data?.pending || (q.state.data && !scopeLost(q.state.error)))
+      observe && (!q.state.error || q.state.data?.pending || !scopeLost(q.state.error))
         ? 25000
         : false,
     retry: false,

@@ -1,4 +1,4 @@
-import { ScreenControls } from "./privacy"
+import { ScreenControls, useOwnerProfile } from "./privacy"
 import { ActivityFeed } from "./activity-feed"
 import { Privacy, PrivateDetails } from "@/components/private"
 import { ActionCenter } from "./shell"
@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/sheet"
 import type { ReactNode } from "react"
 import { Portrait, ProfileEditor } from "./profile"
-import { useProfile, profileTitle } from "@/platform/preferences/profile"
+import { profileTitle } from "@/platform/preferences/profile"
 function follow(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
   if (
     event.defaultPrevented ||
@@ -90,7 +90,7 @@ export function Navigation<T extends string>({
   const { expanded, expand, alert: needsReview } = useContext(ActionCenter)
   const { setToolbar, setRail } = useContext(PageToolsSlot)
   const session = useSession()
-  const owner = useProfile(session.target)
+  const owner = useOwnerProfile()
   const alert = session.active && needsReview
   const runtime = useRuntime(session.active)
   const service = runtime.isError ? undefined : runtime.data

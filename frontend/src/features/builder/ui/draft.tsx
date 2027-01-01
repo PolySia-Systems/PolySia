@@ -172,6 +172,7 @@ export function DraftEditor({
               </p>
             )}
             <Button
+              className="transition-none"
               variant={canPreview ? "default" : "outline"}
               type="submit"
               disabled={!canPreview}

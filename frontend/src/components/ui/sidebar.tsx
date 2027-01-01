@@ -46,7 +46,13 @@ export function useTableRoom(needed: boolean | "focus") {
   }, [needed, requestRoom])
 }
 
-function SidebarProvider({ children }: { children: React.ReactNode }) {
+function SidebarProvider({
+  children,
+  research = false,
+}: {
+  children: React.ReactNode
+  research?: boolean
+}) {
   const spacing = React.useContext(TableSpacing)
   const [tight, setTight] = React.useState(false)
   const compact = spacing === "compact" || (spacing === "auto" && tight)
@@ -100,7 +106,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         if (next === "wide") setOpen(false)
       }
       setTight(next === "bar" ? innerHeight < 680 : innerHeight < 845 || content.clientWidth < 1140)
-      setLimited(width < 84.375 || (Boolean(room) && width < 87.5))
+      setLimited((research && width < 84.375) || (Boolean(room) && width < 87.5))
       // Larger text can move a focused receipt below the viewport even
       // when the available width in pixels has not changed.
       const before = dimensions
@@ -136,7 +142,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
       root.removeEventListener("focusin", trackFocus)
       root.removeEventListener("focusout", trackFocus)
     }
-  }, [room])
+  }, [room, research])
   React.useLayoutEffect(() => {
     const destination = pending.current
     pending.current = null

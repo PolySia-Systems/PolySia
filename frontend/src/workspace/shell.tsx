@@ -54,7 +54,7 @@ export function Workspace({
       <PageToolsSlot value={{ toolbar, setToolbar, rail, setRail }}>
         <TableSpacing value={tableSpacing ?? "auto"}>
           <ActionCenter value={{ expanded, expand, alert, flag }}>
-            <SidebarProvider>
+            <SidebarProvider research={hasTools}>
               <a
                 className="sr-only focus-visible:not-sr-only fixed z-50 bg-surface p-3"
                 href="#workspace"

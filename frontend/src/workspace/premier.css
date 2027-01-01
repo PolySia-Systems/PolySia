@@ -1713,3 +1713,211 @@
     }
   }
 }
+
+/* Premier Plus · workspace panels and profile. */
+#shell {
+  --p-inset: 17px;
+  --p-curve: 9px;
+}
+#shell.compact {
+  --p-inset: 14px;
+}
+
+#workspace .wtop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#workspace .wtop {
+  justify-content: space-between;
+}
+#workspace .wtop {
+  min-height: 77px;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+}
+#workspace .wpanel {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  min-width: 0;
+  padding: 19px 21px;
+}
+@media (min-width: 1001px) {
+  #workspace .formgrid > .wpanel {
+    align-self: stretch;
+  }
+}
+#workspace .wsplit {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+#workspace .wsplit > * {
+  min-width: 0;
+}
+@media (max-height: 780px) {
+  #workspace .wtop {
+    min-height: 63px;
+  }
+}
+@media (max-height: 780px) {
+  #workspace .wpanel {
+    padding: 16px 18px;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wtop {
+    padding: 16px 0;
+    gap: 12px;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wpanel {
+    padding: 14px;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wsplit {
+    gap: 15px;
+  }
+}
+#workspace .wpanel {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--divider) 65%, var(--border));
+  border-radius: 11px;
+}
+@media (width < 740.5px) {
+  #workspace .wtop {
+    padding: 15px 0 9px;
+  }
+}
+#workspace .wpanel,
+#workspace .wtop {
+  min-width: 0;
+}
+#workspace .wpanel {
+  container-type: inline-size;
+}
+@media (min-width: 740.5px) {
+  #workspace .wtop {
+    min-height: var(--p-title-h);
+    padding: 9px 0;
+    gap: 10px;
+  }
+}
+@media (min-width: 740.5px) {
+  #workspace .wpanel {
+    padding: var(--p-inset) calc(var(--p-inset) + 2px);
+    border-radius: var(--p-curve);
+  }
+}
+@media (min-width: 740.5px) {
+  #workspace .wsplit {
+    gap: var(--p-gutter);
+  }
+}
+@media (min-width: 740.5px) {
+  #workspace .wsplit.formgrid {
+    margin: 0;
+  }
+}
+@media (min-width: 740.5px) and (max-width: 1180px) {
+  #workspace .wtop {
+    flex-wrap: wrap;
+  }
+}
+@container (49rem <= width < 57rem) {
+  #workspace .wsplit.formgrid {
+    grid-template-columns: minmax(299px, 0.8fr) minmax(0, 1.3fr);
+  }
+}
+@container (width < 49rem) {
+  #workspace .wsplit.formgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wtop {
+    min-height: 0;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wpanel {
+    padding: 13px;
+    border-radius: var(--p-curve);
+  }
+}
+@media (width < 740.5px) {
+  #workspace .wsplit {
+    gap: 12px;
+  }
+}
+@media (forced-colors: active) {
+  #workspace .wpanel {
+    border: 1px solid CanvasText;
+  }
+}
+@container (width >= 57rem) {
+  #workspace .wsplit.formgrid {
+    grid-template-columns: minmax(365px, 0.8fr) minmax(0, 1.38fr);
+  }
+}
+#workspace .personalTabs {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(15px, 1.8vw, 32px);
+  border-bottom: 1px solid var(--border);
+  margin: 0 0 25px;
+  min-width: 0;
+}
+#workspace .personalGrid {
+  max-width: 1220px;
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.78fr) minmax(290px, 1fr);
+  gap: clamp(24px, 4.2vw, 72px);
+  line-height: 1.45;
+}
+#workspace .personalGrid > * {
+  min-width: 0;
+}
+#workspace .personPreview {
+  display: flex;
+  align-items: center;
+}
+#workspace .personPreview {
+  gap: 14px;
+  padding: 3px 0 20px;
+}
+@media (max-width: 960px) {
+  #workspace .personalGrid {
+    grid-template-columns: minmax(0, 1.65fr) minmax(242px, 1fr);
+    gap: 22px;
+  }
+}
+@media (max-width: 960px) {
+  #workspace .personalTabs {
+    gap: 15px;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .personalTabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding-bottom: 10px;
+    margin-bottom: 16px;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .personalGrid {
+    display: block;
+  }
+}
+@media (width < 740.5px) {
+  #workspace .ownerAside {
+    margin: 20px 0 8px;
+  }
+}

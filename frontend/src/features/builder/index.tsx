@@ -132,7 +132,7 @@ export default function Builder({
       : (invalidAmount ?? (checkPreview ? "preview-answer" : "draft-name"))
   return (
     <>
-      <div className="flex items-center flex-wrap justify-between gap-2 mb-3 wrap-anywhere">
+      <div className="wtop wrap-anywhere">
         <div>
           <PageHeading headingRef={title} title="Strategy Builder" />
           {comparing ? (

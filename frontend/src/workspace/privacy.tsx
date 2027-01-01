@@ -22,9 +22,11 @@ import {
   type Options,
   useScreenOptions,
 } from "@/platform/preferences/privacy"
+import { useProfile } from "@/platform/preferences/profile"
 import { Label } from "@/components/ui/label"
 
 const Controls = createContext<{
+  owner: ReturnType<typeof useProfile>
   options: Options
   update: (next: Partial<Options>) => void
   post: (topic: Topic, message: string) => void
@@ -35,6 +37,7 @@ const Controls = createContext<{
 
 export function OwnerScreen({ children }: { children: ReactNode }) {
   const { target, active, expires } = useSession()
+  const owner = useProfile(target)
   const { options, update, saved } = useScreenOptions(active, target)
   const [closing, close] = useState(false)
   const [soon, warn] = useState(false)
@@ -90,7 +93,7 @@ export function OwnerScreen({ children }: { children: ReactNode }) {
   }, [active, expires, lock, options.idle])
   if (closing) return <main role="status">Locking this tab…</main>
   return (
-    <Controls value={{ options, update, lock, saved, expires, post }}>
+    <Controls value={{ owner, options, update, lock, saved, expires, post }}>
       <Privacy value={options.masked}>
         {notice && options[notice.topic] && (
           <p role="status" className="text-center text-caption p-1 bg-primary/10">
@@ -109,10 +112,17 @@ export function OwnerScreen({ children }: { children: ReactNode }) {
   )
 }
 
-export function ScreenControls() {
+export function useOwnerProfile() {
+  const controls = useContext(Controls)
+  if (!controls) throw new Error("Missing owner screen")
+  return controls.owner
+}
+export function ScreenControls({ section }: { section?: "notifications" | "privacy" } = {}) {
   const screen = useContext(Controls)
   if (!screen) return null
   const { options, update, saved, lock, expires } = screen
+  if (section === "notifications")
+    return <NotificationOptions options={options} update={update} expanded />
   const Icon = options.masked ? Eye : EyeOff
   return (
     <section aria-label="Privacy and screen lock" className="grid gap-3">
@@ -158,7 +168,7 @@ export function ScreenControls() {
           Session ends by {new Date(expires).toISOString().slice(11, 19)} UTC
         </p>
       )}
-      <NotificationOptions options={options} update={update} />
+      {!section && <NotificationOptions options={options} update={update} />}
       {!saved && <p role="alert">This browser cannot retain these settings after you sign out.</p>}
     </section>
   )
@@ -198,15 +208,17 @@ export function ReadReminder() {
 }
 
 function NotificationOptions({
+  expanded = false,
   options,
   update,
 }: {
+  expanded?: boolean
   options: Options
   update: (next: Partial<Options>) => void
 }) {
   const [preview, setPreview] = useState(false)
   return (
-    <Collapsible className="border-t pt-3">
+    <Collapsible defaultOpen={expanded} className="border-t pt-3">
       <CollapsibleTrigger>In-app notifications</CollapsibleTrigger>
       <CollapsibleContent className="grid gap-3 pt-3">
         <p className="text-caption text-muted-foreground">
