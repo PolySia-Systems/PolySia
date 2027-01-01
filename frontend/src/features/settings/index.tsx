@@ -1,4 +1,4 @@
-import { OwnerSettings } from "@/workspace/owner-settings"
+import { OwnerSettings, type SettingsSection } from "@/workspace/owner-settings"
 import type { VisitLink } from "@/workspace/navigation"
 import { useRef, useState } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
@@ -30,31 +30,35 @@ export default function Settings({
   const defaults = useDefaults(active, historyOpen)
   const Icon = theme.shown === "dark" ? Moon : Sun
   const form = useRef<HTMLDivElement>(null)
-  if (!active)
-    return defaults.pending || defaults.busy ? (
-      <WorkspaceNotice>
-        <Alert>
-          Settings has an unconfirmed save.{" "}
-          <Button
-            variant="outline"
-            onClick={() => {
-              resume()
-              requestAnimationFrame(() =>
-                form.current?.querySelector<HTMLButtonElement>("button[data-reconcile]")?.focus()
-              )
-            }}
-          >
-            Review pending defaults
-          </Button>
-        </Alert>
-      </WorkspaceNotice>
+  const [section, select] = useState<SettingsSection>("profile")
+  const recovery =
+    defaults.pending || defaults.busy ? (
+      <Alert>
+        Settings has an unconfirmed save.{" "}
+        <Button
+          variant="outline"
+          onClick={() => {
+            select("preferences")
+            if (!active) resume()
+            requestAnimationFrame(() =>
+              form.current?.querySelector<HTMLButtonElement>("button[data-reconcile]")?.focus()
+            )
+          }}
+        >
+          Review pending defaults
+        </Button>
+      </Alert>
     ) : null
+  if (!active) return recovery ? <WorkspaceNotice>{recovery}</WorkspaceNotice> : null
   return (
     <section ref={form} className="@container/preferences grid gap-4 wrap-anywhere">
       <div className="wtop">
         <PageHeading title="Settings" />
       </div>
       <OwnerSettings
+        section={section}
+        select={select}
+        recovery={recovery}
         review={
           <div className="grid gap-1">
             <h2 className="text-caption tracking-normal font-medium text-muted-foreground tabular-nums">

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
 import {
   UserRound,
   Palette,
@@ -33,11 +33,19 @@ const icons = {
   privacy: <Eye />,
 }
 
+export type SettingsSection = keyof typeof sections
+
 export function OwnerSettings({
+  section,
+  select,
+  recovery,
   children,
   appearance,
   review,
 }: {
+  section: SettingsSection
+  select: (next: SettingsSection) => void
+  recovery: ReactNode
   children: ReactNode
   appearance: ReactNode
   review: ReactNode
@@ -45,7 +53,6 @@ export function OwnerSettings({
   const session = useSession()
   const owner = useOwnerProfile()
   const { draft } = owner
-  const [section, select] = useState<keyof typeof sections>("profile")
   if (!session.active)
     return (
       <>
@@ -67,6 +74,7 @@ export function OwnerSettings({
           itemClassName="text-caption @max-[44rem]:text-xs @max-[44rem]:whitespace-normal @max-[44rem]:[&>svg]:hidden px-0 rounded-none bg-transparent! data-pressed:border-b-2 data-pressed:border-primary data-pressed:text-primary data-pressed:shadow-none! text-muted-foreground"
         />
       </nav>
+      {section !== "preferences" && recovery}
       {section === "profile" && (
         <div className="personalGrid">
           <ProfileEditor owner={owner} />

@@ -111,7 +111,7 @@ async function setup(page: Page) {
         })
       }
       default:
-        throw Error("Unexpected API request")
+        throw Error("Unexpected API request " + new URL(req.url()).pathname)
     }
   })
   return { a, b, c, saved, data, writes, assessed, board }
@@ -4306,24 +4306,54 @@ test("return from the draft to the chosen wallet and finish by keyboard", async 
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1)
 })
-for (const defaults of [false, true])
+for (const kind of ["private visibility", "defaults", "signed-in defaults"])
   test(
-    "inconclusive workspace " +
-      (defaults ? "defaults" : "private visibility") +
-      " follows navigation until late confirmation",
+    "inconclusive workspace " + kind + " follows navigation until late confirmation",
     async ({ page }) => {
       const { a, data } = await setup(page)
+      const defaults = kind !== "private visibility"
+      const signedIn = kind === "signed-in defaults"
+      if (signedIn) {
+        const installation = crypto.randomUUID().replaceAll("-", "")
+        await page.route(
+          "**/api/workspace",
+          (r) => r.fulfill({ status: 403, headers: { "X-PolySia-Installation": installation } }),
+          { times: 1 }
+        )
+        await page.route("**/api/sign-in", (r) =>
+          r.fulfill({
+            json: { installation, lifetime: 3600, version: "1.2.3", bearer: "b".repeat(64) },
+          })
+        )
+        // Signed-in runtime indicators use the normal read-only preview.
+        for (const endpoint of ["diagnostics", "supervision", "send-control", "explore-sample"]) {
+          await page.route("**/api/" + endpoint, (r) => {
+            expect(r.request().method()).toBe("GET")
+            return r.continue()
+          })
+        }
+      }
       const record = data.selections[0]
       const marker = "Synthetic pending edit"
       let writes = 0
       await page.route(defaults ? "**/api/settings" : "**/api/selection-edit", (r) => {
+        if (signedIn && r.request().method() === "GET") {
+          const { period, preferences, revision, command, change } = data
+          return r.fulfill({ json: { period, preferences, revision, command, change } })
+        }
+        expect(r.request().method()).toBe("POST")
         writes++
         return r.abort("connectionreset")
       })
       await page.goto("/?tool=library")
+      if (signedIn) {
+        await page.getByLabel("One-time owner code").fill("a".repeat(16))
+        await button(page, "Sign in").click()
+      }
       const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name })
       if (defaults) {
         await page.getByRole("link", { name: "Settings", exact: true }).click()
+        if (signedIn) await button(page, "Preferences").click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
       } else {
         await summary.click()
@@ -4355,6 +4385,13 @@ for (const defaults of [false, true])
       await resume.click()
       const check = button(page, "Check saved values")
       await expect(check).toBeInViewport()
+      if (signedIn) {
+        await expect(check).toBeFocused()
+        await button(page, "Profile").click()
+        await resume.click()
+        await expect(check).toBeFocused()
+        await expect(check).toBeInViewport()
+      }
       await check.click()
       await expect(page.getByText(/original request cannot be identified/)).toBeVisible()
       if (!defaults) {
