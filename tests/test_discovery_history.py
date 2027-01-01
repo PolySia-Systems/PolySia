@@ -987,10 +987,10 @@ class Scheduled(TestCase):
             receipt = dict(copy.model_dump(), prior_daily=["0"] * (size - 14),
                            start_ms=(copy.through_ms // discovery_copy.DAY - size) * discovery_copy.DAY)
             self.assertEqual(discovery_copy.CopyResult.model_validate(receipt).model_dump(), receipt)
-            for patch in (dict(interrupted=True), dict(prior_daily=["0"] * 17),
+            for invalid in (dict(interrupted=True), dict(prior_daily=["0"] * 17),
                           dict(daily=[None] + copy.daily[1:]), dict(start_ms=receipt["start_ms"] + 1)):
                 with self.assertRaisesRegex(ValueError, "unverified daily history"):
-                    discovery_copy.CopyResult.model_validate({**receipt, **patch})
+                    discovery_copy.CopyResult.model_validate({**receipt, **invalid})
         self.assertEqual(copy.fees, "60000", msg="Attribute fees once to the paired replay")
         self.assertEqual(
             (copy.return_percent.numerator, copy.return_percent.denominator), ("-106000000", "100000000")
