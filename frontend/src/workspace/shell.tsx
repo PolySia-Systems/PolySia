@@ -1,3 +1,4 @@
+import "./premier.css"
 import { TabTheme, PageToolsSlot } from "./page-tools"
 import { ApprovalReference, approvalReference } from "@/platform/preferences/approval-reference"
 import type { useTabAppearance } from "@/platform/preferences/settings"

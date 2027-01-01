@@ -1067,13 +1067,19 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
       ":root { --base-blue-700:#85169c; --base-sans:monospace; --base-curve:0px; --part-button-fill:var(--gain); }",
   })
   await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
-  await expect(page.locator("main [data-slot=card]").first()).toHaveCSS("border-radius", "0px")
+  await expect(page.locator("main [data-slot=card]:not([data-rankings])").first()).toHaveCSS(
+    "border-radius",
+    "0px"
+  )
   await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", "rgb(0, 114, 86)")
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveCSS("border-radius", "0px")
   await probe.evaluate((node) => (node as Element).remove())
   await expect.poll(styles).toEqual(before)
   await expect(button(page, "Copy in Builder")).toHaveCSS("background-color", before[0][0])
-  await expect(page.locator("main [data-slot=card]").first()).not.toHaveCSS("border-radius", "0px")
+  await expect(page.locator("main [data-slot=card]:not([data-rankings])").first()).not.toHaveCSS(
+    "border-radius",
+    "0px"
+  )
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
   await button(page, "Inspect Quasar").focus()
   await page.keyboard.press("Enter")

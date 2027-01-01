@@ -65,6 +65,7 @@ export function Navigation<T extends string>({
   hasTools,
   tabSettings,
   density,
+  systemHost,
   connectAccount,
   route,
   navigate,
@@ -75,6 +76,7 @@ export function Navigation<T extends string>({
   hasTools: boolean
   tabSettings: boolean
   density?: ReactNode
+  systemHost?: ReactNode
   connectAccount?: () => void
   route: T
   navigate: (id: T) => void
@@ -88,7 +90,7 @@ export function Navigation<T extends string>({
   const operations = items.find((item) => item.id === "operations")
   const location = items.find((item) => item.id === route)!.label
   const [panel, setPanel] = useState<
-    "Workspace pages" | "Profile and settings" | "Action center" | "Help"
+    "Workspace pages" | "Profile and settings" | "Action center" | "System status" | "Help"
   >()
   const [lastRoute, setLastRoute] = useState(route)
   if (lastRoute !== route) {
@@ -139,7 +141,10 @@ export function Navigation<T extends string>({
       {item.label}
     </a>
   )
-  const status = !service || runtime.isStale ? "unverified" : service.matching
+  const status =
+    !service || runtime.isStale || runtime.isFetching || !navigator.onLine
+      ? "unverified"
+      : (service.matching ?? "unverified")
   return (
     <Sidebar
       location={location}
@@ -215,8 +220,13 @@ export function Navigation<T extends string>({
                   <Button
                     variant="ghost"
                     aria-label="System status and Command Center"
-                    className="systemButton"
-                    onClick={() => navigate(operations.id)}
+                    className={
+                      status === "available" && service?.ready && !alert && !runtime.isFetching
+                        ? "systemButton good"
+                        : "systemButton caution"
+                    }
+                    aria-haspopup="dialog"
+                    onClick={() => setPanel("System status")}
                   >
                     <Activity aria-hidden />
                     <span>System</span>
@@ -272,6 +282,66 @@ export function Navigation<T extends string>({
                         <Keyboard aria-hidden /> Press / to search the current list. Escape closes
                         the search.
                       </p>
+                    )}
+                  </>
+                )}
+                {panel === "System status" && (
+                  <>
+                    <dl className="systemSummary">
+                      <div>
+                        <dt>Service</dt>
+                        <dd>
+                          {status === "unverified"
+                            ? "Unverified"
+                            : service?.ready
+                              ? "Ready"
+                              : "Not ready"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Matching</dt>
+                        <dd>{status}</dd>
+                      </div>
+                      <div>
+                        <dt>Mode</dt>
+                        <dd>{status === "unverified" ? "Unknown" : service?.mode}</dd>
+                      </div>
+                      <div>
+                        <dt>PolySia</dt>
+                        <dd>{session.version ?? service?.release.version ?? "Unknown"}</dd>
+                      </div>
+                      <div>
+                        <dt>NautilusTrader</dt>
+                        <dd>{service?.release.packages["nautilus-trader"] ?? "Unknown"}</dd>
+                      </div>
+                      <div>
+                        <dt>Polymarket SDK</dt>
+                        <dd>{service?.release.packages["polymarket-client"] ?? "Unknown"}</dd>
+                      </div>
+                    </dl>
+                    <p role="status">
+                      {runtime.dataUpdatedAt
+                        ? "Last check · " + new Date(runtime.dataUpdatedAt).toISOString()
+                        : "No verified check"}
+                    </p>
+                    <p>Service readiness does not grant trading access.</p>
+                    {systemHost}
+                    <Button
+                      variant="outline"
+                      disabled={runtime.isFetching}
+                      onClick={() => void runtime.refetch()}
+                    >
+                      Check service
+                    </Button>
+                    {operations && (
+                      <Button
+                        onClick={() => {
+                          setPanel(undefined)
+                          navigate(operations.id)
+                        }}
+                      >
+                        Open Command Center
+                      </Button>
                     )}
                   </>
                 )}

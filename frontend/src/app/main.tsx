@@ -1,7 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "@/components/theme.css"
-import "@/components/premier.css"
 import { App } from "./App"
 import { SignIn } from "./SignIn"
 import { useSession } from "@/platform/preferences/session"

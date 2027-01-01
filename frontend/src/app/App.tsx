@@ -1,3 +1,4 @@
+import { SystemHost } from "@/features/operations/host"
 import { Density } from "@/features/settings/density"
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
@@ -154,7 +155,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       })
       return
     }
-    if (route === tool) return
+    if (route === tool && !(tool === "wallets" && originId === "connect-account")) return
     const trigger = document.activeElement
     const anchor =
       discovering && intent?.origin === "Comparison"
@@ -208,6 +209,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               ? () => navigate("wallets", undefined, "connect-account")
               : undefined
           }
+          systemHost={signedIn && <SystemHost />}
           hasTools={hasTools}
           tabSettings={preferences && !shield}
           route={route}

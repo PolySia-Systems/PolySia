@@ -334,8 +334,7 @@ async function contradictoryPairs(page: Page) {
   }
   pending = substitution("refusal", "5.13", [1])
   const viewport = page.viewportSize()!
-  // Leave the result below the fold even in Premier's denser layout.
-  await page.setViewportSize({ width: 390, height: 610 })
+  await page.setViewportSize({ width: 390, height: 844 })
   await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
   await expect(result).not.toBeInViewport()
   await cap.fill("5.13")
@@ -363,9 +362,9 @@ async function contradictoryPairs(page: Page) {
   await button(page, "Advanced · Entry rules and protection").click()
   await button(page, "Customize this draft").click()
   const inspectDraft = button(page, "Inspect inactive draft")
-  await page.setViewportSize({ width: 943, height: 844 })
+  await page.setViewportSize({ width: 995, height: 844 })
   await inspectDraft.focus()
-  await page.setViewportSize({ width: 944, height: 844 })
+  await page.setViewportSize({ width: 996, height: 844 })
   await expect(inspectDraft).toBeFocused()
   await page.keyboard.press("Tab")
   await expect(inspectDraft).toBeHidden()

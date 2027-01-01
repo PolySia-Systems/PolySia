@@ -200,7 +200,7 @@ export function Overview({
   const attention = urgent || !summary || active.length > 0 || state !== "open"
   useLayoutEffect(() => {
     flag(attention)
-    return () => flag(false)
+    // A route change is not a new account observation. Keep the last warning.
   }, [attention, flag])
   const blocked = state === "halted" || state === "entries_paused"
   const stateLabel = state

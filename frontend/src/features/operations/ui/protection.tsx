@@ -109,7 +109,6 @@ export function Protection({ state: s }: Props) {
 export function PrivateEvidence({ state: s }: Props) {
   const [filter, setFilter] = useState("")
   const [copied, say] = useState("")
-  const host = s.host.error || s.host.isFetching ? undefined : s.host.data
   const history = s.history.error ? undefined : s.history.data
   const notifications = history?.notifications
   const entries = history?.entries.filter((e) =>
@@ -125,55 +124,7 @@ export function PrivateEvidence({ state: s }: Props) {
   }
   return (
     <Card as="section" className="p-5 gap-2 text-sm">
-      <Collapsible
-        onOpenChange={(open) => {
-          if (open) void s.host.refetch()
-        }}
-      >
-        <CollapsibleTrigger>Private host details</CollapsibleTrigger>
-        <CollapsibleContent className="grid gap-2">
-          <p>
-            Historical sample at private connection, valid only at the time shown. Routes may have
-            changed. Reconnect with the private launcher for a new observation. Browser and
-            execution egress can differ.
-          </p>
-          {host?.observed ? (
-            <>
-              <p>
-                {utc(host.observed * 1000)} · Worker revision {host.worker_revision}
-              </p>
-              <p>
-                Uptime {host.uptime_seconds} s · Free disk {host.disk_free} bytes · Available memory{" "}
-                {host.memory_available} bytes
-              </p>
-              {[
-                ["IPv4", host.ipv4],
-                ["IPv6", host.ipv6],
-              ].map(([label, address]) => (
-                <div key={label}>
-                  {label} · <bdi>{address ?? "Unknown"}</bdi>{" "}
-                  {address && (
-                    <Button variant="outline" onClick={() => void copy(address)}>
-                      Copy {label}
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </>
-          ) : (
-            <p>
-              {s.host.isFetching ? "Checking…" : "No recent host sample. IPv4 and IPv6 unknown."}
-            </p>
-          )}
-          <Button
-            variant="outline"
-            disabled={s.host.isFetching}
-            onClick={() => void s.host.refetch()}
-          >
-            Check saved observation
-          </Button>
-        </CollapsibleContent>
-      </Collapsible>
+      <HostEvidence observation={s.host} copy={copy} />
       <Collapsible
         onOpenChange={(open) => {
           if (open) void s.history.refetch()
@@ -267,5 +218,66 @@ export function PrivateEvidence({ state: s }: Props) {
       </Collapsible>
       <p role="status">{copied}</p>
     </Card>
+  )
+}
+
+export function HostEvidence({
+  observation,
+  copy,
+}: {
+  observation: Props["state"]["host"]
+  copy: (value: string) => Promise<void>
+}) {
+  const host = observation.error || observation.isFetching ? undefined : observation.data
+  return (
+    <Collapsible
+      onOpenChange={(open) => {
+        if (open) void observation.refetch()
+      }}
+    >
+      <CollapsibleTrigger>Private host details</CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2">
+        <p>
+          Historical sample at private connection, valid only at the time shown. Routes may have
+          changed. Reconnect with the private launcher for a new observation. Browser and execution
+          egress can differ.
+        </p>
+        {host?.observed ? (
+          <>
+            <p>
+              {utc(host.observed * 1000)} · Worker revision {host.worker_revision}
+            </p>
+            <p>
+              Uptime {host.uptime_seconds} s · Free disk {host.disk_free} bytes · Available memory{" "}
+              {host.memory_available} bytes
+            </p>
+            {[
+              ["IPv4", host.ipv4],
+              ["IPv6", host.ipv6],
+            ].map(([label, address]) => (
+              <div key={label}>
+                {label} · <bdi>{address ?? "Unknown"}</bdi>{" "}
+                {address && (
+                  <Button variant="outline" onClick={() => void copy(address)}>
+                    Copy {label}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </>
+        ) : (
+          <p>
+            {observation.isFetching ? "Checking…" : "No recent host sample. IPv4 and IPv6 unknown."}
+          </p>
+        )}
+        <Button
+          variant="outline"
+          disabled={observation.isFetching}
+          onClick={() => void observation.refetch()}
+        >
+          Check saved observation
+        </Button>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

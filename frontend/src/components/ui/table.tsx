@@ -12,7 +12,8 @@ function keepHeadVisible(host: HTMLDivElement) {
   if (!table || !head) return
   const update = () => {
     const { top, height } = table.getBoundingClientRect()
-    const offset = Math.max(0, Math.min(-top, height - head.offsetHeight))
+    const boundary = document.getElementById("masthead")?.getBoundingClientRect().bottom ?? 0
+    const offset = Math.max(0, Math.min(boundary - top, height - head.offsetHeight))
     head.style.translate = offset ? "0 " + offset + "px" : ""
   }
   const reveal = (event: FocusEvent) => {
@@ -27,6 +28,8 @@ function keepHeadVisible(host: HTMLDivElement) {
   const observer = new ResizeObserver(update)
   observer.observe(table)
   observer.observe(head)
+  const masthead = document.getElementById("masthead")
+  if (masthead) observer.observe(masthead)
   window.addEventListener("scroll", update, { passive: true })
   host.addEventListener("focusin", reveal)
   update()

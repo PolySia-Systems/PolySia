@@ -54,13 +54,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   useEffect(() => {
     if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
   }, [active, client])
-  const host = useQuery({
-    enabled: false,
-    queryKey: ["host-details"],
-    gcTime: 0,
-    queryFn: ({ signal }) => hostDetails(signal),
-    retry: false,
-  })
+  const host = useHostObservation()
   const history = useQuery({ ...historyQuery, enabled: false })
   const [attempted, setAttempted] = useState<SendCommand>()
   const protect = useAction(async (change: SendCommand) => {
@@ -309,3 +303,13 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   }
 }
 export type OperationsState = ReturnType<typeof useOperations>
+
+export function useHostObservation() {
+  return useQuery({
+    enabled: false,
+    queryKey: ["host-details"],
+    gcTime: 0,
+    queryFn: ({ signal }) => hostDetails(signal),
+    retry: false,
+  })
+}

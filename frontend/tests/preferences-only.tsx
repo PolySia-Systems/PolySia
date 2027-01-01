@@ -58,4 +58,8 @@ export function Density() {
   return <span>{data?.tableSpacing}</span>
 }
 
+export function SystemHost() {
+  return null
+}
+
 export default Discovery

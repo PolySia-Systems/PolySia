@@ -407,6 +407,43 @@ test("tokens flow from primitives through roles to component decisions", () => {
 test("shared CSS and product code keep control styling and financial presentation local", () => {
   const manifest = JSON.parse(source("package.json"))
   const packages = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })
+  // Shipped component styles are local to the workspace. An unreviewed
+  // second palette or an additional stylesheet must fail this same gate.
+  const workspacePath = "src/workspace/premier.css"
+  const globalPath = JSON.parse(source("components.json")).tailwind.css
+  assert.deepEqual(
+    [...globSync("src/**/*.css")].map((path) => path.replaceAll("\\", "/")).sort(),
+    [globalPath, workspacePath].sort()
+  )
+  const local = (body) => {
+    const sheet = postcss.parse(body)
+    sheet.walkAtRules((rule) =>
+      assert.ok(["media", "container", "supports"].includes(rule.name), rule.name)
+    )
+    sheet.walkRules((rule) => {
+      for (const selector of rule.selectors) {
+        assert.match(
+          selector,
+          /^(?:#(?:shell|rail|masthead|searchBox|utils|operator|switcher|panel|workspace)|\.(?:railDrawer|systemSummary))\b/
+        )
+        assert.doesNotMatch(selector, /data-slot|data-state|data-metric/)
+      }
+    })
+    sheet.walkDecls((d) => {
+      if (d.prop.startsWith("--")) assert.match(d.prop, /^--p-[a-z-]+$/)
+      assert.doesNotMatch(d.value, rawColor)
+      assert.doesNotMatch(d.value, /--base-|url\(/)
+    })
+  }
+  local(source(workspacePath))
+  for (const sample of [
+    "#shell{color:#fff}",
+    "body{display:none}",
+    "#rail{--primary:green}",
+    "#panel{color:var(--base-frost)}",
+    "@import 'override.css'",
+  ])
+    assert.throws(() => local(sample))
   css.walkAtRules("import", (rule) => {
     const target = rule.params.match(/^["']([^"']+)["']/)?.[1]
     assert.ok(
