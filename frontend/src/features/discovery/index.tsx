@@ -7,7 +7,7 @@ import { useBudgetVisit } from "./state/budget"
 import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
-import { ObservationPeriod } from "./ui/observation-period"
+import { ObservationPeriod, useObservationPeriod } from "./ui/observation-period"
 import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
@@ -276,7 +276,7 @@ export function Discovery({
   )
   const budgetVisit = useBudgetVisit(research.scope)
   const enriched = !!board?.discovery?.buyers.some((buyer) => buyer.automatic)
-  const columns = useColumns(
+  const baseColumns = useColumns(
     comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : [],
     board?.discovery ? active?.address : undefined,
     research.compared,
@@ -284,6 +284,14 @@ export function Discovery({
     board
   )
   const sample = board?.discovery
+  const observation = useObservationPeriod(
+    board,
+    baseColumns.question,
+    !!isStale || query.isFetching
+  )
+  const columns = observation.projected
+    ? { ...baseColumns, results: observation.projected }
+    : baseColumns
   const unavailable =
     !advanced && board && sample ? missingReplays(board, columns.results) : undefined
   const layout = sample
@@ -468,7 +476,7 @@ export function Discovery({
     " @min-[36rem]:px-4 @min-[36rem]:font-semibold @max-[36rem]:[&>svg]:hidden" +
     (sample ? " @max-[22rem]:px-1.5 @max-[22rem]:gap-1" : "")
   const summary = board
-    ? comparisonView(comparison, board, !!isStale || (!sample && query.isFetching))
+    ? comparisonView(comparison, board, !!isStale || (!sample && query.isFetching), observation)
     : null
   const returnScope =
     hiddenBoard &&
@@ -559,7 +567,12 @@ export function Discovery({
   const rankingActions = buyerSource ? (
     <div className="flex items-center flex-wrap gap-x-3 ms-auto @max-[36rem]:w-full @max-[36rem]:justify-between @max-[36rem]:gap-x-1">
       {board && sample && hasRows && (
-        <ObservationPeriod board={board} rows={displayed} blocked={!!isStale || query.isFetching} />
+        <ObservationPeriod
+          observation={observation}
+          board={board}
+          rows={displayed}
+          blocked={!!isStale || query.isFetching}
+        />
       )}
       {modeControl}
       {hasRows && compareControl}

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Segments } from "@/components/controls"
 import { DailyBars, maximum } from "@/financial/reading"
-import { PeriodChoice } from "./observation-period"
+import { PeriodChoice, type Observation } from "./observation-period"
 import { replayWindows, type PeriodDays } from "../model/columns"
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
@@ -20,7 +20,12 @@ import { rankingLabel } from "../model/scope"
 import { assessComparison, type Selection } from "../state/comparison"
 
 export type Measures = Partial<Record<Board["sort"], number>>
-export function comparisonView(selection: Selection, board: Board, blocked: boolean) {
+export function comparisonView(
+  selection: Selection,
+  board: Board,
+  blocked: boolean,
+  observation: Observation
+) {
   const basis = assessComparison(selection, board, blocked)
   const { picks } = selection
   const scale: Measures = {}
@@ -44,12 +49,12 @@ export function comparisonView(selection: Selection, board: Board, blocked: bool
     picks.every((p) => !p.board.stale)
       ? replayWindows(picks)
       : undefined
-  return { ...basis, scale, wallets, label: wallets.name, picks, days }
+  return { ...basis, scale, wallets, label: wallets.name, picks, days, observation }
 }
 type Summary = ReturnType<typeof comparisonView>
 
 export function ReplayWindow({ summary }: { summary: Summary }) {
-  const [period, setPeriod] = useState<PeriodDays>(14)
+  const { days: period, choose: setPeriod } = summary.observation
   if (!summary.days) return null
   const days = period === 14 ? summary.days : replayWindows(summary.picks, period)
   return (

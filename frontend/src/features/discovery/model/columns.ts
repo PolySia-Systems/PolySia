@@ -336,7 +336,7 @@ function readField(
       reading &&
       fields[id][1] === 3 &&
       results &&
-      Array.from(results.values()).some((report) => report.copy_net)
+      Array.from(results.values()).some((report) => report.copy_net && !report.copy_net.replayDays)
     )
       return {
         detail: buyer.automatic
@@ -580,6 +580,47 @@ function alignedWindows(subjects: Subject[], period: PeriodDays) {
   return windows
 }
 
+// A period is a view of one archived replay. Keep the 14-day sparkline, market
+// counts and recent outcomes on their own explicit clocks. Never replace a
+// separate follower comparison with a captured result.
+export function periodReadings(
+  board: Board,
+  period: PeriodDays,
+  blocked: boolean
+): OutcomesByWallet {
+  const values: OutcomesByWallet = new Map()
+  for (const row of board.rows) {
+    const days = blocked ? undefined : recordedWindow({ board, row }, period)
+    const basis = { revision: board.discovery?.revision, replayDays: period }
+    const net: Reading = days
+      ? {
+          ...basis,
+          value: days.total,
+          unit: "USD",
+          detail:
+            period +
+            " completed UTC days · " +
+            days.series[0][0] +
+            " to " +
+            days.series[period - 1][0] +
+            ". Simulated copy PnL after costs. Other metrics keep their own intervals.",
+          windowMs: [
+            Date.parse(days.series[0][0] + "T00:00:00Z"),
+            Date.parse(days.series[period - 1][0] + "T00:00:00Z") + 86_400_000,
+          ],
+        }
+      : {
+          ...basis,
+          detail:
+            blocked || board.stale
+              ? "Refresh the sample to check these results."
+              : "No complete " + period + "-day replay for this trader.",
+        }
+    values.set(row.address, { copy_net: net })
+  }
+  return values
+}
+
 export function orderHeld(
   board: Board,
   key: FieldId,
@@ -598,6 +639,12 @@ export function orderHeld(
       available.some((reading) => reading.source !== available[0].source)
     )
   }
+  if (
+    key === "copy_net" &&
+    results &&
+    Array.from(results.values()).some((item) => item.copy_net?.replayDays)
+  )
+    return true
   return (
     fields[key][1] === 3 &&
     (!compatible ||

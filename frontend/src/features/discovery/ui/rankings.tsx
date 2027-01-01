@@ -551,8 +551,11 @@ const centered = new Set<FieldId>(["priority", "leader_curve", "daily_copy"])
 function fieldTitle(id: FieldId) {
   return function Title() {
     const { dense, board, results, compatible, layout, sortPage, read, displayed } = useRanking()
-    const title =
-      dense && id === "leader_curve"
+    const period =
+      id === "copy_net" && board.rows.length ? read(board.rows[0], id).replayDays : undefined
+    const title = period
+      ? "PnL · " + period + "D"
+      : dense && id === "leader_curve"
         ? trendLabel(displayed ?? board.rows, read)
         : dense
           ? headings[id][0]
@@ -586,7 +589,14 @@ function fieldTitle(id: FieldId) {
         </Button>
       )
     return (
-      <span className="text-muted-foreground" title={fields[id][0] + " · " + fields[id][2]}>
+      <span
+        className="text-muted-foreground"
+        title={
+          period
+            ? "Simulated copy PnL · " + period + " completed UTC days"
+            : fields[id][0] + " · " + fields[id][2]
+        }
+      >
         {title}
       </span>
     )

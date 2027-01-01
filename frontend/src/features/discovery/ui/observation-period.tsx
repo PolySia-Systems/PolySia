@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { CalendarRange } from "lucide-react"
 import { Segments, toolbar } from "@/components/controls"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/sheet"
 import { DailyBars, maximum } from "@/financial/reading"
 import { MetricValue } from "@/financial/values"
-import { recordedWindow, type PeriodDays } from "../model/columns"
+import { periodReadings, recordedWindow, type PeriodDays, type Question } from "../model/columns"
 import { traderIdentities, type Board, type Trader } from "../model/markets"
 
 const lengths = { fortnight: 14, month: 30, quarter: 90 } as const
@@ -20,57 +20,106 @@ export function PeriodChoice({
   days,
   choose,
 }: {
-  days: PeriodDays
+  days?: PeriodDays
   choose: (value: PeriodDays) => void
 }) {
   return (
     <Segments
       label="Observation period"
-      value={days === 14 ? "fortnight" : days === 30 ? "month" : "quarter"}
+      value={
+        days === undefined
+          ? undefined
+          : days === 14
+            ? "fortnight"
+            : days === 30
+              ? "month"
+              : "quarter"
+      }
       options={{ fortnight: "14D", month: "30D", quarter: "90D" }}
       onChange={(key) => choose(lengths[key])}
     />
   )
 }
 
-type Props = { board: Board; rows: Trader[]; blocked: boolean }
+export function useObservationPeriod(
+  board: Board | undefined,
+  question: Question,
+  blocked: boolean
+) {
+  const [selected, select] = useState<PeriodDays | "full">()
+  const supported =
+    (question === "overview" || question === "all") &&
+    !!board?.discovery?.buyers.some((b) => b.automatic?.copy_result)
+  const initial = useMemo(() => {
+    if (!supported || !board) return
+    if (board.rows.some((row) => recordedWindow({ board, row }, 30))) return 30
+    if (board.rows.some((row) => recordedWindow({ board, row }, 14))) return 14
+  }, [board, supported])
+  const active = supported && selected !== "full" ? (selected ?? initial) : undefined
+  const projected = useMemo(
+    () => (board && active ? periodReadings(board, active, blocked) : undefined),
+    [active, board, blocked]
+  )
+  return {
+    supported,
+    active,
+    projected,
+    choose: select,
+    days: active ?? (selected === "full" ? 30 : (selected ?? 30)),
+  }
+}
+export type Observation = ReturnType<typeof useObservationPeriod>
+
+type Props = { board: Board; rows: Trader[]; blocked: boolean; observation: Observation }
 
 export function ObservationPeriod(props: Props) {
+  const { active, supported, choose } = props.observation
   return (
-    <Sheet>
-      <SheetTrigger
-        render={
-          <Button
-            aria-label="Observation period"
-            title="Observation period"
-            variant="ghost"
-            className={
-              toolbar.field +
-              " before:border before:border-divider before:bg-surface text-caption @max-[80rem]:size-target @max-[80rem]:p-0"
-            }
-          />
-        }
-      >
-        <CalendarRange aria-hidden />
-        <span className="@max-[80rem]:sr-only">14D · 30D · 90D</span>
-      </SheetTrigger>
-      <SheetContent className="w-full max-w-[37rem]">
-        <SheetHeader>
-          <SheetTitle>Observation period</SheetTitle>
-          <SheetDescription>
-            Simulated copy PnL in USD for completed UTC days. Each result ends at its own last
-            recorded midnight. Changing the period leaves the original ranking and full replay
-            intact.
-          </SheetDescription>
-        </SheetHeader>
-        <PeriodResults {...props} />
-      </SheetContent>
-    </Sheet>
+    <>
+      {supported && (
+        <div className="@max-[83rem]:hidden">
+          <PeriodChoice days={active} choose={choose} />
+        </div>
+      )}
+      <Sheet>
+        <SheetTrigger
+          render={
+            <Button
+              aria-label="Observation period"
+              title="Observation period"
+              variant="ghost"
+              className={
+                toolbar.field +
+                " before:border before:border-divider before:bg-surface text-caption @max-[80rem]:size-target @max-[80rem]:p-0"
+              }
+            />
+          }
+        >
+          <CalendarRange aria-hidden className={supported ? "@max-[83rem]:hidden" : undefined} />
+          <span className={supported ? "@min-[83rem]:sr-only" : "@max-[80rem]:sr-only"}>
+            {supported ? (active ? active + "D" : "Full") : "14D · 30D · 90D"}
+          </span>
+        </SheetTrigger>
+        <SheetContent className="w-full max-w-[37rem]">
+          <SheetHeader>
+            <SheetTitle>Observation period</SheetTitle>
+            <SheetDescription>
+              Simulated copy PnL in USD for completed UTC days. Each result ends at its own last
+              recorded midnight.{" "}
+              {supported
+                ? "The period sets Copy PnL in Discovery and Compare. Daily bars still cover 14 days."
+                : "Choose Overview or All 17 to apply a recorded period to the table."}
+            </SheetDescription>
+          </SheetHeader>
+          <PeriodResults {...props} />
+        </SheetContent>
+      </Sheet>
+    </>
   )
 }
 
-function PeriodResults({ board, rows, blocked }: Props) {
-  const [days, choose] = useState<PeriodDays>(30)
+function PeriodResults({ board, rows, blocked, observation }: Props) {
+  const { days, choose, supported, active } = observation
   const names = traderIdentities(rows)
   const records =
     !blocked && !board.stale
@@ -79,7 +128,19 @@ function PeriodResults({ board, rows, blocked }: Props) {
   const peak = maximum(records.flatMap((record) => record.series.map(([, v]) => v)))
   return (
     <div className="grid gap-3 mt-4">
-      <PeriodChoice days={days} choose={choose} />
+      <div className="flex items-center flex-wrap gap-2">
+        <PeriodChoice days={supported ? active : days} choose={choose} />
+        {supported && (
+          <Button variant="outline" aria-pressed={!active} onClick={() => choose("full")}>
+            Full replay
+          </Button>
+        )}
+      </div>
+      {supported && !active && (
+        <p className="text-caption">
+          Full replay shown in the table. The preview below covers {days} days.
+        </p>
+      )}
       <p role="status" className="text-caption text-muted-foreground">
         {blocked || board.stale
           ? "Refresh the sample to check these results."

@@ -837,6 +837,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       copyDuration,
       dailyWindow,
       replayWindows,
+      periodReadings,
       observed,
       observeRows,
       priorityPlaces,
@@ -1317,6 +1318,18 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ...simulated,
         discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
       }
+      if (duration === "table") {
+        const sample = { ...report, rows: group }
+        const projection = periodReadings(sample, period, false)
+        const read = observeRows(sample, projection)
+        const missing = periodReadings(sample, period, true)
+        assert.equal(observeRows(sample, missing)(group[0], "copy_net").value, undefined)
+        assert.deepEqual(
+          read(group[0], "daily_copy").series,
+          observeRows(sample, new Map())(group[0], "daily_copy").series
+        )
+        return group.map((row) => read(row, "copy_net").value)
+      }
       if (duration) return copyDuration({ ...report, rows: group }, new Map())
       return replayWindows(
         group.map((row) => ({ row, board: report })),
@@ -1342,6 +1355,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(showWindows({}, false, 90, long)?.[0].total, "41.50")
     assert.equal(showWindows({}, false, 90, long)?.[1].without, "41.00")
     assert.equal(showWindows({}, false, 30, closed), undefined)
+    assert.deepEqual(showWindows({}, "table", 30, long), ["11.50", "11.50"])
+    assert.deepEqual(showWindows({ interrupted: true }, "table", 90, long), ["41.50", undefined])
+    assert.deepEqual(showWindows({}, "table", 90, closed), [undefined, undefined])
     for (const patch of [
       { prior_daily: long.prior_daily.slice(1) },
       { prior_daily: long.prior_daily.slice(-16) },

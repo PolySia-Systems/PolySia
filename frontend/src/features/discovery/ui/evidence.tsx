@@ -412,8 +412,9 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
                 <h3>Trader and copy results</h3>
                 <p>
                   Lifetime is the trader’s realized result in USDC. Copy PnL shows a simulation in
-                  USD. Its total covers the full recorded interval. Daily bars show the last 14
-                  completed UTC days, so their sum can differ from the total.
+                  USD. The selected period applies to recorded Copy PnL in Overview and All 17. Full
+                  replay covers the entire recorded interval. Daily bars show the last 14 completed
+                  UTC days, so their sum can differ from the total.
                 </p>
                 <h3>Recent markets</h3>
                 <p>

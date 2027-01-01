@@ -51,6 +51,7 @@ export type Reading = {
   series?: [string, string][]
   fraction?: [bigint, bigint]
   windowMs?: readonly [number, number]
+  replayDays?: 14 | 30 | 90
   revision?: string
   source?: string
 }
