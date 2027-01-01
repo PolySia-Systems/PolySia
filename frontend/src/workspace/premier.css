@@ -1921,3 +1921,17 @@
     margin: 20px 0 8px;
   }
 }
+
+/* Premier Plus Standard phone readings. */
+#workspace .mgrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+#workspace .mgrid > span:nth-child(2) {
+  align-items: center;
+  text-align: center;
+}
+#workspace .mgrid > span:last-child {
+  align-items: flex-end;
+  text-align: right;
+}

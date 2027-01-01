@@ -313,18 +313,15 @@ function Inspect({ row }: { row: { original: Trader } }) {
     gridFields,
     featured,
   } = useRanking()
-  const lead = priority
-  // Use one score per identity. Preserve a personal layout's explicit order.
+  // Keep the score beside the identity and the selected readings below it.
   const promoteScore = gridFields?.[0] === "priority"
-  const showScore =
-    promoteScore ||
-    (overview && lead && lead !== "priority" && layout && !layout.hidden.includes("priority"))
   const visibleDetails = promoteScore ? gridFields?.slice(1) : gridFields
   // A rank-only row can have lifetime earnings with no history series.
   // Show the actual amount with its own label, never a synthesized plot.
   const details = visibleDetails?.map((id) =>
-    featured &&
-    promoteScore &&
+    (overview || featured) &&
+    layout &&
+    !layout.hidden.includes("realized") &&
     id === "leader_curve" &&
     layout?.sort !== "leader_curve" &&
     !visibleDetails.includes("realized") &&
@@ -333,15 +330,6 @@ function Inspect({ row }: { row: { original: Trader } }) {
       ? "realized"
       : id
   )
-  const chart =
-    lead === "copy_net" ? "daily_copy" : lead === "realized" ? "leader_curve" : undefined
-  const pairedWin =
-    lead === "copy_net" ? "copy_wins" : lead === "recent_net" ? "recent_wins" : undefined
-  const supporting =
-    layout && pairedWin && visible(layout).includes(pairedWin)
-      ? read(row.original, pairedWin)
-      : undefined
-  const spark = layout && chart && !layout.hidden.includes(chart) && read(row.original, chart)
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
   const rankOnly = board.discovery && !buyer && !places && row.original.rank != null
   const pressed = useRef<{ board: Board; metric?: FieldId } | null>(null)
@@ -428,8 +416,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
             {board.discovery && (
               <small
                 className={
-                  !rankOnly &&
-                  (!buyer || buyer.unattributed_buy_at || (priority && !overview && !supporting))
+                  !rankOnly && (!buyer || buyer.unattributed_buy_at)
                     ? "block text-xs font-normal text-muted-foreground"
                     : "sr-only"
                 }
@@ -446,36 +433,23 @@ function Inspect({ row }: { row: { original: Trader } }) {
               </small>
             )}
           </span>
-          {showScore && (
+          {promoteScore && (
             <span className="flex items-center justify-end gap-2 shrink-0">
               <span className="sr-only">Priority</span>
               <ReadingValue id="priority" dense result={read(row.original, "priority")} />
             </span>
           )}
-          {spark && spark.series && chart && (
-            <span className="w-[19%] shrink-0 @max-[22rem]:hidden self-center">
-              <span className="sr-only">{chart === "daily_copy" ? "14 days" : "Trend"}</span>
-              <ReadingValue id={chart} dense result={spark} />
-            </span>
-          )}
-          {lead && (
-            <span className="text-end min-w-0 shrink-0 wrap-anywhere w-[31%] @max-[22rem]:w-[38%]">
-              <span className="sr-only @max-[18rem]:not-sr-only @max-[18rem]:block text-muted-foreground text-xs font-normal">
-                {fields[lead][0]}
-              </span>
-              <ReadingValue id={lead} dense result={read(row.original, lead)} />
-              {supporting && pairedWin && (
-                <span className="flex items-center justify-end gap-1 text-muted-foreground text-xs leading-tight flex-wrap">
-                  <span>{pairedWin === "copy_wins" ? "Win" : "Recent win"}</span>
-                  <ReadingValue id={pairedWin} result={supporting} dense supporting />
-                </span>
-              )}
-            </span>
-          )}
         </Button>
       </div>
       {details && details.length > 0 && (
-        <span className="grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 -me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:gap-x-1.5 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden">
+        <span
+          className={
+            (overview
+              ? "mgrid grid "
+              : "grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 @max-[25rem]:gap-x-1.5 ") +
+            "-me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden"
+          }
+        >
           {details.map((id) => (
             <span
               key={id}
@@ -622,6 +596,35 @@ const measures = ids
   .filter((id) => id !== "wallet")
   .map((id) => column.display({ id, header: fieldTitle(id), cell: measure(id) }))
 
+// Premier phoneCards. Use the same readings as the table. On a public-only
+// board, keep the selected metric and fill from the available public columns.
+function phoneCards(
+  fields: FieldId[],
+  overview?: boolean,
+  featured?: boolean,
+  selected?: FieldId,
+  sort?: FieldId | null
+): FieldId[] {
+  if (!overview && !featured) return fields
+  const values: FieldId[] = ["leader_curve", "copy_net", "copy_wins"]
+  if (!overview) values.push("profit_gap")
+  const summary = overview
+    ? [...new Set([...values, ...fields])]
+        .filter((k) => k !== "priority" && fields.includes(k))
+        .slice(0, 3)
+    : values
+  if (
+    sort &&
+    sort !== "priority" &&
+    sort !== "wallet" &&
+    !summary.includes(sort) &&
+    (!overview || fields.includes(sort))
+  )
+    summary[summary.length - 1] = sort
+  if (selected && selected !== "priority" && !summary.includes(selected)) summary[1] = selected
+  return fields.includes("priority") ? ["priority", ...summary] : summary
+}
+
 function presentationState(
   layout: TableLayout | undefined,
   room: number,
@@ -759,21 +762,15 @@ export const Rankings = memo(function Rankings(props: Props) {
   const { focusMetric, setFocusMetric } = props
   const narrowFields = view.measures
   const scope = narrowFields.join("|")
-  const card: FieldId[] = ["priority", "leader_curve", "copy_net", "copy_wins", "profit_gap"]
-  const sorted = layout?.sort
-  if (sorted && sorted !== "wallet" && !card.includes(sorted)) card[card.length - 1] = sorted
-  const gridFields =
-    view.narrow && !props.overview && narrowFields.length
-      ? props.featured
-        ? card
-        : narrowFields
-      : undefined
   const priority = props.overview
     ? focusMetric?.view === scope
       ? focusMetric.field
       : narrowFields.includes("copy_net")
         ? "copy_net"
         : narrowFields[0]
+    : undefined
+  const gridFields = narrowFields.length
+    ? phoneCards(narrowFields, props.overview, props.featured, priority, layout?.sort)
     : undefined
   const sort = layout?.sort
   const paused = sort && orderHeld(board, sort, props.results, props.compatible)
@@ -815,7 +812,6 @@ export const Rankings = memo(function Rankings(props: Props) {
     (props.overview ||
       view.narrow ||
       (sort && (paused || (trackOrder && clippedOrder) || layout?.hidden.includes(sort))))
-  const showDaily = priority === "copy_net" && narrowFields.includes("daily_copy")
   const cellClass = (key: string, header = false) => {
     if (layout && key === "pick" && view.narrow)
       return (
@@ -1095,9 +1091,7 @@ export const Rankings = memo(function Rankings(props: Props) {
                       className={
                         "relative min-h-target items-center justify-between gap-1 " +
                         (places ? "ps-[4.75rem] " : "ps-target ") +
-                        (showDaily
-                          ? "grid grid-cols-[minmax(0,1fr)_19%_31%] @max-[22rem]:flex"
-                          : "flex")
+                        "flex"
                       }
                     >
                       {props.favorites && (
@@ -1118,15 +1112,7 @@ export const Rankings = memo(function Rankings(props: Props) {
                         </Button>
                       )}
                       <span className="flex items-center justify-between gap-1 min-w-0 flex-1">
-                        <span
-                          className={
-                            priority && showOrder
-                              ? showDaily
-                                ? "@max-[22rem]:sr-only"
-                                : "sr-only"
-                              : undefined
-                          }
-                        >
+                        <span className={priority && showOrder ? "sr-only" : undefined}>
                           {props.favorites?.onlyStarred ? (
                             "Starred"
                           ) : (
@@ -1145,20 +1131,12 @@ export const Rankings = memo(function Rankings(props: Props) {
                           />
                         )}
                       </span>
-                      {showDaily && (
-                        <span
-                          title="14 completed UTC days"
-                          className="text-center text-muted-foreground font-medium @max-[22rem]:hidden"
-                        >
-                          14D
-                        </span>
-                      )}
                       {priority && setFocusMetric && (
                         <ChoiceMenu<FieldId>
                           label="Visible metric"
                           className={
                             "w-auto justify-self-end border-0 bg-transparent text-xs! py-0 px-0! gap-1 shadow-none " +
-                            (showDaily ? "max-w-full" : "max-w-[78%]")
+                            "max-w-[78%]"
                           }
                           selectedLabel={metricLabel(priority)}
                           options={

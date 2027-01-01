@@ -3670,6 +3670,12 @@ async function checkFrozenPair(
   await expect(metric).toHaveCount(0)
   await expect(grid.locator("tbody tr").first().locator("[data-reading=realized]")).toBeVisible()
   await button(page, "Standard").click()
+  const readings = grid.locator("tbody tr").first()
+  await expect(readings.locator("[data-reading=realized]")).toBeVisible()
+  // This sample has no copy terms. Keep all three public readings visible.
+  await expect(readings.locator("[data-reading=markets]")).toBeVisible()
+  await expect(readings.locator("[data-reading=active_days]")).toBeVisible()
+  await expect(readings.locator("[data-reading=copy_net]")).toHaveCount(0)
   await metric.click()
   await expect(page.getByRole("listbox")).toBeVisible()
   await page.keyboard.press("Escape")
