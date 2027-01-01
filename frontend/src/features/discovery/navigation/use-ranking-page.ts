@@ -195,7 +195,9 @@ export function useRankingPage(
     },
     returnFocus: () => {
       const id = opener.current || (restoreComparison ? "compare-traders" : "")
-      const trigger = id ? document.getElementById(id) : null
+      const trigger =
+        (id ? document.getElementById(id) : null) ??
+        (id === "rail-compare-traders" ? document.querySelector("[data-navigation-trigger]") : null)
       return trigger instanceof HTMLButtonElement &&
         !trigger.disabled &&
         trigger.getClientRects().length

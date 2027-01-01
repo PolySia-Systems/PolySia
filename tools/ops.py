@@ -592,6 +592,32 @@ def start(project, port, view, *, expected_image=None, quiet_output=nullcontext)
                 "--wait", "--wait-timeout", "90", quiet=bool(view), overrides=(override,))
 
 
+def cpu_sample(path=Path("/proc/stat")):
+    """Linux aggregate CPU. Exclude guest fields already counted in user and nice."""
+    from time import sleep
+
+    def counters():
+        with path.open() as stream:
+            label, *values = stream.readline().split()
+        if label != "cpu" or len(values) < 8:
+            raise ValueError
+        return tuple(map(int, values[:8]))
+
+    try:
+        start = monotonic()
+        before = counters()
+        sleep(0.25)
+        delta = [end - initial for end, initial in zip(counters(), before)]
+        elapsed = round((monotonic() - start) * 1000)
+        if min(delta) < 0 or sum(delta) == 0 or not 1 <= elapsed <= 2000:
+            return None
+        # The host may be virtual. Steal, idle and iowait are not CPU work.
+        return dict(busy=sum(delta[i] for i in (0, 1, 2, 5, 6)),
+                    total=sum(delta), elapsed_ms=elapsed)
+    except (OSError, ValueError):
+        return None
+
+
 def host_sample(project, port, target):
     """Report one local kernel observation over the protected launcher path."""
     from ipaddress import ip_address
@@ -602,12 +628,16 @@ def host_sample(project, port, target):
     app = services["app"]["Id"]
     require(re.fullmatch("[a-f0-9]{32}", target) and
             small_file(app, "/tmp/polysia-owner/installation") == target, "Wrong installation.")
+    cpu = cpu_sample()
+    disk = shutil.disk_usage(ROOT)
+    memory = {line.split(":")[0]: int(line.split()[1]) * 1024
+              for line in Path("/proc/meminfo").read_text().splitlines()
+              if line.startswith(("MemTotal:", "MemAvailable:"))}
     facts = dict(installation=target, observed=int(time()), ipv4=None, ipv6=None,
                  worker_revision=small_file(services["shadow-worker"]["Id"], "/app/polysia/release.txt"),
-                 disk_free=shutil.disk_usage(ROOT).free,
+                 disk_free=disk.free, disk_total=disk.total, cpu=cpu,
                  uptime_seconds=int(float(Path("/proc/uptime").read_text().split()[0])),
-                 memory_available=next((int(line.split()[1])*1024 for line in
-                     Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")), None))
+                 memory_available=memory.get("MemAvailable"), memory_total=memory.get("MemTotal"))
     for family in (4, 6):
         # Do not probe a remote endpoint or guess among multiple default interfaces.
         try:

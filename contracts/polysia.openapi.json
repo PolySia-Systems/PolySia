@@ -853,6 +853,52 @@
         "title": "Activation",
         "type": "object"
       },
+      "ActiveSession": {
+        "additionalProperties": false,
+        "properties": {
+          "age_seconds": {
+            "exclusiveMaximum": 3600.0,
+            "minimum": 0.0,
+            "title": "Age Seconds",
+            "type": "integer"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "reference": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "current",
+          "age_seconds"
+        ],
+        "title": "ActiveSession",
+        "type": "object"
+      },
+      "ActiveSessions": {
+        "additionalProperties": false,
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveSession"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "ActiveSessions",
+        "type": "object"
+      },
       "ActivityPeriod": {
         "additionalProperties": false,
         "properties": {
@@ -7061,9 +7107,47 @@
         "title": "Holding",
         "type": "object"
       },
+      "HostCpu": {
+        "additionalProperties": false,
+        "properties": {
+          "busy": {
+            "minimum": 0.0,
+            "title": "Busy",
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2000.0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "total": {
+            "exclusiveMinimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "busy",
+          "total",
+          "elapsed_ms"
+        ],
+        "title": "HostCpu",
+        "type": "object"
+      },
       "HostObservation": {
         "additionalProperties": false,
         "properties": {
+          "cpu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostCpu"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "disk_free": {
             "anyOf": [
               {
@@ -7074,6 +7158,18 @@
               }
             ],
             "title": "Disk Free"
+          },
+          "disk_total": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Total"
           },
           "ipv4": {
             "anyOf": [
@@ -7107,6 +7203,18 @@
               }
             ],
             "title": "Memory Available"
+          },
+          "memory_total": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Total"
           },
           "observed": {
             "anyOf": [
@@ -15577,6 +15685,26 @@
         "title": "SessionLimit",
         "type": "object"
       },
+      "SessionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "reference": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "current"
+        ],
+        "title": "SessionTarget",
+        "type": "object"
+      },
       "SettingOrigin": {
         "additionalProperties": false,
         "properties": {
@@ -20034,6 +20162,81 @@
         "x-effect": "read"
       }
     },
+    "/api/end-session": {
+      "post": {
+        "operationId": "endOwnerSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "End Session",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 128,
+        "x-effect": "save"
+      }
+    },
     "/api/entry-example": {
       "post": {
         "operationId": "entryExample",
@@ -22508,6 +22711,70 @@
         ],
         "x-access": "same-origin",
         "x-effect": "private-read"
+      }
+    },
+    "/api/owner-sessions": {
+      "get": {
+        "operationId": "ownerSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveSessions"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Owner Sessions",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/pause": {

@@ -1,7 +1,8 @@
 import { ActionCenter } from "./shell"
 import { ThemeSwitch, PageToolsSlot } from "./page-tools"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { exitWorkspace, useSession, useRuntime } from "@/platform/preferences/session"
+import { SessionControls } from "./sessions"
+import { useSession, useRuntime } from "@/platform/preferences/session"
 import signal from "../../../brand/signal.svg"
 import {
   Activity,
@@ -9,7 +10,6 @@ import {
   CircleHelp,
   Grid2X2,
   Keyboard,
-  LogOut,
   Wallet,
   ChevronDown,
   type LucideIcon,
@@ -83,10 +83,11 @@ export function Navigation<T extends string>({
   navigate: (id: T) => void
 }) {
   const { collapsed, setOpen } = useSidebar()
-  const { expanded, expand, alert } = useContext(ActionCenter)
+  const { expanded, expand, alert: needsReview } = useContext(ActionCenter)
   const { setToolbar, setRail } = useContext(PageToolsSlot)
   const session = useSession()
   const owner = useProfile(session.target)
+  const alert = session.active && needsReview
   const runtime = useRuntime(session.active)
   const service = runtime.isError ? undefined : runtime.data
   const operations = items.find((item) => item.id === "operations")
@@ -209,14 +210,20 @@ export function Navigation<T extends string>({
                 size="icon"
                 variant="ghost"
                 title="Action center"
-                aria-label={alert ? "Action center · Needs review" : "Action center"}
-                aria-expanded={route === home && session.active ? expanded : undefined}
+                aria-label={alert || owner.dirty ? "Action center · Needs review" : "Action center"}
+                aria-expanded={
+                  route === home && session.active && !owner.dirty
+                    ? expanded
+                    : panel === "Action center"
+                }
                 onClick={() =>
-                  route === home && session.active ? expand(!expanded) : setPanel("Action center")
+                  route === home && session.active && !owner.dirty
+                    ? expand(!expanded)
+                    : setPanel("Action center")
                 }
               >
                 <Bell aria-hidden />
-                {alert && <span className="attentionDot" />}
+                {(alert || owner.dirty) && <span className="attentionDot" />}
               </Button>
               <i />
               <div id="operator">
@@ -257,7 +264,7 @@ export function Navigation<T extends string>({
                 variant="ghost"
                 size="icon"
                 aria-label="Profile and settings"
-                title={profileTitle(owner.profile)}
+                title={owner.dirty ? "Unsaved profile changes" : profileTitle(owner.profile)}
                 onClick={() => setPanel("Profile and settings")}
               >
                 <Portrait profile={owner.profile} />
@@ -358,6 +365,19 @@ export function Navigation<T extends string>({
                 )}
                 {panel === "Action center" && (
                   <>
+                    {owner.dirty && (
+                      <Button variant="outline" onClick={() => setPanel("Profile and settings")}>
+                        Resume profile edits
+                      </Button>
+                    )}
+                    {operations && (
+                      <Button variant="outline" onClick={() => setPanel("System status")}>
+                        System status
+                      </Button>
+                    )}
+                    {alert && (
+                      <p role="status">Check account restrictions and alerts before continuing.</p>
+                    )}
                     {session.active && (
                       <Button
                         variant="outline"
@@ -385,16 +405,7 @@ export function Navigation<T extends string>({
                   <>
                     <ProfileEditor owner={owner} />
                     {settings && destination(settings)}
-                    {session.active && (
-                      <Button
-                        variant="outline"
-                        aria-label="Sign out of all workspace sessions"
-                        onClick={() => void exitWorkspace()}
-                      >
-                        <LogOut aria-hidden />
-                        Sign out of all sessions
-                      </Button>
-                    )}
+                    {session.active && <SessionControls />}
                   </>
                 )}
               </div>
@@ -409,6 +420,21 @@ export function Navigation<T extends string>({
       <div ref={setRail} className="shortcuts empty:hidden" />
       <div className="railtail">
         <hr />
+        {operations && (
+          <Button
+            variant="ghost"
+            className="nav systemShortcut"
+            aria-label="System status"
+            title="System status"
+            onClick={() => {
+              setOpen(false)
+              setPanel("System status")
+            }}
+          >
+            <Activity aria-hidden />
+            <small>System</small>
+          </Button>
+        )}
         {group("Workspace")}
         <Button
           variant="ghost"

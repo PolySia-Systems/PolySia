@@ -233,7 +233,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "e670aaff959e960e4ee7278ba4da34830c16127c754e0d0874c8f425df2483f3",
+    "07d00cf80a78ced9b9f00d8d40cac3904116e21d6ff7d8773b6b8120b49609a7",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.
@@ -486,7 +486,10 @@ test("wallet coverage uses one index and bounded lookups regardless of order", (
     }))
     const result = coverage({ wallets })
     assert.equal(inScope(rows, result), true)
-    assert.deepEqual(rows.map((w) => result.values.get(w.id)?.address), rows.map((w) => w.address))
+    assert.deepEqual(
+      rows.map((w) => result.values.get(w.id)?.address),
+      rows.map((w) => w.address)
+    )
     assert.equal(reads, n)
     for (const change of [{ address: "0x" + "f".repeat(40) }, { revision: 2 }, { label: "Other" }])
       assert.equal(inScope([{ ...rows[0], ...change }, ...rows.slice(1)], result), false)

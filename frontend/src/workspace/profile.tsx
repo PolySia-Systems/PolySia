@@ -42,12 +42,11 @@ export function Portrait({ profile: p, large = false }: { profile: Profile; larg
 }
 
 export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> }) {
-  const [draft, setDraft] = useState(owner.profile)
+  const { draft, setDraft, dirty } = owner
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [saved, confirm] = useState(false)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(owner.profile)
   const issue =
     draft.handle && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(draft.handle)
       ? "Use letters, numbers, underscores, dots or hyphens. Start with a letter, number or underscore."
@@ -115,7 +114,8 @@ export function ProfileEditor({ owner }: { owner: ReturnType<typeof useProfile> 
               if (!file || busy) return
               setBusy(true)
               try {
-                edit({ photo: await thumbnail(file) })
+                const photo = await thumbnail(file)
+                if (input.current) edit({ photo })
               } catch {
                 setError("Choose a readable PNG, JPG or WebP up to 2 MB.")
               } finally {

@@ -1601,3 +1601,86 @@
   color: var(--primary);
   background: var(--picked);
 }
+#rail .systemShortcut {
+  display: none;
+}
+@media (min-width: 741px) and (max-width: 840px) {
+  #rail .systemShortcut {
+    display: flex;
+  }
+}
+
+/* The compact reading puts the exact amounts below the trader, with a
+   separate touch target for the watchlist and the comparison. */
+@media (max-width: 740px) {
+  @container density (18rem <= width < 36rem) {
+    #workspace [data-traders="market"] {
+      display: block;
+    }
+    #workspace [data-traders="market"] :is(thead, tbody) {
+      display: block;
+      width: 100%;
+    }
+    #workspace [data-traders="market"] thead tr {
+      display: flex;
+      align-items: center;
+    }
+    #workspace [data-traders="market"] thead tr th:nth-child(3) {
+      flex: 1;
+    }
+    #workspace [data-traders="market"] tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 2.75rem 2.75rem;
+      align-items: center;
+      padding-block: 2px;
+    }
+    #workspace [data-traders="market"] td[data-reading-role] {
+      height: auto;
+      min-width: 0;
+      width: auto;
+    }
+    #workspace [data-traders="market"] td[data-reading-role="pick"] {
+      grid-row: 1;
+      grid-column: 3;
+    }
+    #workspace [data-traders="market"] td[data-reading-role="rank"] {
+      grid-row: 1;
+      grid-column: 2;
+    }
+    #workspace [data-traders="market"] td[data-reading-role="name"] {
+      grid-row: 1;
+      grid-column: 1;
+      padding-inline: 0;
+    }
+    #workspace [data-traders="market"] td[data-reading-role="value"] {
+      grid-column: 1/-1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: flex-start;
+      gap: 2px 6px;
+      padding: 0 6px 6px;
+      font-size: var(--p-label-size);
+    }
+    #workspace [data-traders="market"] td[data-reading-role="value"] [data-amount-label] {
+      display: inline;
+      color: var(--muted-foreground);
+      font-weight: 400;
+    }
+    #workspace [data-traders="market"] td[data-reading-role="value"] small {
+      margin-inline-start: auto;
+    }
+  }
+  @container density (18rem <= width < 36rem) {
+    #workspace [data-traders="market"] td[data-reading-role="value"] > .marketAmount {
+      width: max(8rem, calc(48% - 4.5rem));
+      text-align: end;
+    }
+    #workspace [data-traders="market"] thead tr th:nth-child(1) {
+      order: 4;
+    }
+    #workspace [data-traders="market"] thead tr th:nth-child(2) {
+      order: 3;
+    }
+  }
+}

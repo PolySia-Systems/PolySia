@@ -77,6 +77,82 @@ class OwnerAccess(TestCase):
         with patch.object(owner, "time", return_value=owner.time()+121):
             self.assertIsNone(owner.host_observation("a"*32,sample).ipv4)
 
+    def test_invalid_or_expired_host_observation_hides_all_private_details(self):
+        sample = self.directory / "host"
+        installation = "a"*32
+        facts = dict(installation=installation, observed=1000, ipv4="192.0.2.1",
+                     ipv6=None, worker_revision=None, uptime_seconds=45, disk_free=98,
+                     disk_total=100, memory_available=87, memory_total=88,
+                     cpu=dict(busy=25, total=100, elapsed_ms=250))
+        with patch.object(owner, "time", return_value=1000):
+            sample.write_text(json.dumps(facts))
+            self.assertEqual(owner.host_observation(installation, sample).cpu.busy, 25)
+            for bad in (dict(observed=880), dict(observed=1001), dict(disk_total=90),
+                        dict(memory_available=-1), dict(memory_total=80),
+                        dict(cpu=dict(busy=3, total=2, elapsed_ms=250))):
+                sample.write_text(json.dumps(facts | bad))
+                hidden = owner.host_observation(installation, sample)
+                self.assertIsNone(hidden.observed)
+                self.assertIsNone(hidden.cpu)
+                self.assertIsNone(hidden.ipv4)
+
+    def test_selected_exit_requires_correct_caller_scope_and_leaves_other_tabs_intact(self):
+        path = "/api/owner-sessions"
+        end = "/api/end-session"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.sign_in()
+        previous = self.client.headers["authorization"]
+        self.sign_in()
+        me = self.client.headers["authorization"]
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        for auth in (previous, me):
+            self.assertNotIn(auth[7:], response.text)
+            self.assertNotIn(owner.digest(auth[7:]), response.text)
+        rows = response.json()["sessions"]
+        self.assertEqual([row["current"] for row in rows], [False, True])
+        other = dict(reference=rows[0]["reference"], current=False)
+        current = dict(reference=rows[1]["reference"], current=True)
+        for wrong in (other | dict(current=True), current | dict(current=False)):
+            self.assertEqual(self.client.post(end, json=wrong).status_code, 409)
+        self.assertEqual(self.client.post(end, headers={"origin": "http://example.invalid"}, json=other).status_code, 403)
+        self.assertEqual(self.client.post(end, json=other).status_code, 200)
+        self.assertEqual(self.client.post(end, json=other).status_code, 409)
+        self.assertEqual(self.client.get(path, headers={"authorization": previous}).status_code, 403)
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.sign_in()
+        self.assertEqual(self.client.post(end, json=current, headers={"authorization": me}).status_code, 200)
+        self.assertEqual(self.client.get(path, headers={"authorization": me}).status_code, 403)
+        self.assertEqual(len(self.client.get(path).json()["sessions"]), 1)
+        self.assertEqual(self.client.post("/api/sign-out", content=b"").status_code, 200)
+        self.assertEqual(self.client.get(path).status_code, 403)
+
+    def test_ending_one_session_rechecks_its_pending_read_before_delivery(self):
+        entered, release = Event(), Event()
+
+        def read():
+            entered.set()
+            release.wait(5)
+            return SETTINGS
+
+        self.app.dependency_overrides[research.snapshot] = lambda: read
+        self.sign_in()
+        previous = self.client.headers["authorization"]
+        self.sign_in()
+        row = self.client.get("/api/owner-sessions").json()["sessions"][0]
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(self.client.get, "/api/workspace", headers={"authorization": previous})
+            self.assertTrue(entered.wait(4))
+            try:
+                target = dict(reference=row["reference"], current=False)
+                self.assertEqual(self.client.post("/api/end-session", json=target).status_code, 200)
+            finally:
+                release.set()
+            response = result.result(4)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("preferences", response.text)
+        self.assertEqual(self.client.get("/api/workspace").status_code, 200)
+
     def test_revoke_with_response_in_flight(self):
         entered, release = Event(), Event()
 

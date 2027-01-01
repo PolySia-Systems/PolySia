@@ -230,8 +230,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         ) : (
           <p role="status">Checking workspace access and saved revisions…</p>
         ))}
-      {signedIn && discovering && !shield && (
+      {signedIn && !shield && (
         <Overview
+          visible={discovering}
           selected={tradingWallet}
           select={chooseWallet}
           open={inspectAccount}

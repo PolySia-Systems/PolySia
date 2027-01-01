@@ -221,6 +221,14 @@ export function PrivateEvidence({ state: s }: Props) {
   )
 }
 
+function capacity(available: number | null, total?: number | null) {
+  if (available == null) return "Unknown"
+  const gib = (bytes: number) => (bytes / 1073741824).toFixed(2) + " GiB"
+  return total == null
+    ? gib(available) + " available"
+    : gib(available) + " of " + gib(total) + " available"
+}
+
 export function HostEvidence({
   observation,
   copy,
@@ -244,13 +252,45 @@ export function HostEvidence({
         </p>
         {host?.observed ? (
           <>
-            <p>
-              {utc(host.observed * 1000)} · Worker revision {host.worker_revision}
+            <p className="text-caption text-muted-foreground">
+              Observed {utc(host.observed * 1000)}
             </p>
-            <p>
-              Uptime {host.uptime_seconds} s · Free disk {host.disk_free} bytes · Available memory{" "}
-              {host.memory_available} bytes
-            </p>
+            <dl className="grid gap-3 rounded-control border p-3 tabular-nums [&_dt]:text-caption [&_dt]:text-muted-foreground [&_dd]:font-medium">
+              <div>
+                <dt>CPU busy</dt>
+                <dd>
+                  {host.cpu
+                    ? ((100 * host.cpu.busy) / host.cpu.total).toFixed(1) +
+                      "% over " +
+                      host.cpu.elapsed_ms +
+                      " ms"
+                    : "Unknown"}
+                </dd>
+              </div>
+              <div>
+                <dt>Memory</dt>
+                <dd>{capacity(host.memory_available, host.memory_total)}</dd>
+              </div>
+              <div>
+                <dt>Installation disk</dt>
+                <dd>{capacity(host.disk_free, host.disk_total)}</dd>
+              </div>
+              <div>
+                <dt>Host uptime</dt>
+                <dd>
+                  {host.uptime_seconds == null
+                    ? "Unknown"
+                    : Math.floor(host.uptime_seconds / 3600) +
+                      " h " +
+                      Math.floor((host.uptime_seconds % 3600) / 60) +
+                      " min"}
+                </dd>
+              </div>
+              <div>
+                <dt>Worker revision</dt>
+                <dd className="wrap-anywhere">{host.worker_revision ?? "Unknown"}</dd>
+              </div>
+            </dl>
             {[
               ["IPv4", host.ipv4],
               ["IPv6", host.ipv6],
@@ -267,7 +307,13 @@ export function HostEvidence({
           </>
         ) : (
           <p>
-            {observation.isFetching ? "Checking…" : "No recent host sample. IPv4 and IPv6 unknown."}
+            {observation.isFetching
+              ? "Checking…"
+              : observation.error
+                ? "Host details unavailable. Check your private connection and retry."
+                : observation.expired
+                  ? "Host observation expired or clocks disagree. Reconnect for a fresh sample."
+                  : "No recent host sample. IPv4, IPv6, CPU, memory and disk unknown."}
           </p>
         )}
         <Button

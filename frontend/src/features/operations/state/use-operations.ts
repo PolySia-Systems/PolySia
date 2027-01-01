@@ -305,11 +305,19 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
 export type OperationsState = ReturnType<typeof useOperations>
 
 export function useHostObservation() {
-  return useQuery({
+  const query = useQuery({
     enabled: false,
     queryKey: ["host-details"],
     gcTime: 0,
     queryFn: ({ signal }) => hostDetails(signal),
     retry: false,
   })
+  const current = useCurrent(query.data?.validUntil)
+  return {
+    data: current ? query.data : undefined,
+    expired: !!query.data?.observed && !current,
+    error: query.error,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
+  }
 }

@@ -43,8 +43,15 @@ export function diagnostic(error: unknown): Diagnostic | undefined {
   return error instanceof ReadError ? error.diagnostic : undefined
 }
 
-export const hostDetails = async (signal: AbortSignal) =>
-  (await hostObservation(policy(signal))).data
+export async function hostDetails(signal: AbortSignal) {
+  const { data } = await hostObservation(policy(signal))
+  const age = data.observed == null ? NaN : Date.now() - data.observed * 1000
+  // The protected read rejects old samples. A client clock conflict must never extend one.
+  return {
+    ...data,
+    validUntil: age >= 0 && age < 120000 ? performance.now() + 120000 - age : undefined,
+  }
+}
 export type SendCommand = import("@/generated/api/types.gen").ChangeSendControl
 export async function changeControl(body: SendCommand) {
   const { data } = await changeSendControl({ ...policy(), body })

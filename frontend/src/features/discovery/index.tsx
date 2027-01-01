@@ -546,8 +546,10 @@ export function Discovery({
       ref={actionsGroup}
       className="flex flex-wrap items-center ms-auto gap-x-1 @max-[36rem]:w-full @max-[36rem]:justify-between [@media(max-height:27rem)]:w-auto!"
     >
+      {narrow && !chartOnly && modeControl}
       {!chartOnly && (
         <Button
+          aria-label="Differences"
           data-ranking-action="differences"
           aria-pressed={differences}
           variant="ghost"
@@ -559,7 +561,7 @@ export function Discovery({
           title="Show differences from the inspected trader"
         >
           <Diff />
-          Differences
+          <span className="@max-[32rem]:sr-only">Differences</span>
         </Button>
       )}
       {!chartOnly && !narrow && (
@@ -639,6 +641,7 @@ export function Discovery({
         <Button
           className="nav"
           variant="ghost"
+          id="rail-compare-traders"
           aria-label="Compare traders"
           title="Compare"
           disabled={!hasRows || !!hidden}
@@ -844,7 +847,7 @@ export function Discovery({
             value={family}
             onChange={market}
           />
-          {!buyerSource && (
+          {!buyerSource && !narrow && (
             <div className="ms-auto flex justify-end @max-[22rem]:w-full @max-[22rem]:justify-start">
               {modeControl}
             </div>

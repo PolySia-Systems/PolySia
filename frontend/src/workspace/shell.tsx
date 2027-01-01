@@ -46,7 +46,7 @@ export function Workspace({
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
   const [expanded, expand] = useState(false)
-  const [alert, flag] = useState(false)
+  const [alert, flag] = useState(true)
   const [rail, setRail] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   return (

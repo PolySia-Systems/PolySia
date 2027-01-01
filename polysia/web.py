@@ -114,6 +114,29 @@ async def sign_in(request: Request, body: owner.SignIn):
     return result
 
 
+@operations.get("/api/owner-sessions", **operation("ownerSessions", response_model=owner.ActiveSessions))
+async def owner_sessions(request: Request):
+    if not request.app.state.installed or not request.app.state.owner:
+        raise Refusal(403)
+    with owner_commit(request):
+        result = request.app.state.owner.active_sessions(request.headers)
+        if not result:
+            raise Refusal(403)
+        return result
+
+
+@operations.post("/api/end-session", **operation("endOwnerSession", "save",
+                                                 response_model=owner.SignedOut, limit=128))
+async def end_session(request: Request, body: owner.SessionTarget):
+    if not request.app.state.installed or not request.app.state.owner:
+        raise Refusal(403)
+    with owner_commit(request):
+        if not request.app.state.owner.end_session(request.headers, body):
+            raise Refusal(409)
+        request.state.ended_current = body.current
+        return owner.SignedOut(signed_out=True)
+
+
 @operations.post("/api/sign-out", **operation("signOut", "save", response_model=owner.SignedOut, limit=0))
 async def sign_out(request: Request):
     if not request.app.state.owner:

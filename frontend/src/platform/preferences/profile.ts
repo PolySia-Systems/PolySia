@@ -55,8 +55,13 @@ export function useProfile(installation?: string) {
     }
     return empty
   })
+  const [draft, setDraft] = useState(profile)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(profile)
   return {
     profile,
+    draft,
+    setDraft,
+    dirty,
     save: (next: Profile) => {
       if (!valid(next)) return "Check the name fields and username."
       try {

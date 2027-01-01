@@ -172,10 +172,15 @@ function AccountSummary({
 }
 
 export function Overview({
+  visible,
   accounts,
   operations,
   ...selection
-}: Selection & { accounts: (intent?: string) => VisitLink; operations: VisitLink }) {
+}: Selection & {
+  visible: boolean
+  accounts: (intent?: string) => VisitLink
+  operations: VisitLink
+}) {
   const {
     record,
     pendingUnverified,
@@ -197,11 +202,13 @@ export function Overview({
   const item = summary?.priority
   const urgent = !!record?.pending || pendingUnverified
   const { expanded, flag } = useContext(ActionCenter)
-  const attention = urgent || !summary || active.length > 0 || state !== "open"
+  const attention =
+    urgent || !summary || checking || !alerts || active.length > 0 || state !== "open"
   useLayoutEffect(() => {
     flag(attention)
-    // A route change is not a new account observation. Keep the last warning.
+    return () => flag(true)
   }, [attention, flag])
+  if (!visible) return null
   const blocked = state === "halted" || state === "entries_paused"
   const stateLabel = state
     ? state === "halted"

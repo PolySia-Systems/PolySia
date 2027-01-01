@@ -387,7 +387,12 @@ function Inspect({ row }: { row: { original: Trader } }) {
             {layout?.hidden.includes("wallet") ? (
               <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
             ) : (
-              <Identity row={row.original} compact wallets={wallets} showMark={!!gridFields} />
+              <Identity
+                row={row.original}
+                compact
+                wallets={wallets}
+                showMark={!!gridFields || !layout}
+              />
             )}
             {places?.has(row.original.address) && (
               <span className="sr-only">
@@ -853,14 +858,16 @@ export const Rankings = memo(function Rankings(props: Props) {
           cell: ({ row }) => {
             return (
               <>
-                <span className="hidden @max-[18rem]:inline">
+                <span data-amount-label="" className="hidden @max-[18rem]:inline">
                   {metrics[metric]} · {board.definitions[metric].unit}{" "}
                 </span>
-                <MetricValue
-                  kind={presentation[metric]}
-                  decimals={scales.get(metric)}
-                  value={row.original[metric]}
-                />
+                <span className="marketAmount">
+                  <MetricValue
+                    kind={presentation[metric]}
+                    decimals={scales.get(metric)}
+                    value={row.original[metric]}
+                  />
+                </span>
                 <span className="@max-[36rem]:hidden block">
                   <ValueBar
                     value={row.original[metric]}
@@ -1125,6 +1132,9 @@ export const Rankings = memo(function Rankings(props: Props) {
               {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
+                  data-reading-role={
+                    layout ? undefined : cell.column.id === board.sort ? "value" : cell.column.id
+                  }
                   style={view.style(cell.column.id)}
                   className={
                     "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
