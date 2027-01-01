@@ -1959,7 +1959,13 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
     tickets.set(body.operation, ticket)
     return route.fulfill({ json: ticket })
   })
+  let disrupted = false
+  let prompting = true
   await page.route("**/api/cancel-live-connection", (r) => {
+    if (!disrupted) {
+      disrupted = true
+      return r.abort("connectionreset")
+    }
     const ticket = r.request().postDataJSON()
     expect(ticket).toEqual(tickets.get(requests[0]))
     tickets.delete(ticket.operation)
@@ -1968,6 +1974,10 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
   await page.route("**/api/finish-live-connection", (r) => {
     const ticket = r.request().postDataJSON()
     expect(ticket).toEqual(tickets.get(requests[1]))
+    if (prompting) {
+      prompting = false
+      return r.fulfill({ status: 409, json: {} })
+    }
     tickets.delete(ticket.operation)
     account.operation = ticket.operation
     scope.accounts = [account]
@@ -2019,8 +2029,13 @@ test("Live launcher request stays scoped through cancellation and a lost reply",
   }
   await request()
   await button(page, "Cancel request").click()
+  await expect(panel).toContainText("Reply unconfirmed")
+  await button(page, "Cancel request").click()
   await expect(panel).toContainText("Request cancelled")
   await request()
+  await button(page, "Finish connection").click()
+  await expect(panel).toContainText("Connection unconfirmed")
+  await expect(button(page, "Cancel request")).toBeEnabled()
   await button(page, "Finish connection").click()
   await expect(panel).toContainText("Signer prepared")
   await expect(panel).toContainText(account.wallet)
@@ -2856,9 +2871,11 @@ test("local removal preserves the original unresolved order while a second walle
     more_outstanding: false,
   })
   let pending = true
+  let lost = false
   let checks = 0
   await page.route("**/api/order-attention", (route) => {
     checks++
+    if (lost) return route.abort("connectionreset")
     return route.fulfill({ json: { pending } })
   })
   state.restored = true
@@ -2910,6 +2927,12 @@ test("local removal preserves the original unresolved order while a second walle
   await expect(risk).not.toContainText(other.wallet)
   scope.accounts = []
   await button(page, "Hide account details").click()
+  await expect(notice).toBeVisible()
+  lost = true
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(notice).toContainText("Current status unverified")
+  await expect(page.locator("body")).not.toContainText(intent)
+  lost = false
   await expect(notice).toBeVisible()
   await page.reload()
   await expect(notice).toBeVisible()

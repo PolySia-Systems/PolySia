@@ -407,14 +407,15 @@ export function Overview({
 
 export function OrderWarning() {
   const status = useOrderAttention()
-  if (status.isError || status.isPaused)
-    return <p role="status">Order status unavailable. Check account access before acting.</p>
+  const unavailable = status.isError || status.isPaused
   if (status.data?.pending)
     return (
       <Alert>
-        An unresolved order may still fill, even after disconnection. Check account access to review
-        it before acting again.
+        {unavailable && "Current status unverified. "}An unresolved order may still fill, even after
+        disconnection. Check account access to review it before acting again.
       </Alert>
     )
+  if (unavailable)
+    return <p role="status">Order status unavailable. Check account access before acting.</p>
   return null
 }

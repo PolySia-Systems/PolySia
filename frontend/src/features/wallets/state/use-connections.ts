@@ -103,6 +103,11 @@ export function useConnections(
     setReadCode,
   } = handoff
   const waiting = useCurrent(pending?.deadline)
+  useEffect(() => {
+    if (!pending || waiting || checking) return
+    setPending(undefined)
+    explain("Request window ended. Check account status before requesting a new connection.")
+  }, [checking, pending, waiting, setPending, explain])
   const prepared = scope?.signing.find(
     (s) => s.session === row?.session && s.wallet === row?.wallet
   )
@@ -137,7 +142,9 @@ export function useConnections(
     explain("")
     try {
       const ticket = await api.requestSigner(plan)
-      if (attemptRef.current === operation) setPending({ ticket, plan, deadline })
+      // Selection changes fence publication, but must never orphan cancellation.
+      // A single busy handoff serializes requests across panel remounts.
+      setPending({ ticket, plan, deadline })
     } catch {
       explain(
         "Request unconfirmed. Check limits, sign-in and worker status. A pending request expires in 90 seconds."
@@ -157,6 +164,7 @@ export function useConnections(
     try {
       if (cancel) {
         await api.cancelSigner(ticket)
+        setPending(undefined)
         explain("Request cancelled. No spending permission granted.")
         return
       }
@@ -182,6 +190,7 @@ export function useConnections(
         )
         return
       }
+      setPending(undefined)
       select(result.wallet)
       explain(
         verified.signing.some((s) => s.session === result.session)
@@ -195,7 +204,6 @@ export function useConnections(
     } finally {
       attemptRef.current = null
       setChecking(false)
-      setPending(undefined)
     }
   }
   async function enroll(replacing: boolean, delegated: boolean, hours: number) {
