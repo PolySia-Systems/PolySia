@@ -154,12 +154,23 @@ class FocusedFeedback(unittest.TestCase):
 
     def test_frontend_contract_and_theme_gates(self):
         with patch.object(check, "browser_graph", return_value={}):
-            theme = "frontend/src/components/theme.css"
-            steps, _, _ = check.select({theme})
-            self.assertEqual([s[-1] for s in steps], ["contracts", "lint", "architecture", "compile", "controlled"])
-            steps, _, _ = check.select({theme, "contracts/polysia.openapi.json", "frontend/tests/editing.spec.ts"})
+            sheets = {"frontend/src/components/theme.css", "frontend/src/workspace/premier.css"}
+            lint = "frontend/.oxlintrc.json"
+            for path in sorted(sheets | {lint}):
+                with self.subTest(path=path):
+                    steps, _, pending = check.select({path})
+                    self.assertEqual([s[-1] for s in steps if s[0] == "frontend"],
+                                     ["contracts", "lint", "architecture", "compile", "controlled"])
+                    self.assertIn("unmapped browser consumer, controlled partition required", pending)
+                    self.assertEqual(check.INCOMPLETE in pending, path == lint)
+                    self.assertEqual(any("tests/host/required-host.js" in step for step in steps), path == lint)
+                    self.assertEqual(any(step[:1 + len(check.PYTHON)] == ("root", *check.PYTHON)
+                                         for step in steps), path == lint)
+            steps, _, _ = check.select(sheets | {"contracts/polysia.openapi.json", "frontend/tests/editing.spec.ts"})
             order = [s[-1] for s in steps]
             self.assertEqual(order.count("contracts"), 1)
+            self.assertEqual(order.count("compile"), 1)
+            self.assertEqual(order.count("controlled"), 1)
             self.assertNotIn("build", order)
             self.assertLess(order.index("verify-contracts"), order.index("compile"))
             self.assertLess(order.index("compile"), order.index("controlled"))

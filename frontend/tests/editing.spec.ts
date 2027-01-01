@@ -10,8 +10,8 @@ import {
   budgetFacts,
   rejection,
 } from "./observations.ts"
-import { exerciseWorkbench, substitute } from "./substitution.ts"
-import { test, expect, type Page } from "./owner.ts"
+import { exerciseWorkbench, railColumns, substitute } from "./substitution.ts"
+import { test, expect, type Locator, type Page, type Request } from "./owner.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
@@ -4597,6 +4597,100 @@ function testedBuy(address: string, at: string) {
   return { fit, book, sample, seed }
 }
 
+async function checkSearchLayout(
+  page: Page,
+  grid: Locator,
+  focus: Locator,
+  area: keyof typeof railColumns,
+  rail: boolean
+) {
+  const measure = () =>
+    grid.evaluate((element) => {
+      let container = element.parentElement
+      while (container && getComputedStyle(container).containerType === "normal")
+        container = container.parentElement
+      if (!container) throw new Error("Missing layout query container")
+      const style = getComputedStyle(container)
+      const bounds = (child: Element) => {
+        const { x, y, width, height } = child.getBoundingClientRect()
+        return { x, y, width, height }
+      }
+      return {
+        container: container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        tracks: getComputedStyle(element).gridTemplateColumns.split(" ").map(parseFloat),
+        children: Array.from(element.children).slice(0, 2).map(bounds),
+      }
+    })
+  const checkWide = (layout: Awaited<ReturnType<typeof measure>>) => {
+    const split = area === "accounts" || rail
+    expect(layout.container).toBeGreaterThan(56 * layout.rem)
+    expect(layout.tracks, `${area} wide grid tracks`).toHaveLength(split ? 2 : 1)
+    const [first, second] = layout.children
+    if (split) {
+      expect(second.x).toBeGreaterThan(first.x)
+      expect(second.y).toBeCloseTo(first.y, 0)
+      expect(first.width).toBeCloseTo(layout.tracks[0], 0)
+      expect(second.width).toBeCloseTo(layout.tracks[1], 0)
+      if (area === "budget") expect(layout.tracks[0]).toBeCloseTo(22 * layout.rem, 0)
+      else expect(layout.tracks[1]).toBeCloseTo(layout.tracks[0] * (rail ? 1 : 1.3), 0)
+    } else {
+      expect(second.x).toBeCloseTo(first.x, 0)
+      expect(second.y).toBeGreaterThan(first.y)
+    }
+  }
+  const viewport = page.viewportSize()!
+  await focus.focus()
+  const wide = await measure()
+  checkWide(wide)
+  let deficient
+  if (rail) {
+    // Omit both generated declarations in this page only. The same geometry
+    // assertion must reject each mounted layout before the declarations return.
+    const omitted = await page.evaluateHandle((utilities) => {
+      function* rules(list: CSSRuleList): Generator<CSSStyleRule> {
+        for (const rule of list) {
+          if (rule instanceof CSSStyleRule) yield rule
+          if ("cssRules" in rule) yield* rules((rule as CSSGroupingRule).cssRules)
+        }
+      }
+      const sheets = Array.from(document.styleSheets).flatMap((sheet) => [...rules(sheet.cssRules)])
+      const declarations = utilities.map((utility) => {
+        const selector = "." + CSS.escape(utility)
+        const matches = sheets.filter((rule) => rule.selectorText === selector)
+        if (matches.length !== 1) throw new Error("Expected one generated rule for " + utility)
+        return matches[0].style
+      })
+      return declarations.map((style) => ({
+        style, value: style.removeProperty("grid-template-columns"),
+      }))
+    }, Object.values(railColumns))
+    try {
+      const sample = await measure()
+      expect(() => checkWide(sample)).toThrow(area + " wide grid tracks")
+      deficient = sample
+    } finally {
+      await omitted.evaluate((rules) => {
+        for (const { style, value } of rules) style.setProperty("grid-template-columns", value)
+      })
+      await omitted.dispose()
+    }
+  }
+  await page.setViewportSize({ ...viewport, width: 900 })
+  const narrow = await measure()
+  await page.setViewportSize(viewport)
+  const restored = await measure()
+  expect(narrow.container).toBeLessThan(56 * narrow.rem)
+  expect(narrow.tracks).toHaveLength(1)
+  const [first, second] = narrow.children
+  expect(second.x).toBeCloseTo(first.x, 0)
+  expect(second.y).toBeGreaterThan(first.y)
+  checkWide(restored)
+  expect(restored.tracks).toEqual(wide.tracks)
+  await expect(focus).toBeFocused()
+  console.log("Search layout", JSON.stringify({ area, rail, wide, narrow, restored, deficient }))
+}
+
 for (const rail of [false, true])
   test(
     (rail ? "rail · " : "") +
@@ -4622,12 +4716,12 @@ for (const rail of [false, true])
       const first = { ...board, rows: [a], next_cursor: "next" }
       const second = { ...board, rows: [a, { ...b, name: a.name }], next_cursor: null }
       const requests: string[][] = []
-      await page.route("**/api/explore-board?*", (route) =>
-        route.fulfill({
-          json:
-            new URL(route.request().url()).searchParams.get("cursor") === "next" ? second : first,
-        })
-      )
+      const boardRequests: (string | null)[] = []
+      await page.route("**/api/explore-board?*", (route) => {
+        const cursor = new URL(route.request().url()).searchParams.get("cursor")
+        boardRequests.push(cursor)
+        return route.fulfill({ json: cursor === "next" ? second : first })
+      })
       await page.route("**/api/research-shortlist", (route) => {
         const { addresses, ...plan } = route.request().postDataJSON()
         requests.push(addresses)
@@ -4686,23 +4780,32 @@ for (const rail of [false, true])
       })
       if (rail) await substitute(page, info, "rail")
       else await page.goto("/")
+      await expect(
+        page.getByRole("table", { name: "Trader rankings" }).locator("tbody tr").first()
+      ).toBeVisible()
       await button(page, "Start with a budget").click()
       await page.getByLabel("Total budget (USD)").fill("50")
       await page.getByLabel("Maximum per entry (USD)").fill("51")
+      const beforeInvalid = boardRequests.length
       await button(page, "Check this budget").click()
       await expect(page.getByText(/Budget must cover/)).toBeVisible()
+      expect(boardRequests).toHaveLength(beforeInvalid)
       expect(requests).toEqual([])
       await page.getByLabel("Maximum per entry (USD)").fill("5")
       await button(page, "Check this budget").click()
       await expect(page.getByText("No match in the checked set")).toBeVisible()
       await button(page, "Check next page").click()
       await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
+      expect(boardRequests.slice(beforeInvalid)).toEqual([null, "next"])
       expect(requests).toEqual([[a.address], [b.address]])
-      await page
+      const review = page
         .getByRole("article")
         .filter({ hasText: "Sampled fit" })
         .getByRole("button", { name: "Review in Builder" })
-        .click()
+      await checkSearchLayout(
+        page, page.getByRole("region", { name: "Budget search" }), review, "budget", rail
+      )
+      await review.click()
       await button(page, "Use search terms and original assessment").click()
       await expect(page.getByText("Sampled fit").first()).toBeVisible()
       await button(page, "Save budget evidence").click()
@@ -4742,7 +4845,10 @@ for (const rail of [false, true])
       await page.getByText("Recorded decision", { exact: true }).first().click()
       await expect(page.getByText(/Modeled reserve 4\.999500 USD/).first()).toBeVisible()
       await page.getByRole("link", { name: "Builder", exact: true }).click()
-      await button(page, "Reopen").first().click()
+      await page
+        .getByRole("group", { name: new RegExp(writes[0].id + "$") })
+        .getByRole("button", { name: "Reopen", exact: true })
+        .click()
       await expect(page.getByLabel("Draft name")).toHaveValue("Second page")
       await expect(page.getByLabel("Per entry · USD", { exact: true })).toHaveValue("5.00")
       expect(submissions).toBe(1)
@@ -4755,12 +4861,12 @@ for (const rail of [false, true])
         session: crypto.randomUUID(),
         operation: crypto.randomUUID(),
       })
-      const started = Promise.withResolvers<void>(),
+      const started = Promise.withResolvers<Request>(),
         reply = Promise.withResolvers<void>()
       await page.route("**/api/account-section", async (route) => {
         const body = route.request().postDataJSON()
         if (body.wallet === account.wallet && body.section === "history") {
-          started.resolve()
+          started.resolve(route.request())
           await reply.promise
         }
         await route.fallback()
@@ -4768,14 +4874,41 @@ for (const rail of [false, true])
       state.restored = true
       await page.getByRole("link", { name: "Accounts", exact: true }).click()
       await button(page, "Check account access").click()
-      await started.promise
+      const previousHistory = await started.promise
       const cash = page.getByRole("group", { name: "Available cash in pUSD" })
-      await expect(cash).toHaveText("126.20 pUSD")
-      state.book = "empty"
-      await page.getByText("Bay", { exact: true }).click()
-      await expect(cash).toHaveText("150.00 pUSD")
-      reply.resolve()
+      const currentHistory = page.getByText("History · 2026-12-14 00:00:02.700 UTC", { exact: true })
+      try {
+        await expect(cash).toHaveText("126.20 pUSD")
+        await checkSearchLayout(
+          page,
+          cash.locator("xpath=ancestor::div[contains(@class,'@min-[56rem]:grid-cols-')][1]"),
+          button(page, "Access details"),
+          "accounts",
+          rail
+        )
+        state.book = "empty"
+        await page.getByText("Bay", { exact: true }).click()
+        await expect(cash).toHaveText("150.00 pUSD")
+        await button(page, "Access details").click()
+        await expect(currentHistory).toBeVisible()
+        state.historyAge = 1000
+      } finally {
+        reply.resolve()
+      }
+      const late = await previousHistory.response()
+      if (late) {
+        expect(await late.json()).toMatchObject({
+          wallet: account.wallet,
+          observed: "2026-12-14T00:00:01.700Z",
+        })
+      } else {
+        expect(previousHistory.failure()).not.toBeNull()
+      }
       await expect.poll(() => reads.length).toBeGreaterThanOrEqual(6)
+      await expect(currentHistory).toBeVisible()
+      await expect(
+        page.getByText("History · 2026-12-14 00:00:01.700 UTC", { exact: true })
+      ).toHaveCount(0)
       await expect(page.getByText("23.80 pUSD", { exact: true })).toHaveCount(0)
       await expect(cash).toHaveText("150.00 pUSD")
       expect(reads.slice().sort()).toEqual([

@@ -1,5 +1,12 @@
 import { expect, type Page, type Route, type TestInfo } from "@playwright/test"
+import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
+
+export const railColumns = {
+  budget: "@min-[56rem]:grid-cols-[22rem_minmax(0,1fr)]",
+  accounts: "@min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+}
+
 export async function substitute(
   page: Page,
   info: TestInfo,
@@ -16,7 +23,7 @@ export async function substitute(
       "features/discovery/ui/search-layout.tsx",
       `
       export function SearchLayout({criteria,results}){
-        return <section aria-label="Budget search" className="grid gap-4 p-4 border @min-[56rem]:grid-cols-[22rem_minmax(0,1fr)]">
+        return <section aria-label="Budget search" className="grid gap-4 p-4 border ${railColumns.budget}">
           <aside className="grid gap-2 content-start">{criteria}</aside>
           <div className="grid gap-3 content-start">{results}</div>
         </section>
@@ -27,7 +34,7 @@ export async function substitute(
       "features/wallets/ui/permission-layout.tsx",
       `
       export function PermissionLayout({cash,exposure,decisions}){
-        return <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        return <div className="grid ${railColumns.accounts}">
           <div>{cash}{exposure}</div>
           <div className="min-w-0 bg-background">{decisions}</div>
         </div>
@@ -165,6 +172,7 @@ export async function substitute(
     )
   }
   const resolved = new Set<string>()
+  const railTheme = normalizePath(resolve("src/components/theme.css"))
   await build({
     logLevel: "error",
     build: { outDir: dir },
@@ -172,6 +180,11 @@ export async function substitute(
       {
         name: "qualified-consumers",
         enforce: "pre",
+        async load(id) {
+          if (mode !== "rail" || normalizePath(id) !== railTheme) return
+          const theme = await readFile(railTheme, "utf8")
+          return theme + `\n@source inline("${Object.values(railColumns).join(" ")}");\n`
+        },
         transform(_, id) {
           for (const [file, variation] of targets) {
             if (normalizePath(id) !== normalizePath(resolve("src", file))) continue

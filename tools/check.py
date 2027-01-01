@@ -129,7 +129,8 @@ def browser_graph():
 
 
 ARCHITECTURE = ("root", *PYTHON, "tests", "test_architecture.py")
-UI_RULES = {"frontend/index.html", "frontend/.dependency-cruiser.mjs", "frontend/tsconfig.json",
+UI_STYLES = {"frontend/src/components/theme.css", "frontend/src/workspace/premier.css"}
+UI_RULES = {"frontend/index.html", "frontend/.dependency-cruiser.mjs", "frontend/.oxlintrc.json", "frontend/tsconfig.json",
             "frontend/tsconfig.app.json", "frontend/tsconfig.substitution.json", "frontend/vite.config.ts",
             "frontend/package.json", "frontend/package-lock.json", "frontend/tests/architecture.mjs"}
 
@@ -188,9 +189,8 @@ def plan(edits, python_graph, browser_graph):
     py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
     ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
     docs = {p for p in edits if p.lower().endswith(".md") and p != NOTICE}
-    other = edits - py - ui - docs - GUIDANCE - {NOTICE}
-    theme = "frontend/src/components/theme.css" in edits
-    other.discard("frontend/src/components/theme.css")
+    other = edits - py - ui - docs - GUIDANCE - UI_STYLES - {NOTICE}
+    theme = bool(edits & UI_STYLES)
     if docs or NOTICE in edits:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
