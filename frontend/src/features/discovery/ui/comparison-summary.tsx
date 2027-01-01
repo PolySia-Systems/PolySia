@@ -1,8 +1,9 @@
 import { useState } from "react"
 import { Segments } from "@/components/controls"
-import { DailyBars, maximum } from "@/financial/reading"
+import { ObservationSeries } from "@/components/observation-series"
+import { ReadingValue, DailyBars, maximum } from "@/financial/reading"
 import { PeriodChoice, type Observation } from "./observation-period"
-import { replayWindows, type PeriodDays } from "../model/columns"
+import { observed, type OutcomesByWallet, replayWindows, type PeriodDays } from "../model/columns"
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
@@ -53,37 +54,80 @@ export function comparisonView(
 }
 type Summary = ReturnType<typeof comparisonView>
 
-export function ReplayWindow({ summary }: { summary: Summary }) {
+export function ReplayWindow({
+  summary,
+  results,
+}: {
+  summary: Summary
+  results: OutcomesByWallet | undefined
+}) {
   const { days: period, choose: setPeriod } = summary.observation
+  const { options, setOptions } = summary.observation
   if (!summary.days) return null
   const days = period === 14 ? summary.days : replayWindows(summary.picks, period)
   return (
     <>
-      <PeriodChoice days={period} choose={setPeriod} />
-      {days ? (
-        <MatchingDays key={period} days={days} period={period} label={summary.label} />
+      <Segments
+        label="Comparison view"
+        options={{ copy: "Copy results", leader: "Leader history" }}
+        value={options.plot}
+        onChange={(plot) => setOptions({ ...options, plot })}
+      />
+      {options.plot === "leader" ? (
+        <section className="grid gap-3 text-sm" aria-label="Leader history">
+          <p>
+            Public cumulative PnL · Each trader’s own observation dates, independent of the copy
+            period.
+          </p>
+          {summary.picks.map(({ row, board }) => {
+            const result = observed(board, row, "leader_curve", results)
+            return (
+              <div key={row.address} className="grid gap-1 border-t pt-2 min-w-0 wrap-anywhere">
+                <strong>{summary.label(row)}</strong>
+                <ReadingValue id="leader_curve" result={result} />
+                <p className="text-caption text-muted-foreground">{result.detail}</p>
+                <ObservationSeries rows={result.series} />
+              </div>
+            )
+          })}
+        </section>
       ) : (
-        <p role="status">No complete, matching {period}-day replays for this selection.</p>
+        <>
+          <PeriodChoice days={period} choose={setPeriod} />
+          {days ? (
+            <MatchingDays
+              observation={summary.observation}
+              key={period}
+              days={days}
+              period={period}
+              label={summary.label}
+            />
+          ) : (
+            <p role="status">No complete, matching {period}-day replays for this selection.</p>
+          )}
+        </>
       )}
     </>
   )
 }
 
 function MatchingDays({
+  observation,
   days,
   period,
   label,
 }: {
+  observation: Observation
   days: NonNullable<Summary["days"]>
   period: PeriodDays
   label: Summary["label"]
 }) {
   const [day, setDay] = useState<number>()
-  const [view, setView] = useState<"full" | "omit">("full")
+  const { options, setOptions } = observation
 
   const peak = maximum(days.flatMap((d) => d.series.map(([, v]) => v)))
   const dates = days[0].series
-  const omit = view === "omit"
+  const omit = options.omit
   return (
     <section aria-label="Recorded copy results" className="border-y py-2 grid gap-1">
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -95,8 +139,8 @@ function MatchingDays({
         </div>
         <Segments
           label="Daily results"
-          value={view}
-          onChange={setView}
+          value={omit ? "omit" : "full"}
+          onChange={(view) => setOptions({ ...options, omit: view === "omit" })}
           options={{ full: "All " + period + " days", omit: "Without best day" }}
         />
       </div>

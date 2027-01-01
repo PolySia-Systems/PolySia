@@ -674,7 +674,11 @@ export function Comparison({
       {summarized && columns && <ReplaySubjects columns={columns} summary={summary} />}
       {columns && picks.length > 1 && <ColumnEvidence columns={columns} subjects={picks} />}
       {recorded ? (
-        <ReplayWindow summary={summary} key={picks.map((p) => p.row.address).join("/")} />
+        <ReplayWindow
+          results={columns.results}
+          summary={summary}
+          key={picks.map((p) => p.row.address).join("/")}
+        />
       ) : (
         (picks.length === 2 || !summary.gap) && <Difference summary={summary} />
       )}

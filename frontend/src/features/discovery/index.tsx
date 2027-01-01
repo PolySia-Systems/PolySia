@@ -1,3 +1,5 @@
+import { comparisonGroup, restorePicks, type Group } from "./state/collection"
+import type { SavedComparison } from "@/domain/saved-comparison"
 import { TraderTiming } from "@/workspace/copy-progress"
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
@@ -169,6 +171,8 @@ function Loading() {
 }
 
 export function Discovery({
+  saveComparison,
+  openLibrary,
   savedPeriod,
   shortcuts,
   resumePublished = false,
@@ -184,6 +188,8 @@ export function Discovery({
   restoreReview,
   build,
 }: {
+  saveComparison: (group: SavedComparison) => void
+  openLibrary: () => void
   shortcuts: ResearchTools
   resumePublished?: boolean
   requestedProfile?: string
@@ -291,6 +297,24 @@ export function Discovery({
     comparison.picks,
     !!isStale || query.isFetching
   )
+  const [unavailableGroup, reportUnavailable] = useState(false)
+  const [pendingGroup, requestGroup] = useState<Group>()
+  const awaitingBoard = buyerSource ? discovery.pending : query.isFetching
+  if (pendingGroup && (!visible || requestedPanel !== "compare")) requestGroup(undefined)
+  else if (pendingGroup && !awaitingBoard) {
+    const restored = board && !isStale && restorePicks(pendingGroup, board)
+    reportUnavailable(!restored)
+    if (restored) {
+      comparison.restore(restored)
+      observation.restore(
+        restored.map(({ row }) => row.address).join("/"),
+        pendingGroup.period,
+        pendingGroup
+      )
+    }
+    requestGroup(undefined)
+  }
+  if (unavailableGroup && requestedPanel !== "compare") reportUnavailable(false)
   const columns = observation.projected
     ? { ...baseColumns, results: observation.projected }
     : baseColumns
@@ -1331,7 +1355,7 @@ export function Discovery({
         )}
       </div>
       {board && (
-        <Sheet open={panel !== null} onOpenChange={close}>
+        <Sheet open={panel !== null && !pendingGroup} onOpenChange={close}>
           <SheetContent
             className={
               panel === "compare"
@@ -1358,21 +1382,77 @@ export function Discovery({
             finalFocus={returnFocus}
           >
             {panel === "compare" && freshness}
-            {panel === "compare" ? (
+            {panel === "compare" && unavailableGroup ? (
+              <>
+                <SheetHeader>
+                  <SheetTitle id="comparison-title" tabIndex={-1}>
+                    Comparison unavailable
+                  </SheetTitle>
+                  <SheetDescription>
+                    The observation has changed or could not be verified. Your current picks are
+                    unchanged.
+                  </SheetDescription>
+                </SheetHeader>
+                <Button variant="outline" onClick={openLibrary}>
+                  Return to comparisons
+                </Button>
+                <Button onClick={() => reportUnavailable(false)}>Review current picks</Button>
+              </>
+            ) : panel === "compare" ? (
               <Comparison
                 displayed={displayed}
                 summary={summary!}
                 columns={detailColumns}
                 expansion={
-                  <Button
-                    type="button"
-                    className={fullComparison ? "" : "max-[68rem]:hidden"}
-                    variant="ghost"
-                    id="expand-comparison"
-                    onClick={() => expand("comparison")}
-                  >
-                    {fullComparison ? "Restore comparison" : "Expand comparison"}
-                  </Button>
+                  <>
+                    {comparison.rows.length >= 2 && (
+                      <Button
+                        variant="outline"
+                        disabled={
+                          !!isStale ||
+                          awaitingBoard ||
+                          !!board.stale ||
+                          !summary?.shared ||
+                          comparison.earlier ||
+                          comparison.earlierSample ||
+                          comparison.picks.some(
+                            (pick) => pick.board.stale || pick.board.sort !== board.sort
+                          )
+                        }
+                        onClick={() => {
+                          const group = comparisonGroup(
+                            comparison.picks,
+                            { ...marketScope(family, period, sort, category ?? undefined), cursor },
+                            buyerSource ? observation.savedWindow : undefined,
+                            summary?.days ? observation.options : { plot: "copy", omit: false }
+                          )
+                          if (!restorePicks(group, board)) {
+                            reportUnavailable(true)
+                            return
+                          }
+                          saveComparison({
+                            key: group.key,
+                            title: group.title,
+                            detail: group.detail,
+                            url: group.url,
+                            restore: () => requestGroup(group),
+                          })
+                          openLibrary()
+                        }}
+                      >
+                        Save to library
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      className={fullComparison ? "" : "max-[68rem]:hidden"}
+                      variant="ghost"
+                      id="expand-comparison"
+                      onClick={() => expand("comparison")}
+                    >
+                      {fullComparison ? "Restore comparison" : "Expand comparison"}
+                    </Button>
+                  </>
                 }
                 board={board}
                 selection={comparison}

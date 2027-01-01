@@ -592,6 +592,67 @@ test("a missing browser zone keeps public reads and saved settings accessible", 
   expect(writes).toBe(0)
 })
 
+test("comparison groups reopen in order, deduplicate and end with the tab session", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const first = page.getByRole("checkbox", { name: "Compare Northstar" })
+  const second = page.getByRole("checkbox", { name: "Compare meridian.eth" })
+  await first.check()
+  await second.check()
+  await button(page, "Compare 2 selected traders").click()
+  const save = button(page, "Save to library")
+  await save.press("Enter")
+  const group = page.getByRole("region", { name: "Session comparisons" })
+  await expect(group).toContainText(/Northstar.*meridian.eth/)
+  await expect(button(page, "Comparisons")).toHaveAttribute("aria-pressed", "true")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, "Open comparison").press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText(/Northstar.*meridian.eth/)
+  await save.click()
+  await expect(group).toContainText("Already in this session")
+  await expect(button(page, "Open comparison")).toHaveCount(1)
+  await page.reload()
+  await button(page, "Comparisons").click()
+  await expect(button(page, "Open comparison")).toHaveCount(0)
+  await expect(group).toContainText("Compare two or three traders")
+})
+
+test("a superseded library observation cannot replace current picks", async ({ page }) => {
+  await page.goto("/")
+  const north = page.getByRole("checkbox", { name: "Compare Northstar" })
+  const meridian = page.getByRole("checkbox", { name: "Compare meridian.eth" })
+  await north.check()
+  await meridian.check()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Save to library").click()
+  const visit = (name: string) => page.getByRole("link", { name, exact: true }).click()
+  await visit("Discovery")
+  await north.uncheck()
+  await meridian.uncheck()
+  const fresh = await (
+    await sampleRead(
+      page,
+      sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
+    )
+  ).json()
+  fresh.observed_at = "2026-12-13T14:37:00+00:00"
+  await page.route(board, (r) => r.fulfill({ json: fresh }))
+  const changed = page.waitForResponse(board)
+  await button(page, "Refresh rankings").click()
+  await changed
+  await north.check()
+  await visit("Research library")
+  await button(page, "Open comparison").click()
+  await expect(page.getByRole("heading", { name: "Comparison unavailable" })).toBeVisible()
+  await expect(button(page, "Save to library")).toHaveCount(0)
+  await button(page, "Review current picks").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText("Northstar")
+  await expect(dialog).not.toContainText("meridian.eth")
+})
+
 test("one metric and scope rule reaches table, inspector, chart and comparison", async ({
   page,
 }) => {

@@ -86,6 +86,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await page.goto("/?tool=operations")
   await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
   await expect(page.getByText("Not blocked", { exact: true })).toBeVisible()
+  await button(page, "Timings").click()
   await page.getByText("Investigate & export diagnostics").click()
   const preview = page.locator("pre")
   await expect(preview).toContainText(reference)
@@ -130,6 +131,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
   await expect(preview).toContainText("schema_mismatch")
+  await button(page, "Overview").click()
   await button(page, "Service details").click()
   await expect(page.getByText("Database unknown · Schema 999")).toBeVisible()
   await page.route(
@@ -182,6 +184,8 @@ test("Discovery mounts on its first visit and survives leaving it", async ({ pag
   const navigation = page.getByRole("navigation", { name: "Workspace" })
   const discovery = navigation.locator('a[href="/"]')
   await page.goto("/?tool=operations")
+  await expect(page.getByRole("heading", { level: 1, name: "Command Center" })).toBeVisible()
+  await button(page, "Maintenance").press("Enter")
   await expect(page.getByText("Private backup", { exact: true })).toBeVisible()
   // Watchlist is shared across tools. Only the Discovery surface is lazy.
   expect(await starReads()).toBe(1)
@@ -232,6 +236,7 @@ test("empty backup request verifies actual bytes before offering a file", async 
     })
   })
   await page.goto("/?tool=operations")
+  await button(page, "Maintenance").click()
   await page.getByText("Private backup", { exact: true }).click()
   await expect(
     page.getByText(/under 256 MiB.*under 320 MiB.*python3 tools\/maintenance\.py backup --help/)
@@ -1036,6 +1041,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
     })
   )
   await page.goto("/?tool=operations")
+  await button(page, "Maintenance").click()
   const review = button(page, "Review staged release"),
     confirm = button(page, "Request staged release")
   await expect(page.getByText(/Maintenance held.*settlements/)).toBeVisible()
@@ -1122,7 +1128,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
     })
   )
   await page.goto("/?tool=operations")
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check worker progress")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Check worker progress", exact: true })
+  ).toBeVisible()
   const holder = page.getByRole("button", { name: new RegExp(target) })
   await expect(page.getByRole("button", { name: "Inspect Independent activity" })).toBeVisible()
   await expect(holder).toContainText("Check the gap")
@@ -1133,15 +1141,19 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   degraded = true
   lag = 1000
   await button(page, "Refresh status").click()
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic collection degraded")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Diagnostic collection degraded", exact: true })
+  ).toBeVisible()
   await expect(holder).toContainText("2026-12-14 23:59:59.005 UTC")
   await expect(holder).not.toContainText("Check the gap")
+  await button(page, "Timings").click()
   await page.getByText("Investigate & export diagnostics").click()
   const summary = page.locator("pre")
   await expect(summary).toContainText('"application_ready": true')
   await expect(summary).toContainText('"telemetry": "degraded"')
   await expect(summary).not.toContainText("PRIVATE-MARKER")
   await expect(summary).not.toContainText(target)
+  await button(page, "Overview").click()
   // The last poll crosses the three-scan boundary before the next refresh.
   lag = 25000
   await button(page, "Refresh status").click()
@@ -1152,7 +1164,9 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   lag = 1000
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Application ready", exact: true })
+  ).toBeVisible()
   const refresh = button(page, "Refresh status")
   await expect(refresh).toBeEnabled()
   await refresh.focus()
@@ -1193,7 +1207,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   for (const [name, path] of [
     ["Edit strategy rules in Builder", "builder"],
     ["Review shared allocations", "shared"],
-    ["Inspect public read limits in Operations", "operations"],
+    ["Inspect public read limits in Operations", "operations&section=controls"],
   ]) {
     await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
       "href",
@@ -1208,12 +1222,13 @@ test("application readiness leaves old polls and diagnostic loss visible", async
     const opened = page.context().waitForEvent("page")
     await link.click(options)
     const tab = await opened
-    await expect(tab).toHaveURL(/\/\?tool=operations$/)
+    await expect(tab).toHaveURL(/\/\?tool=operations&section=controls$/)
     await tab.close()
     await expect(page).toHaveURL(/tool=settings/)
     await expect(compact).toHaveAttribute("aria-pressed", "true")
   }
   await link.press("Enter")
+  await expect(button(page, "Controls")).toHaveAttribute("aria-pressed", "true")
   await expect(controls).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goBack()

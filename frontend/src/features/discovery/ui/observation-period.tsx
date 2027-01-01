@@ -22,6 +22,7 @@ import {
 } from "../model/columns"
 import { traderIdentities, type Board, type Trader } from "../model/markets"
 
+import type { ReplayOptions } from "../state/collection"
 const lengths = { fortnight: 14, month: 30, quarter: 90 } as const
 export function PeriodChoice({
   days,
@@ -55,6 +56,10 @@ export function useObservationPeriod(
   blocked: boolean
 ) {
   const [selected, select] = useState<PeriodDays | "full">()
+  const selection = retained.map(({ row }) => row.address).join("/")
+  const [chart, setChart] = useState<ReplayOptions & { selection: string }>()
+  const options: ReplayOptions =
+    chart?.selection === selection ? chart : { plot: "copy", omit: false }
   const supported =
     (question === "overview" || question === "all") &&
     !!board?.discovery &&
@@ -85,7 +90,21 @@ export function useObservationPeriod(
     supported,
     active,
     projected,
-    choose: select,
+    savedWindow: selected ?? active ?? (supported ? ("full" as const) : undefined),
+    options,
+    setOptions: (next: ReplayOptions) => setChart({ ...next, selection }),
+    restore: (
+      selection: string,
+      period: PeriodDays | "full" | undefined,
+      options: ReplayOptions
+    ) => {
+      select(period)
+      setChart({ selection, plot: options.plot, omit: options.omit })
+    },
+    choose: (period: PeriodDays | "full") => {
+      select(period)
+      setChart(undefined)
+    },
     days: active ?? (selected === "full" ? 30 : (selected ?? 30)),
   }
 }
